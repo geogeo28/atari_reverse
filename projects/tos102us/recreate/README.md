@@ -198,17 +198,23 @@ cold, 11 ms served.
    record must hold its BPB, its geometry and its serial, or the boot is refused. The driver's private scratch and
    timers are not advanced; no hardware register is declared for any of it.
    - **The floppy through the kit's FDC model** (D4 P5b, R-P5-1 decision 6a): a boot `booted` makes answers no driver
-     entry (three boots elsewhere still answer it, kept for P5c: `aes_stack._door_run`, `aes_stack`'s start-up run,
-     `aes_ourboot.watched_over`). GEMDOS's Mediach and Rwabs run as the ROM's own upper driver, and the ROM's lower
-     driver runs on BOTH shores (our driver's laid span `[$fcc400,$fcd3d2)` is VDI text in an AES run). THE CARRY into
-     a capture is derived per disk (`boot_launch.carry_at_gem_entry`, R-P5-2: the ROM's B4 launch on that disk from
-     the mid-boot capture with B6's carry), KEPT itself by the mid-boot machine's content and the disk's, and passed to
-     the kept `_booted` as an argument: a boot already kept runs nothing. The records each boot reads are decoded from
-     the DMA chip's stores and held in order (`aes_boot.records_read`, `fdc_register_stores`). `Boot.fdc_events` /
-     `fdc_chip` / `port_a` hold the ledger and the carry; `continued` carries the chip and port A (its floppy is
-     answered by `Floppy` until P5c, its ledger empty). The FDC/DMA register stores join the boot's off-image stores,
-     pinned by value (R-P5b-2). The noise test's inside rule names ONE exception (R-P5b-3): after a disk read, drive
-     A:'s last-access stamp `$9fc..$9ff` equals that run's own `_hz_200`.
+     entry — nor, since D4 P5c1, the stack battery's door and start-up runs (`aes_stack._door_run`, `_start_up_run`)
+     or a pass `aes_ourboot.watched_over` runs from the pre-init stop: all four arm the model through ONE helper,
+     `aes_boot.ThroughTheModel` (the vets-only `Floppy`, the seeds, `arm()`, `left()` refused by name,
+     `where_it_stands()`: the carry and the FDC ledger's count at a stop; the caller disarms in its `finally`). A
+     kept `aes_ourboot.Stop` holds THE CARRY there (`Stop.carry`), which `noise_proved` runs on from — refusing by
+     name a noised run whose FDC ledger between the two stops is not the plain run's. The served-door passes and
+     every `continued` run still answer the floppy at the driver's entries until P5c2. GEMDOS's Mediach and Rwabs run
+     as the ROM's own upper driver, and the ROM's lower driver runs on BOTH shores (our driver's laid span
+     `[$fcc400,$fcd3d2)` is VDI text in an AES run). THE CARRY into a capture is derived per disk
+     (`boot_launch.carry_at_gem_entry`, R-P5-2: the ROM's B4 launch on that disk from the mid-boot capture with B6's
+     carry), KEPT itself by the mid-boot machine's content and the disk's, and passed to the kept `_booted` as an
+     argument: a boot already kept runs nothing. The records each boot reads are decoded from the DMA chip's stores
+     and held in order (`aes_boot.records_read`, `fdc_register_stores`). `Boot.fdc_events` / `fdc_chip` / `port_a`
+     hold the ledger and the carry; `continued` carries the chip and port A (its floppy is answered by `Floppy` until
+     P5c2, its ledger empty). The FDC/DMA register stores join the boot's off-image stores, pinned by value (R-P5b-2).
+     The noise test's inside rule names ONE exception (R-P5b-3): after a disk read, drive A:'s last-access stamp
+     `$9fc..$9ff` equals that run's own `_hz_200`.
 2. **The blitter probe's bus error.** XBIOS `Blitmode`'s probe (`$fc0f1a`) touches `$ffff8a00` behind a bus-error
    vector; the oracle's CPU takes no bus error and the read is of an unmodelled I/O byte. The run is stopped at that
    one instruction (`$fc0f34`) and the exception taken as a 68000 takes it: the 14-byte group-0 frame pushed, the PC

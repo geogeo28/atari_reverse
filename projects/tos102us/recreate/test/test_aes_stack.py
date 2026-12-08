@@ -47,6 +47,7 @@ import aes
 import aes_boot
 import aes_stack as stack
 import aes_switch as switch
+import boot_launch
 import case
 import derived
 
@@ -1708,7 +1709,7 @@ def test_a_door_run_asks_the_profile_s_ledger_and_holds_it_for_its_own_run(monke
     it runs an instruction; made uncached with nobody holding it, it holds the profile by its own name for the
     length of its run — the ROM's shore as a blob's — and lets it go."""
     modes, shore = stack.QUIETLY, SHIPPED
-    asked = (*stack.DOOR_MODES[modes], shore, stack._content_of(shore), True)
+    asked = stack.door_run_arguments(modes, shore)  # (its carry derived HERE, outside the hold: the launch is profiled)
     with stack.aes_event.profile_held("a measurement of this test's"):
         with pytest.raises(AssertionError, match="A PROFILED RUN INSIDE ANOTHER: a door run of the stack battery's .* inside a measurement of this test's"):
             stack._door_run.derive(*asked)
@@ -1733,6 +1734,8 @@ def test_a_run_that_reaches_no_idle_is_kept_with_its_reason_and_its_depths(monke
     raise `aes_boot.Refused` where it would return, its idle forgotten. What a refused run must keep: the reason in
     its own words, no idle, no vet of a door no idle was reached behind — and the depths of what it stored until
     then, which here are the whole run's."""
+    modes, shore = stack.QUIETLY, SHIPPED
+    asked = stack.door_run_arguments(modes, shore)  # (before the patch: the carry's launch is a `_Run` too)
     made_whole = aes_boot._Run.to_an_idle
 
     def refused_at_its_end(run, *entered):
@@ -1742,8 +1745,7 @@ def test_a_run_that_reaches_no_idle_is_kept_with_its_reason_and_its_depths(monke
         raise aes_boot.Refused(A_STAGED_REFUSAL)
 
     monkeypatch.setattr(aes_boot._Run, "to_an_idle", refused_at_its_end)
-    modes, shore = stack.QUIETLY, SHIPPED
-    run = stack._door_run.derive(*stack.DOOR_MODES[modes], shore, stack._content_of(shore), True)
+    run = stack._door_run.derive(*asked)
     assert (run.refused, run.idle, run.door_ran) == (A_STAGED_REFUSAL, None, None)
     assert tuple(run.deepest.values()) == DOOR_MEASURED[modes][shore]
     # ...WHAT THE MEASURED RUNS' TEST HOLDS A REFUSAL TO (its branch is reached by no run either): this reason is
@@ -1760,6 +1762,125 @@ def test_a_run_that_reaches_no_idle_is_kept_with_its_reason_and_its_depths(monke
     assert stack._the_door_run_s_words(shore, run, spans) == f"{shore} {used} — NO IDLE REACHED: {A_STAGED_REFUSAL}"
     reached = stack._the_door_run_s_words(shore, stack.measured_at_the_door(modes, shore), spans)
     assert reached.startswith(f"{shore} {used} (+ nest {THE_NEST}: ") and "NO IDLE" not in reached
+
+
+# ---- THE FLOPPY THROUGH THE FDC MODEL (D4 P5c1): the door runs and the start-up runs, the ROM's driver on both shores ----------
+# What a run of the battery leaves of the floppy is, BY VALUE, what the ROM's own boot of the same capture and disk leaves
+# (`aes_boot.booted`, D4 P5b's): the same reads, from the same derived carry. The FDC ledger's length, measured: the blank
+# disk's boot reads nothing, the accessory pair's two files and the root.
+FDC_EVENTS_OF_A_START_UP = {stack.THE_BLANK_DISK: 0, stack.TWO_QUIET_ACCESSORIES: 96}
+FDC_EVENTS_OF_A_DOOR_RUN = 96
+assert FDC_EVENTS_OF_A_START_UP[stack.THE_BLANK_DISK] == 0 < FDC_EVENTS_OF_A_START_UP[stack.TWO_QUIET_ACCESSORIES], "a reading boot held"
+
+
+@pytest.mark.parametrize("shore", (THE_ROM_S, *BLOBS))
+@pytest.mark.parametrize("modes", stack.DOOR_MODES)
+def test_a_door_run_reads_its_disk_through_the_fdc_model_as_the_rom_s_own_boot_does(modes, shore):
+    """THE DOOR RUN THROUGH THE FDC MODEL (D4 P5c1): no driver entry answered, the ROM's own driver behind every shore's
+    door — and the FDC ledger, the chip and PSG port A it leaves are the ROM's own boot's of the same pair, by value."""
+    run, boot = stack.measured_at_the_door(modes, shore), aes_boot.accessory_machine(*stack.DOOR_MODES[modes]).boot
+    assert aes_boot.floppy_left(run) == aes_boot.floppy_left(boot) and len(run.fdc_events) == FDC_EVENTS_OF_A_DOOR_RUN
+
+
+@pytest.mark.parametrize("boot", stack.THE_BOOTS)
+def test_a_start_up_run_reads_its_disk_through_the_fdc_model_as_the_rom_s_own_boot_does(boot):
+    """THE START-UP RUN THROUGH THE FDC MODEL (D4 P5c1): the ROM's own boot watched at its routines is the ROM's own boot
+    — its cost to the instruction, and what it leaves of the floppy, by value."""
+    machine, disk = stack.THE_BOOTS[boot]()
+    run, booted = stack.start_up_run(boot), aes_boot.booted(machine, disk)
+    assert aes_boot.floppy_left(run) == aes_boot.floppy_left(booted) and run.instructions == booted.instructions
+    assert len(run.fdc_events) == FDC_EVENTS_OF_A_START_UP[boot]
+
+
+@pytest.mark.parametrize("shore", BLOBS)
+def test_a_blob_s_start_up_run_leaves_the_floppy_as_its_carry_had_it(shore):
+    """...AND THE BLOB'S OWN (laid at the pre-init stop of the blank disk, the one it is run over): no read on the way to
+    deskmain — the chip and port A the carry's, untouched (as the ROM's own run leaves them, above)."""
+    run, carry = stack.our_start_up_run(shore, stack.DESKMAIN_ROM), aes_boot._carry_into(aes_boot.blank_disk())
+    assert aes_boot.floppy_left(run) == ((), carry.chip, carry.port_a)
+
+
+def test_a_door_run_and_a_start_up_run_leave_the_fdc_model_disarmed(monkeypatch):
+    """Made here and now, each run DISARMS the model it armed (`emu.fdc_disarm` in its `finally`): the next run in the
+    process is not left with the battery's bays. THE DOOR RUN'S HELD WHERE IT HANDS BACK (review RP5c1's REQ-3): after its
+    `finally` it reads the ROM's own boot of the pair for the stacks' layout (`aes_boot.accessory_machine`) — a boot that,
+    made cold, disarms in its own `finally` — so the model is read as that read begins, whatever the cache holds."""
+    seen, accessory_machine = [], aes_boot.accessory_machine
+
+    def read_when_asked(*arguments, **named):
+        seen.append(emu.fdc_armed())
+        return accessory_machine(*arguments, **named)
+    monkeypatch.setattr(aes_boot, "accessory_machine", read_when_asked)
+    stack._door_run.derive(*stack.door_run_arguments(stack.QUIETLY))
+    assert seen == [False], "the door run disarmed before anything after it ran"
+    assert not emu.fdc_armed(), "after a door run"
+    machine, disk = stack.THE_BOOTS[stack.TWO_QUIET_ACCESSORIES]()
+    stack._start_up_run.derive(machine, disk, stack.WATCHED_IN_THE_ROM_S_BOOT, None, None, aes_boot._carry_into(disk))
+    assert not emu.fdc_armed(), "after a start-up run"
+
+
+A_STAGED_FDC_REFUSAL = "STAGED BY THE TEST: the FDC model refused"
+
+
+def test_a_refusal_of_the_fdc_model_refuses_the_door_run_and_the_start_up_run_by_name(monkeypatch):
+    """A REFUSAL OF THE MODEL, STAGED (no run here makes one: the boots write nothing and read the disk they booted with):
+    what the run left read with a cause named (`boot_launch.fdc_left`, as `aes_boot.ThroughTheModel.left` reads it — the
+    kit's own vet inside the run is the first line, this the second) — each run is then REFUSED BY NAME, the model's
+    sentence in it, never kept as a measurement; and the model is disarmed behind it."""
+    door = stack.door_run_arguments(stack.QUIETLY)
+    machine, disk = stack.THE_BOOTS[stack.TWO_QUIET_ACCESSORIES]()
+    carry = aes_boot._carry_into(disk)
+    monkeypatch.setattr(boot_launch, "fdc_left", lambda carry: ((), [A_STAGED_FDC_REFUSAL], None, carry.port_a))
+    with pytest.raises(aes_boot.Refused, match=f"the door run of the stack battery's: {A_STAGED_FDC_REFUSAL}"):
+        stack._door_run.derive(*door)
+    assert not emu.fdc_armed()
+    with pytest.raises(aes_boot.Refused, match=f"the start-up run of the stack battery's: {A_STAGED_FDC_REFUSAL}"):
+        stack._start_up_run.derive(machine, disk, stack.WATCHED_IN_THE_ROM_S_BOOT, None, None, carry)
+    assert not emu.fdc_armed()
+
+
+def test_a_start_up_run_from_another_carry_is_caught():
+    """THE NEGATIVE (R-P5-2: the carry is derived per disk, never declared): the accessory pair's start-up run from ANOTHER
+    disk's carry — the files capture's, its head where that capture's record says — reads its disk otherwise than the
+    ROM's own boot does: its FDC ledger is not the boot's. (The carry B6 leaves at `$fc047a` would not do: from it the
+    same reads are made — measured, P5c1.)"""
+    machine, disk = stack.THE_BOOTS[stack.TWO_QUIET_ACCESSORIES]()
+    other = aes_boot._carry_into(aes_boot.files_disk_of())
+    assert other != aes_boot._carry_into(disk), "the premise: another carry"
+    run = stack._start_up_run.derive(machine, disk, stack.WATCHED_IN_THE_ROM_S_BOOT, None, None, other)
+    assert run.fdc_events != aes_boot.booted(machine, disk).fdc_events
+
+
+def test_a_kept_door_run_and_start_up_run_asked_inside_a_held_profile_run_nothing(tmp_path, monkeypatch):
+    """THE CONTRACT (`aes_event.vet_the_profile_is_free`: "a kept derivation asked beforehand is served and runs nothing"):
+    the carry each run starts from is kept (`boot_launch.carry_at_gem_entry`), so a door run and a start-up run already
+    kept, asked while a measurement holds the cycle profile, are SERVED — not refused, the profile's tallies untouched.
+    Over a cache of the test's own, made here first; sampling switched off for it (as `test_aes_boot`'s for a boot)."""
+    monkeypatch.setattr(derived, "ROOT", tmp_path / "derived")
+    monkeypatch.setattr(derived, "_CLAIMS_HELD", [])
+    monkeypatch.delenv(derived.DERIVED_OFF, raising=False)
+    monkeypatch.setattr(derived, "_candidate_is_the_project_s", lambda: True)
+    monkeypatch.setattr(derived, "SAMPLED_ONE_IN", 0)
+
+    def as_a_fresh_process():               # ...nothing remembered in this one: what a new process finds
+        for per_process in (aes_boot._midboot, aes_boot._carry_of_the_disk, stack.start_up_run):
+            per_process.cache_clear()
+
+    def asked():
+        return stack.measured_at_the_door(stack.QUIETLY), stack.start_up_run(stack.TWO_QUIET_ACCESSORIES)
+    as_a_fresh_process()
+    kept = asked()                          # ...made into the test's own cache: the runs AND their carry
+    as_a_fresh_process()
+    emu.prof_enable(True)
+    emu.prof_reset()
+    try:
+        with stack.aes_event.profile_held("the contract's own measurement"):
+            served = asked()
+        ran = emu.prof_cycles(0, aes_boot.RAM_BYTES) + emu.prof_cycles(emu.ROM_BASE, emu.ROM_END)
+        assert ran == 0, "a served run ran something under the held profile"
+    finally:
+        emu.prof_enable(False)
+    assert served == kept
 
 
 def test_the_report_says_less_left_than_under_the_rom_where_ours_is_entered_deeper(blob):
@@ -2269,17 +2390,17 @@ def test_who_ran_is_one_run_s_own_cycles_over_the_whole_of_gem_s_text_whatever_t
     assert outside[0] < lo
     machine, disk = stack.THE_BOOTS[stack.THE_BLANK_DISK]()
     base = stack.blob_of(SHIPPED).base
-    laid = (base, image, base)
-    runs = [stack._start_up_run.derive(machine, disk, (), base + len(image), laid) for _each in range(2)]
+    laid, carry = (base, image, base), aes_boot._carry_into(disk)
+    runs = [stack._start_up_run.derive(machine, disk, (), base + len(image), laid, carry) for _each in range(2)]
     for run in runs:
         assert run.ended[0] == base + len(image)
         assert run.the_rom_s == len(inside) * RTS_CYCLES, "GEM's own text, run from a laid image — and no `rts` outside it"
         assert run.ours >= len(inside + outside) * JSR_ABSOLUTE_LONG_CYCLES
     assert runs[0] == runs[1], "the second run's cycles are its own"
     # ...and THE ROM'S OWN BOOT made after them is still no cycle of a laid image's, and many of GEM's.
-    the_rom_s = stack._start_up_run.derive(machine, disk, (), stack.GEM_MAIN_ROM, None)
+    the_rom_s = stack._start_up_run.derive(machine, disk, (), stack.GEM_MAIN_ROM, None, carry)
     assert the_rom_s.ours == 0 < the_rom_s.the_rom_s and the_rom_s.ended[0] == stack.GEM_MAIN_ROM
-    assert stack._start_up_run.derive(machine, disk, (), stack.GEM_MAIN_ROM, None).the_rom_s == the_rom_s.the_rom_s
+    assert stack._start_up_run.derive(machine, disk, (), stack.GEM_MAIN_ROM, None, carry).the_rom_s == the_rom_s.the_rom_s
 
 
 def test_a_blob_laid_over_bytes_that_are_not_clear_is_refused():
@@ -2290,7 +2411,7 @@ def test_a_blob_laid_over_bytes_that_are_not_clear_is_refused():
     over = addrs.SYSVAR_FRCLOCK - len(image)
     assert any(machine.ram[over:over + len(image)]), "the premise: the machine's own bytes lie there"
     with pytest.raises(AssertionError, match="the span the blob is laid in is not clear at the pre-init stop"):
-        stack._start_up_run.derive(machine, disk, (), over + len(image), (over, image, over))
+        stack._start_up_run.derive(machine, disk, (), over + len(image), (over, image, over), aes_boot._carry_into(disk))
 
 
 def test_a_trap_2_on_the_first_stack_is_refused_by_the_gate_s_bound(monkeypatch):

@@ -38,6 +38,7 @@ import aes_event
 import aes_ourboot as ob
 import aes_stack
 import aes_switch
+import boot_late
 import case
 import isr
 import transcription
@@ -165,6 +166,91 @@ def test_labelled_staging_our_boot_makes_the_calls_of_the_disk_the_rom_s_boot_ma
     assert ours.hardware_writes == the_rom_s.hardware_writes, "the same bytes to the IKBD, the same off-image stores"
 
 
+# ---- THE FIRST PASSES THROUGH THE FDC MODEL (D4 P5c1): a run from the pre-init stop answers no driver entry --------------
+# Each shore's first pass leaves of the floppy, BY VALUE, what the ROM's own boot to deskmain's entry leaves
+# (`aes_boot.booted`, D4 P5b's) — the same ledger, chip and port A. Its ledger's length, measured: the blank disk's boot
+# reads nothing before deskmain, DESKTOP.INF's (either resolution) its three sectors. A pass through the served door is
+# still answered at the driver's entries (`carry_of` None: P5c2).
+FDC_EVENTS_OF_A_FIRST_PASS = {BLANK: 0, INF: 48, INF_CHANGED: 48}
+assert FDC_EVENTS_OF_A_FIRST_PASS[BLANK] == 0 < FDC_EVENTS_OF_A_FIRST_PASS[INF], "a reading pass held"
+BETWEEN_TWO_READS = "ldaccs"            # a checkpoint of DESKTOP.INF's first pass where the chip is not the carry's
+# ...THE CARRY THERE, measured (review RP5c1's REQ-1: by value — port A and the chip, so `where_it_stands`'s port-A read is
+# pinned too), and how many FDC ledger entries the pass makes after it (RP5c1's NIT-3)
+CARRY_BETWEEN_TWO_READS = boot_late.Carry(0x25, bytes.fromhex("c47b00008000a00013010201a00000010100010100000000"))
+FDC_EVENTS_AFTER_THE_STOP = 16
+
+
+@every_blob
+@pytest.mark.parametrize("disk", THE_FIRST_PASSES)
+def test_a_first_pass_reads_its_disk_through_the_fdc_model_as_the_rom_s_own_boot_does_on_both_shores(disk, blob):
+    """THE FIRST PASS THROUGH THE FDC MODEL (D4 P5c1): the ROM's own driver on both shores, its floppy left as the ROM's
+    boot to deskmain's entry leaves it."""
+    both = ob.both_shores(THE_FIRST_PASSES[disk], the_blob(blob))
+    machine, image = ob.DISKS[disk]()
+    to_the_desk = aes_boot.booted(machine, image, until=aes_boot.deskmain_entry(None))
+    assert aes_boot.floppy_left(both.the_rom_s) == aes_boot.floppy_left(to_the_desk) == aes_boot.floppy_left(both.ours)
+    assert len(both.the_rom_s.fdc_events) == FDC_EVENTS_OF_A_FIRST_PASS[disk]
+    assert ob.carry_of(THE_FIRST_PASSES[disk]) == aes_boot._carry_into(image) and ob.carry_of(THE_TEARDOWN) is None
+
+
+def test_a_pass_through_the_served_door_is_still_answered_until_p5c2():
+    """THE HONEST INTERIM (review RP5c1's NIT-2): a pass begun at deskmain's entry through the served door still has its
+    floppy answered at the driver's entries — no FDC ledger, no carry at any stop. P5c2 flips this, a deliberate re-pin."""
+    both = ob.both_shores(THE_TEARDOWN, the_blob(SHIPPED))
+    for run in (both.the_rom_s, both.ours):
+        assert aes_boot.floppy_left(run) == (None, None, None) and {stop.carry for stop in run.stops} == {None}
+
+
+def _run_on_from(both, since, carry):
+    """The ROM's shore of `both` RUN AGAIN FROM ITS KEPT STOP `since` to where the pass ends, from `carry` — a
+    `watched_over` as `ob.noise_proved` makes one, nothing noised."""
+    began, (machine, disk) = ob.checkpoints_of(both.the_rom_s)[since], ob.DISKS[both.a_pass.disk]()
+    memory = bytearray(BASE_IMAGE)
+    memory[:aes_boot.RAM_BYTES] = began.ram
+    until = ob.until_of(both.a_pass, None)
+    return ob.watched_over(memory, began.registers, disk, machine.io, None, {until: both.a_pass.until}, until,
+                           ob.the_rom_s_tally, carry=carry)
+
+
+def test_a_run_begun_at_a_kept_stop_from_the_stop_s_carry_ends_as_the_pass_does():
+    """THE CARRY A KEPT STOP HOLDS (`Stop.carry`: what `ob.noise_proved` runs on from): DESKTOP.INF's first pass made
+    again from a stop between two of its reads, from that stop's carry, ends with the pass's megabyte, registers, chip
+    and port A — its FDC ledger the pass's own last events — and leaves the model disarmed. THE NEGATIVE: from the
+    pass's first carry (the chip the stop's is not) the same run talks to the FDC otherwise — its ledger is not the
+    pass's (its megabyte is: measured, P5c1 — so the ledger is the check, `noise_proved`'s RAM comparison alone would not
+    see a stop's carry lost)."""
+    both = ob.both_shores(THE_FIRST_PASSES[INF], the_blob(SHIPPED))
+    stop, plain = ob.checkpoints_of(both.the_rom_s)[BETWEEN_TWO_READS], both.the_rom_s
+    first_carry = plain.stops[0].carry
+    assert first_carry == ob.carry_of(THE_FIRST_PASSES[INF]) and stop.carry == CARRY_BETWEEN_TWO_READS
+    assert (stop.carry.port_a != first_carry.port_a and stop.carry.chip != first_carry.chip), "the premise: both moved by the stop"
+    run = _run_on_from(both, BETWEEN_TWO_READS, stop.carry)
+    assert not ob.emu.fdc_armed(), "the watched run disarms the model it armed"
+    assert len(run.fdc_events) == FDC_EVENTS_AFTER_THE_STOP == len(plain.fdc_events) - stop.fdc_seen
+    assert run.fdc_events == plain.fdc_events[stop.fdc_seen:]
+    assert (run.ended.ram, run.ended.registers, run.fdc_chip, run.port_a) == (plain.ended.ram, plain.ended.registers,
+                                                                              plain.fdc_chip, plain.port_a)
+    wrong = _run_on_from(both, BETWEEN_TWO_READS, first_carry)
+    assert wrong.fdc_events != run.fdc_events, "another carry, the same ledger"
+
+
+def test_a_noise_run_from_a_stop_whose_carry_is_not_its_own_is_refused_by_its_fdc_ledger():
+    """`noise_proved`'S FDC CHECK (review RP5c1's REQ-2), RED: the same proof over the DESKTOP.INF pass with the kept
+    stop's carry replaced by the pass's first — the noised run then makes another FDC ledger between the two stops than
+    the plain run (its megabyte the same: the RAM comparison alone passed it), and is REFUSED BY NAME; with the stop's own
+    carry it passes."""
+    both = ob.both_shores(THE_FIRST_PASSES[INF], the_blob(SHIPPED))
+    kept = list(ob.checkpoints_of(both.the_rom_s))
+    until = kept[kept.index(BETWEEN_TWO_READS) + 1]
+    assert ob.noise_proved(both, BETWEEN_TWO_READS, until, 1)[:2] == ((), [])
+    first_carry = both.the_rom_s.stops[0].carry
+    stops = tuple(stop._replace(carry=first_carry) if stop.what == BETWEEN_TWO_READS and stop.ram is not None else stop
+                  for stop in both.the_rom_s.stops)
+    lost = both._replace(the_rom_s=both.the_rom_s._replace(stops=stops))
+    with pytest.raises(ob.Refused, match=f"made again from {BETWEEN_TWO_READS} to .* talked to the FDC otherwise than the plain run"):
+        ob.noise_proved(lost, BETWEEN_TWO_READS, until, 1)
+
+
 @every_blob
 @every_machine
 def test_labelled_staging_on_the_our_boot_machine_no_entry_is_held_by_value_as_the_rom_s(disk, blob):
@@ -259,11 +345,12 @@ def test_labelled_staging_what_the_our_boot_refuses_each_by_name(blob):
     memory[laid.start:laid.start + WORD_BYTES] = struct.pack(">H", TRAP_7)
     with pytest.raises(Refused, match=r"THE BUILD'S OWN HALT, `trap #7` at .* \(blob \+ "):
         ob.watched_over(memory, registers, disk, io, laid, ob.places_of(a_pass.checkpoints, the_blob(blob)), ob.until_of(a_pass, the_blob(blob)),
-                    ob.our_tally(the_blob(blob)))
+                    ob.our_tally(the_blob(blob)), carry=ob.carry_of(a_pass))
     # ...and THE ROM'S START-UP AFTER ALL, IN A PASS (the same craft, watched: `who_ran` refuses the pass it ends).
     memory, registers, _disk, io, laid = ob.began_at(a_pass, the_blob(blob))
     memory[laid.start:laid.start + len(A_JUMP_TO_THE_ROM_S_GEM_ENTRY)] = A_JUMP_TO_THE_ROM_S_GEM_ENTRY
-    ran = ob.watched_over(memory, registers, disk, io, the_rom_s_after_all, {}, addrs.AES_ROM_DESKMAIN, ob.our_tally(the_blob(blob)))
+    ran = ob.watched_over(memory, registers, disk, io, the_rom_s_after_all, {}, addrs.AES_ROM_DESKMAIN, ob.our_tally(the_blob(blob)),
+                          carry=ob.carry_of(a_pass))
     both = ob.both_shores(a_pass, the_blob(blob))
     with pytest.raises(ob.Refused, match=r"WHO RAN: our run spent [1-9]\d* cycles IN THE ROM'S OWN GEM TEXT"):
         ob.who_ran(both._replace(ours=ran))
@@ -488,7 +575,7 @@ def test_labelled_craft_a_profiled_run_a_watched_run_s_tally_asks_for_is_refused
     memory, registers, disk, io, _ours = ob.began_at(TO_THE_COPY, None)
     with pytest.raises(AssertionError, match=f"A PROFILED RUN INSIDE ANOTHER: {A_KEPT_ANSWER_MADE_AGAIN}"):
         ob.watched_over(memory, registers, disk, io, None, ob.places_of(TO_THE_COPY.checkpoints, None), ob.until_of(TO_THE_COPY, None),
-                        a_tally_that_makes_one)
+                        a_tally_that_makes_one, carry=ob.carry_of(TO_THE_COPY))
 
 
 # ---- gem_entry's ARMS (ruling W4-R5) ----------------------------------------------------------------------------------------------
@@ -544,7 +631,8 @@ def test_labelled_staging_labelled_craft_the_skip_arm_of_the_vector_test_is_the_
         if ours is not None:
             memory[ours.base:ours.base + len(ours.image)] = ours.image
         tally = ob.the_rom_s_tally if shore is None else ob.our_tally(shore)
-        runs[shore is None] = ob.watched_over(memory, registers, disk, io, ours, ob.places_of(a_pass.checkpoints, shore), ob.until_of(a_pass, shore), tally)
+        runs[shore is None] = ob.watched_over(memory, registers, disk, io, ours, ob.places_of(a_pass.checkpoints, shore), ob.until_of(a_pass, shore), tally,
+                                              carry=ob.carry_of(a_pass))
     the_rom_s, ours = runs[True].ended, runs[False].ended
     ob.vet_alike(f"the skip arm ({blob})", the_rom_s, ours, the_blob(blob), ())
     assert case.long_in(ours.ram, LINE_F_VECTOR) == case.long_in(crafted, LINE_F_VECTOR) and not case.long_in(ours.ram, LINE_F_VECTOR) >> 24

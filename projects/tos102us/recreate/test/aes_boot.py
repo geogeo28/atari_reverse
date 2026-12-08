@@ -1774,23 +1774,62 @@ def records_read(hardware_writes, fdc_events):
 # ROM's own code down to the ROM's lower driver ON BOTH SHORES — a takeover's, a door's and an our-boot's too — and below it
 # the kit's FDC/DMA model, armed for the run (R-D4-1): the boot's disk in drive A: lent READ-ONLY (a boot writes nothing: a
 # write would be refused by the model, by name), drive B: as the capture's (present, empty), GPIP's other bits the COLD arm's,
-# port A and the chip THE CARRY. `Floppy` is constructed for its vets alone — the vectors name the ROM's driver, the driver's
-# record is the disk's — and answers nothing: its calls and its classes are empty.
+# port A and the chip THE CARRY (`ThroughTheModel`).
+class ThroughTheModel:
+    """THE FLOPPY THROUGH THE FDC MODEL for one run (above): `disk` in drive A:, `carry` (a
+    `boot_late.Carry`) what the chip and port A start from. `vetted`: a `Floppy` constructed for its vets alone — the
+    vectors name the ROM's driver, the driver's record is the disk's — which answers nothing (its calls and its classes
+    stay empty); `floppy`, what the `_Run` is handed (no entry answered); `seeds`, its declarations. `arm()` before the
+    run, `left(what)` while the model is still armed — at the run's end or at a stop inside it — and `emu.fdc_disarm()`
+    in the caller's `finally`. Its runs: a boot from a pre-init capture (`_booted`) and, since D4 P5c1, the stack
+    battery's door and start-up runs and `aes_ourboot.watched_over`'s — a pass from the pre-init stop, and a run made
+    again from one of its kept stops (`aes_ourboot.noise_proved`), from the carry that stop holds."""
+
+    def __init__(self, memory, disk, carry):
+        import boot_launch              # (it imports this module: read lazily)
+        self.vetted, self.carry, self.floppy = Floppy(memory, disk), carry, boot_launch.NO_ANSWER
+        self.seeds = boot_launch.fdc_seeds(carry, boot_launch.gpip_at_the_mid_boot())
+        self._bays = boot_launch.bays(disk)
+
+    def arm(self):
+        emu.fdc_arm(*self._bays, chip=self.carry.chip)
+
+    def left(self, what):
+        """`(the FDC ledger, the chip, PSG port A)` the run has left so far — REFUSED BY NAME (`what`) where the model
+        refused."""
+        import boot_launch
+        fdc_events, causes, chip, port_a = boot_launch.fdc_left(self.carry)
+        if causes:
+            raise Refused(f"{what}: " + "; ".join(causes))
+        return fdc_events, chip, port_a
+
+    def where_it_stands(self, what):
+        """`(THE CARRY where the run stands — a `boot_late.Carry`: what a run begun there starts from —, how many
+        entries the run's FDC ledger holds so far)`: a run begun there makes the ledger's entries from that one on."""
+        import boot_late
+        fdc_events, chip, port_a = self.left(what)
+        return boot_late.Carry(port_a, chip), len(fdc_events)
+
+
+def floppy_left(run):
+    """`(the FDC ledger, the chip, PSG port A)` a run through the FDC model left — a `Boot`'s, or any run's that holds
+    the three (`aes_stack.DoorRun`, `aes_stack.StartUpRun`, `aes_ourboot.Watched`)."""
+    return run.fdc_events, run.fdc_chip, run.port_a
+
+
 @derived.kept
 def _booted(machine, disk, carry, budget=BOOT_INSNS, until=None, ours=None, laid=AT_THE_FIRST_ENTRY):
-    import boot_launch
     ours_boots = laid == AT_GEM_ENTRY
     if ours_boots:
         vet_an_our_boot_is_asked_right(machine, disk, ours)
     memory = bytearray(BASE_IMAGE)                  # ...for the ROM in it: the megabyte below is the pre-init machine's
     memory[:RAM_BYTES] = machine.ram
-    floppy = Floppy(memory, disk)
-    drive_a, drive_b = boot_launch.bays(disk)
-    seeds = boot_launch.fdc_seeds(carry, boot_launch.gpip_at_the_mid_boot())
+    model = ThroughTheModel(memory, disk, carry)
+    floppy, seeds = model.vetted, model.seeds
     booting = BootingOurs(memory, ours) if ours_boots else None
     taking = _TakingOver(memory, ours, laid) if ours is not None and not ours_boots else None
-    run = (_Run(memory, boot_launch.NO_ANSWER, budget, until=until, ours=ours, observing=booting.watched, seeds=seeds)
-           if ours_boots else _Run(memory, boot_launch.NO_ANSWER, budget, until=until, taking=taking, seeds=seeds))
+    run = (_Run(memory, model.floppy, budget, until=until, ours=ours, observing=booting.watched, seeds=seeds)
+           if ours_boots else _Run(memory, model.floppy, budget, until=until, taking=taking, seeds=seeds))
     profiled = ours_boots or (taking is not None and taking.profiled)
     if profiled:
         aes_event.vet_the_profile_is_free("an our-boot" if ours_boots else "a door boot")      # ...refused by name, before
@@ -1804,7 +1843,7 @@ def _booted(machine, disk, carry, budget=BOOT_INSNS, until=None, ours=None, laid
         # `BootingOurs.made`), on for this run alone: its tallies are read as DIFFERENCES, nothing reset — but the
         # profile is one switch of the oracle's, so such a boot is never derived inside another measurement's
         # profiled run (it would be left off for the rest of it).
-        emu.fdc_arm(drive_a, drive_b, chip=carry.chip)
+        model.arm()
         if profiled:
             emu.prof_enable(True)
         if ours_boots:
@@ -1814,9 +1853,7 @@ def _booted(machine, disk, carry, budget=BOOT_INSNS, until=None, ours=None, laid
         registers = _registers_now()
         writes, truncated = emu.bench_writes(memory)
         streams = (tuple(emu.io_events()), tuple(emu.hw_events()), tuple(emu.hw_writes()))
-        fdc_events, causes, chip, port_a = boot_launch.fdc_left(carry)
-        if causes:
-            raise Refused("THE BOOT: " + "; ".join(causes))
+        fdc_events, chip, port_a = model.left("THE BOOT")
         _vet_nothing_stored_under_the_rom_s_shadow(machine.ram, memory, writes, "THE BOOT")
         if ours is not None and truncated:
             raise Refused("the boot's write ledger saturated: what it stored over the blob's span is not known")

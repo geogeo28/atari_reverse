@@ -157,15 +157,18 @@ def our_address(checkpoint, blob):
 
 
 # ---- ONE WATCHED RUN ---------------------------------------------------------------------------------------------------------
-Stop = namedtuple("Stop", "what sp registers instructions cycles written tally ram running")
+Stop = namedtuple("Stop", "what sp registers instructions cycles written tally ram running carry fdc_seen", defaults=(None, None))
 Stop.__doc__ = """One arrival of a watched run: `what` (a checkpoint's name, `RETURNED` of one, A_SWITCH); the
 supervisor stack pointer and the register file there; the run's `instructions` and `cycles` so far; how many stores
 its ledger held (`written`); the caller's `tally` there, as differences from the run's start; the megabyte (`ram`:
 kept at a checkpoint's FIRST arrival, None at any other stop); and the process `running` (the PD `rlr` names — at
-A_SWITCH the one being entered)."""
-Watched = namedtuple("Watched", "stops ledger ended served")
+A_SWITCH the one being entered); and, of a run THROUGH THE FDC MODEL (`watched_over`'s `carry`), the `carry` there
+(`boot_late.Carry`: what a run begun from the kept megabyte starts from — `noise_proved`'s) and `fdc_seen`, how many
+entries the run's FDC ledger held there, where the megabyte is kept; else None."""
+Watched = namedtuple("Watched", "stops ledger ended served fdc_events fdc_chip port_a", defaults=(None, None, None))
 Watched.__doc__ = """One shore's run (`watched_over`): every `Stop` in order; its write `ledger` (each address stored, in
-order); the `Stop` it `ended` at; and the routines `served` in place on the way (`aes_boot.Served` each)."""
+order); the `Stop` it `ended` at; the routines `served` in place on the way (`aes_boot.Served` each); and, of a run
+THROUGH THE FDC MODEL, its FDC ledger (`fdc_events`), the chip and PSG port A it left — None for an answered run."""
 A_PASS_INSNS = aes_boot.BOOT_INSNS
 PROFILE_HELD_BY_A_WATCHED_RUN = "a run of the two shores watched at its checkpoints (`aes_ourboot.watched_over`)"
 
@@ -175,8 +178,9 @@ class _Watching:
     a routine of `returns` given a stop at its return address as its entry is arrived at, and a routine of `serving`
     ANSWERED WHERE THE RUN STANDS AT ITS ENTRY (the served door's own act, in place)."""
 
-    def __init__(self, memory, places, tally, returns, serving, ours, crafted=(), door=None):
+    def __init__(self, memory, places, tally, returns, serving, ours, crafted=(), door=None, model=None):
         self._memory, self._tally, self._returns, self._serving, self._ours = memory, tally, returns, dict(serving), ours
+        self._model = model
         self._door = dict(door or {})
         self._crafted = dict(crafted)
         self.stops, self.served, self._began, self._seen = [], [], None, set()
@@ -190,13 +194,18 @@ class _Watching:
         holds the last run's: the file it will be given is the one kept)."""
         self._began = self._tally()
         sp = registers["isp"] if registers["sr"] & aes_boot.SR_SUPERVISOR else registers["usp"]
-        self.stops.append(self._stop(BEGAN, sp, True)._replace(registers=dict(registers), instructions=0, cycles=0, written=0))
+        began = self._stop(BEGAN, sp, True, begun=True)
+        self.stops.append(began._replace(registers=dict(registers), instructions=0, cycles=0, written=0))
 
-    def _stop(self, what, sp, keep):
+    def _stop(self, what, sp, keep, begun=False):
         cost = aes_event.run_cost()
         tally = tuple(now - then for now, then in zip(self._tally(), self._began))
+        carry = fdc_seen = None
+        if keep and self._model is not None:        # ...before the run's first instruction, the carry it is armed with
+            carry, fdc_seen = (self._model.carry, 0) if begun else self._model.where_it_stands(f"a watched run, at {what}")
         return Stop(what, sp, aes_boot._registers_now(), cost["insns"], cost["cycles"], aes_boot._CPU.osh_num_writes(), tally,
-                    bytes(self._memory[:RAM_BYTES]) if keep else None, case.long_in(self._memory, aes.AES_RLR) & BUS)
+                    bytes(self._memory[:RAM_BYTES]) if keep else None, case.long_in(self._memory, aes.AES_RLR) & BUS, carry,
+                    fdc_seen)
 
     def _arrived(self, what):
         def read(memory, sp):
@@ -223,7 +232,7 @@ class _Watching:
 
 
 def watched_over(memory, registers, disk, io, ours, places, until, tally, returns=(), serving=None, crafted=(), budget=A_PASS_INSNS,
-                 door=None):
+                 door=None, *, carry):
     """ONE SHORE'S RUN over the sixteen megabytes `memory`, entered with `registers`, `disk` in the drive: observed at
     each address of `places` (`{address: what}`), ended at its first arrival at `until`. `ours`: the blob the
     machine holds (an `aes_boot.Ours`), None on the ROM's shore. `tally`: what is read at every stop (a tuple of
@@ -231,16 +240,25 @@ def watched_over(memory, registers, disk, io, ours, places, until, tally, return
     where the run stands at its entry. `crafted`: `((what, ((address, bytes), ...)), ...)` — A LABELLED CRAFT, bytes
     laid where the run first arrives at that checkpoint (its `Stop` kept first: the machine as the run made it). A
     `Watched`. THE PROFILE IS ON FOR THE RUN (the caller's tally reads it), never reset: refused by name inside
-    another profiled measurement. `door`: the served door's entries of the blob (`served_door_of`)."""
+    another profiled measurement. `door`: the served door's entries of the blob (`served_door_of`). `carry`: THE FLOPPY
+    THROUGH THE FDC MODEL from it (`aes_boot.ThroughTheModel`, D4 P5c1: a run from the pre-init stop — `carry_of`, derived
+    by the caller BEFORE this run: the carry's launch is a profiled run of its own; or a kept `Stop`'s); None: the floppy
+    answered at the driver's entries (`aes_boot.Floppy`: a run through the served door, until P5c2). REQUIRED, said by
+    every caller: a run from the pre-init stop that forgot it would be answered unseen."""
+    model = aes_boot.ThroughTheModel(memory, disk, carry) if carry is not None else None
     watching = _Watching(memory, {address: what for address, what in places.items() if address != until}, tally,
-                         returns, serving or {}, ours, crafted, door)
-    run = aes_boot._Run(memory, aes_boot.Floppy(memory, disk), budget, until=until, ours=ours, observing=watching.observing)
+                         returns, serving or {}, ours, crafted, door, model)
+    floppy, seeds = (model.floppy, model.seeds) if model is not None else (aes_boot.Floppy(memory, disk), None)
+    run = aes_boot._Run(memory, floppy, budget, until=until, ours=ours, observing=watching.observing, seeds=seeds)
     run._observing = watching.observing     # ...the SAME dict: a return's stop is added while the run is in flight
     # The tallies' module FIRST: its first import in a process derives kept answers, and a sampled one is MADE AGAIN —
     # a profiled step of its own (`aes_desk.stepped`), which would switch the profile off inside this run unseen.
     bench_tier3()
     aes_event.vet_the_profile_is_free("a watched run of the two shores")
+    if model is not None:
+        model.arm()
     emu.prof_enable(True)
+    fdc = (None, None, None)
     try:
         with aes_event.profile_held(PROFILE_HELD_BY_A_WATCHED_RUN):
             watching.begun(registers)       # ...its first tally inside the hold: a profiled run the tally asks is refused
@@ -250,12 +268,15 @@ def watched_over(memory, registers, disk, io, ours, places, until, tally, return
         _writes, truncated = emu.bench_writes(memory)
         if truncated:
             raise Refused("the watched run's write ledger saturated: what it stored between two checkpoints is not known")
+        if model is not None:
+            fdc = model.left("a watched run of the two shores")
     finally:
         emu.prof_enable(False)
+        emu.fdc_disarm()
         aes_boot._CPU.m68k_set_irq(aes_boot.NO_INTERRUPT)
         emu.bench_abort()
     aes_boot.rom_bench.vet_the_run_just_made("a watched run of the two shores")
-    return Watched(tuple(watching.stops) + (ended,), ledger, ended, tuple(watching.served))
+    return Watched(tuple(watching.stops) + (ended,), ledger, ended, tuple(watching.served), *fdc)
 
 
 # ---- A PASS: where both shores' runs begin, what they are watched at, where they end -------------------------------------------
@@ -361,7 +382,7 @@ def began_at(a_pass, blob):
     `aes_boot`'s own lay, its premises vetted), or deskmain's entry of that shore's boot, ANSWERED (the served door)."""
     machine, disk = DISKS[a_pass.disk]()
     ours = aes_boot.ours_of(blob) if blob is not None else None
-    if a_pass.answer is None:
+    if from_the_pre_init_stop(a_pass):
         memory = bytearray(BASE_IMAGE)
         memory[:RAM_BYTES] = machine.ram
         if ours is None:
@@ -373,6 +394,19 @@ def began_at(a_pass, blob):
     bench_tier3()                       # ...the registry: a routine called over the machine is framed by its own battery
     _name, _at, memory, _called, registers = aes_boot.answered_at_its_entry(at_the_desk, a_pass.answer, a_pass.calls)
     return memory, registers, at_the_desk.disk, at_the_desk.io, ours
+
+
+def from_the_pre_init_stop(a_pass):
+    """Does `a_pass` begin at the pre-init stop (its boot's own pass), not at deskmain's entry through the served door?"""
+    return a_pass.answer is None
+
+
+def carry_of(a_pass):
+    """THE CARRY a pass's run through the FDC model starts from (D4 P5c1): from the pre-init stop, the capture's own
+    (`aes_boot._carry_into` of its disk, ruling R-P5-2); None for a pass through the served door — its floppy is still
+    answered at the driver's entries (P5c2)."""
+    _machine, disk = DISKS[a_pass.disk]()
+    return aes_boot._carry_into(disk) if from_the_pre_init_stop(a_pass) else None
 
 
 def served_door_of(blob):
@@ -390,7 +424,7 @@ def watched(a_pass, blob=None):
     tally = the_rom_s_tally if blob is None else our_tally(blob)
     return watched_over(memory, registers, disk, io, ours, places_of(a_pass.checkpoints, blob), until_of(a_pass, blob), tally,
                         returns=ENTERED_AND_RETURNED, serving=dict(a_pass.serving), crafted=a_pass.crafted,
-                        door=served_door_of(blob))
+                        door=served_door_of(blob), carry=carry_of(a_pass))
 
 
 # ---- THE CLASSES TWO SHORES' MACHINES DIFFER IN AT A CHECKPOINT, BY NATURE ----------------------------------------------------
@@ -715,7 +749,7 @@ SERVED_AS = "ARGUMENT CLASS (deskmain served {})"
 def case_of(stretch):
     """The row's case: the machine's label, the served door's where the pass goes through it, then what it is."""
     a_pass = stretch.a_pass
-    if a_pass.answer is None:
+    if from_the_pre_init_stop(a_pass):
         return f"{ON_THE_OUR_BOOT_MACHINE}: {stretch.what}"
     served = SERVED_AS.format(f"{a_pass.answer}, a built-in too" if a_pass.serving else a_pass.answer)
     return f"{ON_THE_OUR_BOOT_MACHINE}, {served}: {stretch.what}"
@@ -747,7 +781,10 @@ def noise_proved(both, since, until, seed, also=(), on_ours=False):
     says the classes are residue the ROM never reads. OURS (`on_ours`): what says OUR BUILD never reads them either
     — a C change that came to read residue would redden here and nowhere on the ROM's shore. Answers `(the (address,
     length) runs the machine it arrives with differs at from that shore's plain run's; the registers that differ;
-    how many bytes were noised)` — the first two empty, or a class called dead is read before it is written.
+    how many bytes were noised)` — the first two empty, or a class called dead is read before it is written. THROUGH THE
+    FDC MODEL (a pass from the pre-init stop: `since` holds a carry) the run TALKS TO THE FDC AS THE PLAIN RUN DID between
+    the two stops — its ledger the plain run's entries from `since`'s count to `until`'s — or it is REFUSED BY NAME: the
+    megabyte alone would not see the stop's carry lost (the chip a wrong carry starts from changes the ledger, not RAM).
     LEFT OUT WHERE THE RUN ARRIVES: the noised spans and, on the ROM's shore, every class at `until`; ON OURS THE
     STRICTER LEAVE-OUT — the dead classes there and the blob alone, THE LIVE CLASSES COMPARED (one build's own frames
     are the same bytes on two runs of it). `also`: spans noised BESIDE the dead classes and NOT left out where the
@@ -764,14 +801,26 @@ def noise_proved(both, since, until, seed, also=(), on_ours=False):
     address = next(address for address, what in places_with_returns(both, shore).items() if what == until)
     tally = our_tally(shore) if on_ours else the_rom_s_tally
     run = watched_over(memory, began.registers, disk, _machine.io, aes_boot.ours_of(shore) if on_ours else None, {address: until},
-                       address, tally)
+                       address, tally, carry=began.carry)
     left_out = [*dead, *(each for name, spans in classes_at(the_rom_s[until], ours[until], span).items()
                          if not on_ours or name in DEAD_CLASSES or name == THE_BLOB for each in spans)]
     theirs, mine = bytearray(arrives.ram), bytearray(run.ended.ram)
     for lo, hi in left_out:
         mine[lo:hi] = theirs[lo:hi]
     registers = sorted(name for name in arrives.registers if arrives.registers[name] != run.ended.registers[name])
+    if began.carry is not None:
+        _vet_the_same_fdc_talk(both.ours if on_ours else both.the_rom_s, began, arrives, run)
     return tuple(aes_boot.differing_runs(bytes(theirs), bytes(mine))), registers, sum(hi - lo for lo, hi in dead)
+
+
+def _vet_the_same_fdc_talk(plain, began, arrives, run):
+    """`run`, made again from the kept stop `began` to `arrives`, made the FDC ledger's entries the `plain` run made
+    between the two — or it is refused by name."""
+    expected = plain.fdc_events[began.fdc_seen:arrives.fdc_seen]
+    if run.fdc_events != expected:
+        raise Refused(f"the run made again from {began.what} to {arrives.what} talked to the FDC otherwise than the plain run: "
+                      f"{len(run.fdc_events)} ledger entries, the plain run's {len(expected)} — the stop's carry was not the one "
+                      f"it was run from")
 
 
 def places_with_returns(both, blob):

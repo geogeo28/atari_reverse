@@ -1378,7 +1378,7 @@ EVERY_GADGET = 0xFFF
 QUIETLY, WITH_WINDOWS = "two quiet accessories", "two accessories that each open a window (the first registers a menu entry)"
 DOOR_MODES = {QUIETLY: (aes_boot.QUIET, aes_boot.QUIET),
               WITH_WINDOWS: (aes_boot.with_a_window(EVERY_GADGET, aes_boot.REGISTER), aes_boot.with_a_window(EVERY_GADGET))}
-DoorRun = namedtuple("DoorRun", "idle deepest by_call ours_vdi the_rom_s_vdi screen refused door_ran")
+DoorRun = namedtuple("DoorRun", "idle deepest by_call ours_vdi the_rom_s_vdi screen refused door_ran fdc_events fdc_chip port_a")
 DoorRun.__doc__ = """One shore's boot of an accessory pair behind a door of that shore: `idle` — whose dispatcher's it
 reached (None: it reached none: the run was refused, and what follows is what it stored until then); `deepest`,
 `{which stack: the bytes of it used from the door's takeover on}` (the top less the lowest store — the whole span
@@ -1387,7 +1387,9 @@ under each call the accessory made by `trap #2`; `ours_vdi` / `the_rom_s_vdi`: t
 the blob's own VDI dispatcher and in the ROM's VDI text; `screen`: the digest of the screen the run left; `refused`:
 WHY a run that reached no idle did not, in the run's own words (None where it reached one); `door_ran`: WHO RAN THE
 DOOR, as the takeover's own vet read it where the boot ended — `{what: (cycles at our entries, cycles in the ROM's
-text of it)}` (`aes_boot._TakingOver.made`; None on the ROM's shore and for a run that reached no idle to be vetted at)."""
+text of it)}` (`aes_boot._TakingOver.made`; None on the ROM's shore and for a run that reached no idle to be vetted at).
+THE FLOPPY THROUGH THE FDC MODEL (D4 P5c1, `aes_boot.ThroughTheModel`): `fdc_events`, the kit's FDC ledger of the run, and
+`fdc_chip` / `port_a`, the chip and PSG port A it left."""
 SCREEN_BYTES = 32000
 # THE ROM'S VDI TEXT, as spans: its entry to its tables — the dispatcher, the handlers, the Line-A engines — AND THE
 # ESCAPE'S SUB-DISPATCHER, opcode 5's handler, which lies in the BIOS's range (`src/vdi/escape.S`'s first region: the
@@ -1460,10 +1462,12 @@ PROFILE_HELD_BY_A_DOOR_RUN = "a door run of the stack battery's (`aes_stack._doo
 
 
 @derived.kept
-def _door_run(first, second, shore, blob_s_bytes, our_vdi):
+def _door_run(first, second, shore, blob_s_bytes, our_vdi, carry):
     """THE DERIVATION: the ROM's boot of the accessory pair (`first`, `second`: their modes) behind the door of
     `shore` (above; THE_ROM_S: the ROM's own boot, marked where a takeover would stand), `our_vdi`: the blob's own
-    VDI staged under the trap. A `DoorRun` (`blob_s_bytes` keys the answer: the build this run executes)."""
+    VDI staged under the trap. A `DoorRun` (`blob_s_bytes` keys the answer: the build this run executes). THE FLOPPY
+    THROUGH THE FDC MODEL from `carry` (`aes_boot._carry_into` of the pair's disk: an argument, so the key holds it —
+    and derived by the caller, BEFORE this run's profile is switched on: the carry's launch is a profiled run)."""
     del blob_s_bytes
     blob = None if shore == THE_ROM_S else blob_of(shore)
     machine, disk = aes_boot.accessory_preinit(), aes_boot.accessory_disk_of(first, second)
@@ -1476,10 +1480,12 @@ def _door_run(first, second, shore, blob_s_bytes, our_vdi):
     observing = {handler + addrs.GEM_TRAP2_AES_ARM - addrs.GEM_TRAP2: ("an AES call", marks.at_an_aes_call)}
     if blob is None:
         observing[addrs.AES_ROM_SWITCHTO_RTE] = ("a process entered or resumed", marks.at_the_first_switch)
-    run = aes_boot._Run(memory, aes_boot.Floppy(memory, disk), aes_boot.BOOT_INSNS, taking=taking, observing=observing)
+    model = aes_boot.ThroughTheModel(memory, disk, carry)
+    run = aes_boot._Run(memory, model.floppy, aes_boot.BOOT_INSNS, taking=taking, observing=observing, seeds=model.seeds)
     # THE PROFILE IS ONE SWITCH (`aes_event.profile_held`): this run is a door boot in all but name — asked of the
     # ledger before it switches the profile on, and held in it for its own length.
     aes_event.vet_the_profile_is_free("a door run of the stack battery's")
+    model.arm()
     emu.prof_enable(True)
     refused = door_ran = None
     try:
@@ -1493,11 +1499,13 @@ def _door_run(first, second, shore, blob_s_bytes, our_vdi):
         ledger = aes_boot._CPU.osh_write_addrs()[:aes_boot._CPU.osh_num_writes()]
         _writes, truncated = emu.bench_writes(memory)
         assert not truncated, "the door run's write ledger saturated: its lowest stores are not known"
+        fdc_events, fdc_chip, port_a = model.left("the door run of the stack battery's")
         if taking is not None and run.idle is not None:
             # the takeover's own vets: the door stands, the ROM's door ran no cycle behind it — AND WHAT THEY READ, kept
             door_ran = dict(taking.made(memory, True).door.ran)
     finally:
         emu.prof_enable(False)
+        emu.fdc_disarm()
         aes_boot._CPU.m68k_set_irq(aes_boot.NO_INTERRUPT)
         emu.bench_abort()
     # THE STACKS ARE THE LOADER'S LAYOUT, read off the ROM's own boot of the same pair: a run that reached no idle has
@@ -1506,13 +1514,21 @@ def _door_run(first, second, shore, blob_s_bytes, our_vdi):
     deepest, by_call = _deepest_by_call(stacks, ledger, since, marks.calls)
     screen_at = case.long_in(memory, addrs.SYSVAR_V_BAS_AD) & BUS
     return DoorRun(run.idle, deepest, by_call, ours_now - ours_then, the_rom_s_now - the_rom_s_then,
-                   hashlib.sha256(memory[screen_at:screen_at + SCREEN_BYTES]).hexdigest(), refused, door_ran)
+                   hashlib.sha256(memory[screen_at:screen_at + SCREEN_BYTES]).hexdigest(), refused, door_ran,
+                   fdc_events, fdc_chip, port_a)
+
+
+def door_run_arguments(modes, shore=THE_ROM_S, our_vdi=True):
+    """`_door_run`'s arguments for the pair `modes` behind `shore`'s door — THE CARRY derived here, before the run."""
+    first, second = DOOR_MODES[modes]
+    carry = aes_boot._carry_into(aes_boot.accessory_disk_of(first, second))
+    return first, second, shore, _content_of(shore), our_vdi and shore != THE_ROM_S, carry
 
 
 def measured_at_the_door(modes, shore=THE_ROM_S, our_vdi=True):
     """THE ACCESSORY PAIR `modes` (of DOOR_MODES) BOOTED BEHIND THE DOOR OF `shore`, its own VDI under its traps
     unless `our_vdi` is False: a `DoorRun`."""
-    return _door_run(*DOOR_MODES[modes], shore, _content_of(shore), our_vdi and shore != THE_ROM_S)
+    return _door_run(*door_run_arguments(modes, shore, our_vdi))
 
 
 # ---- THE START-UP AND THE SHELL: gem_entry's two stacks, PD0's from init to the desk (band 5 wave 4; W4-R4, W4-R9) ----------------
@@ -1735,14 +1751,16 @@ def parked_inside_gemdos_s_frame(entered):
 
 
 # ---- ...THE ROM'S BOOT, MEASURED: where each routine is entered, and the lowest store on each stack ------------------------------
-StartUpRun = namedtuple("StartUpRun", "entered lowest parked at_the_reader ended instructions ours the_rom_s")
+StartUpRun = namedtuple("StartUpRun", "entered lowest parked at_the_reader ended instructions ours the_rom_s fdc_events fdc_chip "
+                                      "port_a")
 StartUpRun.__doc__ = """One run of a start-up from the pre-init machine: `entered`, `{address: the supervisor stack
 pointer at its first arrival}` over the addresses watched; `lowest`, `{(which stack, the address watched whose arrival
 begins the stretch — None: the run's start): the lowest address stored on that stack in the stretch}` (no entry where
 nothing was); `parked`, the long PD0's UDA keeps as its stack pointer where the run ended; `at_the_reader`, the four
 bytes under the first stack's top at the reader's arrival (None: not reached); `ended`, `(the PC, the supervisor
 stack pointer)` where the run ended; `instructions`; and WHO RAN, by cycle profile (differences over this run alone):
-`ours`, the cycles in the blob's span (0 where none was laid), `the_rom_s`, in GEM's own text."""
+`ours`, the cycles in the blob's span (0 where none was laid), `the_rom_s`, in GEM's own text. THE FLOPPY THROUGH THE
+FDC MODEL (D4 P5c1): `fdc_events`, the run's FDC ledger, and `fdc_chip` / `port_a`, the chip and PSG port A it left."""
 THE_BLANK_DISK, TWO_QUIET_ACCESSORIES = "the blank disk", "two quiet accessories"
 THE_BOOTS = {THE_BLANK_DISK: lambda: (aes_boot.preinit(), aes_boot.blank_disk()),
              TWO_QUIET_ACCESSORIES: lambda: (aes_boot.accessory_preinit(), aes_boot.accessory_disk_of(aes_boot.QUIET, aes_boot.QUIET))}
@@ -1750,14 +1768,16 @@ PROFILE_HELD_BY_A_START_UP_RUN = "a start-up run of the stack battery's (`aes_st
 
 
 @derived.kept
-def _start_up_run(machine, disk, watched, until, laid, reader=THE_INF_READER_ROM):
+def _start_up_run(machine, disk, watched, until, laid, carry, reader=THE_INF_READER_ROM):
     """THE DERIVATION: the boot of `disk` from the pre-init `machine`, stopped at its first arrival at each of
     `watched` (a sorted tuple of addresses; `reader`, the `#E` reader's entry, is one where its arrival is asked) and
     ended at `until` (None: at its first idle). `laid` None: THE ROM'S OWN BOOT. Else `(base, the blob's bytes, its
     gem_entry)`: THE BLOB LAID where the run stands before its first instruction — the span held clear — and ENTERED
     AT ITS OWN gem_entry with the capture's whole register file (a LABELLED STAGING, ruling W4-R1's: no longword of
     the machine is mapped). A `StartUpRun`. KEPT BY CONTENT though the laid run is THE BLOB's: its bytes are an
-    argument, so a rebuilt blob is another question (`derived.py`'s named exception, as a takeover boot's)."""
+    argument, so a rebuilt blob is another question (`derived.py`'s named exception, as a takeover boot's). THE FLOPPY
+    THROUGH THE FDC MODEL from `carry` (`aes_boot.ThroughTheModel`; the caller's `aes_boot._carry_into(disk)`, derived
+    BEFORE this run's tallies are first read: the carry's launch resets the profile)."""
     memory = bytearray(BASE_IMAGE)
     memory[:aes_boot.RAM_BYTES] = machine.ram
     registers, span = dict(machine.registers), (0, 0)
@@ -1775,9 +1795,12 @@ def _start_up_run(machine, disk, watched, until, laid, reader=THE_INF_READER_ROM
                 marks.append((address, aes_boot._CPU.osh_num_writes()))
                 seen[address] = bytes(mem[stacks[THE_FIRST_STACK][1] - LONG_BYTES:stacks[THE_FIRST_STACK][1]])
         return read
-    run = aes_boot._Run(memory, aes_boot.Floppy(memory, disk), aes_boot.BOOT_INSNS, until=until,
-                        observing={address: ("a routine of the start-up", arrived_at(address)) for address in watched})
+    model = aes_boot.ThroughTheModel(memory, disk, carry)
+    run = aes_boot._Run(memory, model.floppy, aes_boot.BOOT_INSNS, until=until,
+                        observing={address: ("a routine of the start-up", arrived_at(address)) for address in watched},
+                        seeds=model.seeds)
     aes_event.vet_the_profile_is_free("a start-up run of the stack battery's")
+    model.arm()
     emu.prof_enable(True)
 
     def tallies():                          # the profile is never reset: a run's own cycles are a difference
@@ -1791,8 +1814,10 @@ def _start_up_run(machine, disk, watched, until, laid, reader=THE_INF_READER_ROM
         assert not truncated, "the start-up run's write ledger saturated: its lowest stores are not known"
         ours, the_rom_s = (now - then for now, then in zip(tallies(), before))
         ended = emu.bench_door_pc(), emu.bench_door_sp()
+        fdc_events, fdc_chip, port_a = model.left("the start-up run of the stack battery's")
     finally:
         emu.prof_enable(False)
+        emu.fdc_disarm()
         aes_boot._CPU.m68k_set_irq(aes_boot.NO_INTERRUPT)
         emu.bench_abort()
     lowest = {}
@@ -1803,7 +1828,7 @@ def _start_up_run(machine, disk, watched, until, laid, reader=THE_INF_READER_ROM
                 lowest[which, began] = min(on_it)
     uda0 = stacks[PD0_S_STACK][0] - aes.UDA_STATE_BYTES
     return StartUpRun(entered, lowest, case.long_in(memory, uda0 + aes.UDA_SUPER_SP) & BUS, seen.get(reader),
-                      ended, result["ninsns"], ours, the_rom_s)
+                      ended, result["ninsns"], ours, the_rom_s, fdc_events, fdc_chip, port_a)
 
 
 WATCHED_IN_THE_ROM_S_BOOT = tuple(sorted((addrs.AES_ROM_ROM_RSC_INIT, addrs.AES_ROM_SIZE_THEGLO, GEM_MAIN_ROM, THE_INF_READER_ROM,
@@ -1814,7 +1839,7 @@ WATCHED_IN_THE_ROM_S_BOOT = tuple(sorted((addrs.AES_ROM_ROM_RSC_INIT, addrs.AES_
 def start_up_run(boot):
     """THE ROM'S OWN BOOT `boot` (of THE_BOOTS), watched at the start-up's routines: a `StartUpRun`."""
     machine, disk = THE_BOOTS[boot]()
-    return _start_up_run(machine, disk, WATCHED_IN_THE_ROM_S_BOOT, None, None)
+    return _start_up_run(machine, disk, WATCHED_IN_THE_ROM_S_BOOT, None, None, aes_boot._carry_into(disk))
 
 
 def deepest_in(run, which, since=None, before=None):
@@ -2008,7 +2033,7 @@ def our_start_up_run(shore, until, boot=THE_BLANK_DISK):
     ends_at = blob.entry(until) if isinstance(until, str) else transcription.desk_door_bindings(blob.elf).get(until, until)
     reader = blob.entry(THE_INF_READER)
     return _start_up_run(machine, disk, tuple(sorted((watched | {reader}) - {ends_at})), ends_at,
-                         (blob.base, bytes(blob.blob), blob.entry(GEM_ENTRY)), reader)
+                         (blob.base, bytes(blob.blob), blob.entry(GEM_ENTRY)), aes_boot._carry_into(disk), reader)
 
 
 def the_word_the_reader_tests(blob):
