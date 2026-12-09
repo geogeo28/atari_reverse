@@ -215,7 +215,20 @@ cold, 11 ms served.
      - The desk's Format and Copy each run as one run, under the two NAMED budgets `aes_desk.FORMAT_INSNS` /
        `COPY_INSNS` (R-P5c-2).
      - A disk in drive B: is labelled `DRIVE_B` on a run whose FDC ledger commands drive 1 (`commanded_drive_b`).
-     - THE_FORMATTER answers no run.
+     - THE_FORMATTER is gone (D4 P5c3): no run answers Flopwr or Flopfmt, and `aes_boot.Floppy` has no answer for
+       them. Its vets stay for every run (`ThroughTheModel.vetted`), and its Floprd stays as B6's cross-check
+       reference (R-P5c-2).
+     - W6-R9's device battery (`test_aes_devices.py`) runs the ROM's own Getbpb, Mediach, Rwabs (the forced change and
+       E_CHNG), Floprd, Flopwr and Flopfmt in place, through the model, from the carry the machine holds
+       (`_run_through_the_model`, `_the_boot_it_left`). The Getbpb latch limit is retired: the ROM's Getbpb copies the
+       write-protect latch, and the battery pins that copy. Each case holds the whole RAM against the RAM it entered
+       with, the lower driver's own variables `[$9f6, $a54)` derived from the frame, none masked.
+     - `aes_boot.Floppy`'s Getbpb, Mediach and Rwabs stay as stand-ins for their unit callers (w4's `Driver`,
+       `test_aes_boot`, `test_aes_desk_ours`). The stand-in Getbpb DIFFERS from the ROM's on the write-protect latch
+       (it stores UNCHANGED, the ROM copies the latch and goes MAYBE), pinned by name (R-P5c3-2). Its Rwabs answers
+       reads alone and refuses a write by name (tested): a write runs the ROM's driver.
+     - An empty drive B: (the ROM's Getbpb or Flopwr) is refused at the run's budget, standing in the driver's D7
+       wait `[$fc1dde, $fc1dec)` (R-P5c3-1, extending R-P5c2-2). Running it to its E_SEEK is D3's.
 
      GEMDOS's Mediach and Rwabs run
      as the ROM's own upper driver, and the ROM's lower driver runs on BOTH shores (our driver's laid span
@@ -244,18 +257,13 @@ cold, 11 ms served.
 6. **The devices of band 6 wave 4 (ruling W6-R9: DECLARED AT THE DRIVER'S ENTRIES, NOT POKED)** — each answers what
    no hardware here does, and every run it answered NAMES ITS CLASS in `Boot.devices` (`THE_FORMATTER`, `DRIVE_B`,
    `THE_PRINTER`), never silently. SINCE D4 P5c2 THE FORMATTER and DRIVE B:'s answers are the FDC model's: no entry
-   is answered. `DRIVE_B` labels a run that commanded drive B:, and THE_FORMATTER is retired from every run. Its
-   answering methods are kept for P5c3.
-   - **THE FORMATTER** (`Floppy.formatter`): XBIOS `Flopwr` and `Flopfmt`, two more entries read off the machine's own
-     XBIOS table and served where `Floprd` is (`Floppy.served_at`: the four and these two). Flopfmt marks the drive
-     CHANGED, formats one side of one track in the skew table's order and leaves the caller's buffer as the ROM's
-     does (the track its builder `$fc198c` lays, then its verify's reads and the bad-sector list's zero); Flopwr
-     marks the drive CHANGED where it writes sector 1 of track 0, side 0. The FDC's own reads (PSG register 14, the
-     MFP's `$fffa01` done line) are below the entries, and read by no run.
+   is answered. `DRIVE_B` labels a run that commanded drive B:, and THE_FORMATTER is retired from every run. D4
+   P5c3 deleted its answering methods (`Floppy.formatter`, `_flopwr`, `_flopfmt`): `Floppy.served_at` is the four
+   entries, and the stand-in's Rwabs answers reads alone (R-P5c3-2).
    - **DRIVE B:** — the ROM's OWN TWO-DRIVE PATH (`_nflops` is 2 on every capture: the one-drive swap `$fc1ebe` is
      not taken). `with_a_disk_in_drive_b(machine, disk)` makes a machine with a second image there (`Boot.drive_b`,
-     the image as each run leaves it), refused where B: holds one or was logged in; the model answers Getbpb, Floprd,
-     Flopwr and Flopfmt of drive 1 off it. Drive B: was never LOGGED IN on any capture, but the boot did touch it
+     the image as each run leaves it), refused where B: holds one or was logged in; the ROM's driver reads and
+     writes drive 1 through the model. Drive B: was never LOGGED IN on any capture, but the boot did touch it
      (its access time is stamped): "the same machine to the byte" is not measured — hence the label.
    - **THE PRINTER** — a machine's, not every run's: `with_a_printer_on_line(machine)` sets `Boot.printer`, and a run
      continued from it is served the MFP's GPIP with BUSY clear and stops at the port transaction's first

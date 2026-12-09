@@ -8801,8 +8801,8 @@ logged in `scratchpad/gatespeed/FIX/sweep.log`, restored by copy and `cmp`):
 
 ## Suite
 
-`make gates` (BOOT D4 P5c2, the orchestrator's from-empty gate, build/ and every `__pycache__` moved aside; `make guarded`
-collects the same ids): **36,012 passed**, 8 skipped (the `RUN_SLOW`-gated
+`make gates` (BOOT D4 P5c3, the orchestrator's from-empty gate, build/ and every `__pycache__` moved aside; `make guarded`
+collects the same ids): **36,018 passed**, 8 skipped (the `RUN_SLOW`-gated
 placement search; Crawio's read arm, a parameter its own case drives; and, since slice C, the six `RUN_SLOW` chunks
 of the dispatcher's-own-calls rule over every other row), **0 xfailed**, 0 failed.
 - BOOT D4 P4a, THE FLOPPY'S LOWER DRIVER's PROBE IN C (2026-11-02, the user's rulings: R-P4-1 "Yes, staged calls" (P4b),
@@ -9131,6 +9131,109 @@ of the dispatcher's-own-calls rule over every other row), **0 xfailed**, 0 faile
     ratio and verdict is unchanged. These are not in the KNOWN PRICING GAP class. The RP5c2 fix pass leaves the
     table unchanged (same sha).
   - The count above is the orchestrator's gate: 36,012.
+- BOOT D4 P5c3, THE W6-R9 DEVICE BATTERY AGAINST THE ROM'S OWN DRIVER (2026-12-09).
+  - **Rulings of this slice (user, 2026-12-09), verbatim as relayed:**
+    - **R-P5c3-1 "Extend R-P5c2-2":** R-P5c2-2 now also covers the ROM's own Getbpb and Flopwr on an empty drive B:.
+      Change the empty drive B: test to pin that each run stands INSIDE the driver's wait loop [$fc1dde,$fc1dec) when
+      it is refused at ROM_RUN_INSNS. Pin both arms. Pin the address, not just "refused": the reviewer's M3 (time-out
+      fires early → Getbpb stood at $fc4ec0) must be killed, so re-run M3 and show it. Running these to completion
+      (D0=-6 E_SEEK) is deferred to D3; say so in the docstring and the proposal.
+    - **R-P5c3-2 "Pin the divergence":** Keep Floppy._getbpb, _mediach and _rwabs for their remaining callers: w4's
+      Driver, test_aes_boot:1033 and test_aes_desk_ours:827. Add a named pin that the stand-in _getbpb DIFFERS from
+      the ROM on the write-protect latch: the stand-in stores UNCHANGED and ignores the latch, the ROM copies it and
+      goes MAYBE. Name it in _getbpb's docstring. DELETE the dead _rwabs write arm and _lay_the_verify (R2), with a grep
+      proof. Moving the remaining callers onto the ROM driver is a later slice; note it in the proposal as DEFERRED.
+  - **Rulings in force:** R-P5c-1 (the split: P5c3 is test_aes_devices against the ROM driver, the Getbpb latch limit
+    retired, and Floppy's dead answers removed); R-P5c-2 (`Floppy._floprd` and the constructor vets kept);
+    R-P5-1..4, R-P5c2-1..4 and R-KIT-1.
+  - **The battery.** `test_aes_devices.py` runs the ROM's own Getbpb, Mediach, Rwabs (the forced change and E_CHNG),
+    Floprd, Flopwr and Flopfmt in place over a booted machine. Each runs from its entry to its return, through the
+    kit's FDC model, from the carry the machine holds. It reuses P5c2's `_run_through_the_model` and
+    `_the_boot_it_left`, and reads the ledger through `aes_boot.floppy_left`. No call is answered at an entry. Each
+    case holds these surfaces exactly:
+    - D0;
+    - the caller's D3-D7/A3-A6 and USP, the PC and the ISP;
+    - the disk images in both bays;
+    - SR's system byte on return (supervisor, IPL 7);
+    - THE WHOLE RAM against the RAM the call entered with, but the buffer a read or a format fills (read exactly) and
+      the stack band below the return address (the frame each case lays is held: laid before the RAM is copied); the
+      lower driver's own variables `[$9f6, $a54)` DERIVED from the frame and the ROM's code (`the_driver_left`: the
+      request, sector/buffer past the last sector, count 0, retries 2, the error words by the routine last entered,
+      the save area — the caller's registers, Getbpb's, or Rwabs's loop's rebuilt from its map —, the drive's track
+      word, the last access = `_hz_200`), none masked (`LOWER_DRIVER_STATE` no longer used here);
+    - the FDC ledger: commands and DMA transfers derived from the frame, plus the whole ledger pinned by entry
+      count and a digest, measured;
+    - the chip, in every case that returns, every Rwabs one included (`rwabs_chip`, off its map's last pass):
+      `chip_left` derives the DMA end, sector/track/data registers, the head and TR00; the rest is the chip the
+      call entered with (no measured chip pin left);
+    - port A, derived from the selected drive and side.
+  - **The Getbpb latch limit (kept 2026-10-29) is RETIRED.** `test_the_limit_kept_…` is removed, and so is the limit
+    text in `Floppy._getbpb`'s docstring and in aes_boot's latch comment. In their place is a positive pin on drives
+    A: and B:. With the latch set, the ROM's Getbpb copies it and leaves the mode MAYBE. With it clear, the copy is
+    clear and the mode UNCHANGED. Those three bytes are the only difference between the two runs: the ledger, chip
+    and registers are equal. The latch is still the battery's existing labelled staging (`with_the_latches_staged`).
+  - **Floppy's dead answers are removed**, each proved dead by a grep over test/, tools/ and bench/:
+    - `_flopwr` and `_flopfmt`;
+    - `formatter`, so `served_at` is now the four entries;
+    - aes_boot's `FLOPWR`/`FLOPFMT` name constants;
+    - `THE_FORMATTER`.
+
+    Kept, because live callers remain:
+    - `_floprd`: B6's cross-check;
+    - `served`/`served_at`: `_Run` and the cross-check;
+    - `_getbpb`/`_mediach`/`_rwabs`/`_mode_set`/`_records_at`: the unit batteries `test_aes_boot_w4.py` (its
+      `Driver`) and `test_aes_boot.py:1033` still serve them (`_lay_the_verify` is deleted, R-P5c3-2);
+    - `labelled`/`held_in_b`/the GPIP counts: `test_aes_desk_ours.py:827` hands a `Floppy` to `surfaced`;
+    - the constructor's vets.
+
+    The `Floppy`, `Boot` and `devices_answered` docs are updated to match.
+  - **Behaviour moved, measured:**
+    - Getbpb/Flopwr of an EMPTY drive B: is now refused at the run's budget (200,000), STANDING INSIDE the driver's
+      D7-countdown wait `[$fc1dde, $fc1dec)` — pinned by address on both arms, the loop's words pinned (R-P5c3-1).
+      The wait is ~1.57M instructions; run to completion Flopwr answers E_SEEK (-6) after ~6.3M. **DEFERRED to D3:**
+      running these calls to completion and ruling on the time-out loop's unasserted GPIP polls.
+    - Flopfmt's "interleave / non-nine skew / bad magic" refusals are gone with the model. The ROM's bad-magic path is
+      the kept ROM bug (2026-11-02), pinned in P4's battery and not re-pinned here.
+  - **Mutation sweep:**
+    - Author's 12 (separate store copy, in-process, tree sha verified unchanged, each kill read in its log): ROM bytes
+      R1 latch copy NOP, R2 latch mode → UNCHANGED, R3 E_CHNG −13, R4 E_CHNG skipped, R5 Mediach CHANGED → 1, R6
+      Flopwr no boot-sector mark, R7 Flopfmt no mark, R8 Getbpb record field; harness H1 disks lent not bays, H2 drive
+      B: never commanded, H3 the mid-boot carry, H4 the ledger's last entry dropped. All KILLED (H4 after the
+      whole-ledger pins), and all still killed after the fix pass. H5 (the stand-in Getbpb copies the latch and goes
+      MAYBE): KILLED by the divergence pin.
+    - Reviewer's (RP5c3, their plugin): M1 overrun past the buffer, M2 a driver-state byte flipped, M4 the SR's IPL
+      lowered — each KILLED in all 14 floppy cases that return (previously 3/0/0); M3 the drive's time-outs → `#$100`
+      — KILLED on both drive B: arms (previously the Getbpb arm survived). M5 killed, M6 (scratch d2/a1) accepted.
+      Round 2: N1 (a byte of the frame's slack written, STACK+32) — KILLED in 14 (was 0); N3 (the other drive's head
+      flipped in the chip handed back) — KILLED in 14, every Rwabs case included (was 8).
+    - **UNPINNED (recorded, not staged — a non-zero high-word staging would be a new staging, the user's call): the
+      high-word arms of the Rwabs save-area reconstruction** (`rwabs_s_registers`: D3's `move.w`, D5's `clr.w`, D7's
+      first-call `move.w`, each keeping the caller's high word). Every machine the battery enters Rwabs on enters with
+      zero high words in D3, D5 and D7 (FORMATTED: d3=0, d5=0, d7=3; the INF machine: d3=$20, d5=0, d7=$13), so the
+      reviewer's N2 (`clr.w d5` → `moveq #0,d5` at `$fc13b0`) is EQUIVALENT on this data and survives 49/49; a
+      reconstruction without the `& HIGH_WORD` arms would pass the same.
+  - **Review RP5c3:** round 1 2 BLOCKER, 4 REQUIRED, 7 NIT; round 2 0 BLOCKER, 2 REQUIRED, 4 NIT; all fixed in the fix
+    pass's three parts but round 2's NIT N2.
+  - **DEFERRED, cosmetic (review RP5c3 round 2's NIT N2):** `test_aes_devices.py` imports the test module
+    `test_boot_floppy` for one constant (`TRACK_BYTES`); a shared constants module would be the cleaner single source.
+  - **Batteries (each run alone):** test_aes_devices 43 → 49 (the divergence pin and the stand-in's write refusal
+    added); after `make derived`, test_aes_boot_w4 106 and test_boot_chain 144 green. test_aes_boot (629/630) and
+    test_aes_desk_ours (155/156) each hit the 5-minute watchdog in ONE test when run alone, both while importing a
+    module that computes continuations outside the derived store (test_desk_app's rows, bench/linef_table) — no
+    assertion failed, and both are green in the full suite below.
+  - **Suite:** the author's `make test PYTEST_ARGS="-n 8"`: 36,018 passed, 8 skipped, 0 failed (36,026 collected, +6
+    on P5c2's 36,020: +4 the device battery's first pass, +1 the divergence pin, +1 the stand-in's write refusal).
+    test_status asked for no count.
+  - **tier3:** unchanged, sha 3f62e048… (9,587 lines), regenerated by the final suite run.
+  - **R-P5c3-2 done (and its refusal tested):** `test_the_stand_in_rwabs_refuses_a_write_by_name`; the stand-in
+    `Floppy._getbpb` is pinned where it differs from the ROM
+    (`test_aes_devices.test_the_stand_in_getbpb_differs_from_the_rom_s_on_a_latched_drive`, named in its docstring).
+    `Floppy._rwabs`'s write arm and `_lay_the_verify` are DELETED (grep proof `grep_proof_r2.txt`: no reference left;
+    a write now is refused by name: the stand-in answers reads alone). `_getbpb`/`_mediach`/`_rwabs` stay for w4's
+    `Driver`, test_aes_boot:1033 and test_aes_desk_ours:827.
+  - **DEFERRED:** moving those remaining callers onto the ROM's driver (a later slice), which would retire the rest of
+    `Floppy`'s answers; running the empty-drive-B: calls to completion (D3).
+  - The count above is the orchestrator's gate: 36,018.
 
 - BOOT D4, THE FLOPPY THROUGH THE KIT'S FDC/DMA MODEL (2026-11-01, rulings R-D4-1..4): P2 80fc801 (the kit; tos102us
   35,287 unchanged from empty) and P3 (this): +28 tests (test_boot_late.py, test_boot_chain.py, test_boot_sysvars.py);

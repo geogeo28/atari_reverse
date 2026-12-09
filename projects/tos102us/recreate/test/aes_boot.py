@@ -36,7 +36,7 @@ WHAT THE ORACLE MUST SERVE for that run, MEASURED (a boot that meets anything el
      GEMDOS's cache of the FAT and the root, the driver's record and its boot-sector buffer are the ones the REAL
      driver left before `gem_entry`; nothing is swapped in, and `Getbpb` — which the ROM answers by reading the
      boot sector again and rewriting all of that: the same bytes, for that disk — is asked by no boot (band 6 wave
-     4's devices, below, are where a run asks it of another disk: one the formatter rewrote, drive B:'s). The desk's
+     4's devices, below, are where a run asks it of another disk: one the desk's Format rewrote, drive B:'s). The desk's
      machine boots from the capture made with the blank disk, the accessories' from the capture made with THEIR
      disk in the drive from power-on (`preinit_snapshot.accessory_path`); a mode is a word inside an accessory's own
      cluster, which nothing reads before `gem_entry` (`tools/accessory_disk.py`).
@@ -261,8 +261,9 @@ MOVEA_L_IMMEDIATE_A1 = 0x227c
 MEDIA_UNCHANGED, MEDIA_MAYBE, MEDIA_CHANGED = addrs.MEDIACH_UNCHANGED, addrs.MEDIACH_MAYBE, addrs.MEDIACH_CHANGED
 # ...and THE DRIVE'S WRITE-PROTECT LATCH, which the ROM's Getbpb reads as it ends a change ($fc113e..$fc116c): it copies
 # the latch (a byte of the floppy's vertical-blank service, in the capture's mask) into its copy beside it and stores
-# the mode MAYBE where the latch is set. THE MODEL DOES NOT (the user's ruling, 2026-10-29: "Keep the limit" — a
-# machine independent of capture noise): `Floppy._getbpb`. Where both lie is read out of Getbpb's two instructions.
+# the mode MAYBE where the latch is set — in every run since D4 P5c2, which answers no Getbpb at its entry (pinned by
+# `test_aes_devices.py`; `Floppy._getbpb`, answering for the unit batteries alone, reads no latch). Where both lie is
+# read out of Getbpb's two instructions.
 FLOPPY_LATCH_COPY_LOAD = 0xfc113e       # Getbpb's `movea.l #<the latches' copies>,a0`, the drive number then added
 FLOPPY_LATCH_LOAD = 0xfc114a            # ...and its `movea.l #<the latches>,a1`, the same
 MOVEA_L_IMMEDIATE_A0 = 0x207c
@@ -287,13 +288,10 @@ FLOPPY_RECORD_FLAGS = 16
 # ---- THE DEVICES OF BAND 6 WAVE 4 (ruling W6-R9: DECLARED AT THE DRIVER'S ENTRIES, NOT POKED) ---------------------------------
 # Each answers what no hardware here does, and says so: the CLASS it answers in is named in every `Boot` whose run it
 # answered (`Boot.devices`), never silently.
-#   * THE FORMATTER: XBIOS Flopfmt and Flopwr, two more entries of the ROM's floppy driver served where Floprd is (the
-#     desk's File > Format and its disk copy ask them FOR THEMSELVES, under the three vectors). What they reach below
-#     those entries — the PSG's register 14 (the drive's select, `$fc1e60`) and the MFP's `$fffa01` (the FDC's done
-#     line, `$fc1a92`) — is the FDC's transaction, which no declaration serves: they are answered at the entry, as
-#     Floprd is, and nothing of the two is read. RETIRED FROM EVERY RUN BY D4 P5c2: the ROM's own Flopfmt and Flopwr
-#     run down to the kit's FDC model, which formats and writes the disk itself; no `Boot` is labelled with it (the
-#     answering methods and the class stay for W6-R9's battery until P5c3).
+#   * THE FORMATTER (XBIOS Flopfmt and Flopwr, which the desk's File > Format and its disk copy ask FOR THEMSELVES)
+#     was answered at the driver's two entries until D4 P5c2, which RETIRED IT FROM EVERY RUN — the ROM's own Flopfmt
+#     and Flopwr run down to the kit's FDC model, which formats and writes the disk itself — and D4 P5c3 from the
+#     model and W6-R9's battery (`test_aes_devices.py` runs the ROM's own two): no class, no answer.
 #   * DRIVE B: — THE ROM'S OWN TWO-DRIVE PATH. The capture's machine counts TWO floppies (`_nflops`, read in place:
 #     the driver's one-drive swap, `$fc1ebe`, is not taken) and its drive B: was never LOGGED IN (its record all
 #     zeros — the boot did touch drive 1: its access time `$9fc + 4` is stamped on every capture); a machine made with a
@@ -312,10 +310,8 @@ FLOPPY_RECORD_FLAGS = 16
 #     chip a byte (the reviewer's run of the ROM's own transaction) — the DESKTOP.INF's print overflows the kit's PSG
 #     ledger (4,096 events) and the run is refused by name. What the skipped transaction leaves unlike the ROM's: D1
 #     and D2 (`$ffffff8f`, `$20` there; the model leaves them as entered — scratch to the trap's caller).
-THE_FORMATTER = "W6-R9 THE FORMATTER: XBIOS Flopfmt / Flopwr answered at the driver's entries (no FDC here)"
 DRIVE_B = "W6-R9 DRIVE B: a second disk, in the drive the capture's machine never logged in"
 THE_PRINTER = "W6-R9 THE PRINTER: a printer on line at the parallel port (no printer here)"
-FLOPWR, FLOPFMT = "Flopwr", "Flopfmt"
 # THE PARALLEL PORT'S BUSY LINE, as a machine with a printer on line is served it: the GPIP with every line high but
 # BUSY (`test_bios_bconout.py`'s declaration of a ready printer: one for the tree). A run that never polls it reads none.
 THE_PRINTER_S_PORT = {"hw_seed": {addrs.MFP_GPIP: bconout.GPIP_READY}}
@@ -480,9 +476,11 @@ def record_spans(disk):
 class Floppy:
     """Drive A: as the entries of the machine's own driver answer for it (the module's docstring): `disk` a 720 KB
     image held off the machine — THE DISK THE MACHINE BOOTED WITH, or the model is refused: the driver's record
-    must hold its BPB, its geometry and its serial. `calls`: every call made, in order. AND WAVE 4's DEVICES (above,
-    W6-R9): the formatter's two entries (`formatter`), and `drive_b` — a second image in drive B:, or None (no image:
-    the drive as the capture left it, never logged in) — each class of answer a run was given kept in `labelled`."""
+    must hold its BPB, its geometry and its serial. `calls`: every call made, in order. AND WAVE 4's drive B: (above,
+    W6-R9): `drive_b` — a second image in drive B:, or None (no image: the drive as the capture left it, never logged
+    in) — each class of answer a call was given kept in `labelled`. SINCE D4 P5c2 NO RUN IS ANSWERED BY IT: its
+    constructor's vets stand for every run through the FDC model (`ThroughTheModel.vetted`), its Floprd is B6's
+    cross-check reference (`boot_late.floprd_cross_check`, R-P5c-2), and its other answers serve their unit batteries."""
     gpip_polls_unasserted, gpip_bytes_unasserted = 0, frozenset()     # (an answered floppy talks to no FDC: `devices_answered`
                                                                        # reads the kit's ledger alone)
 
@@ -496,7 +494,6 @@ class Floppy:
         if len(self.entries) != len(vectors) + 1 or outside:
             raise Refused(f"this machine's three disk vectors and its XBIOS Floprd do not name four routines of the ROM "
                           f"({outside}): the model stands in for the ROM's floppy driver and for no other")
-        self.formatter = {_xbios_entry(memory, XBIOS_FLOPWR): FLOPWR, _xbios_entry(memory, XBIOS_FLOPFMT): FLOPFMT}
         self.record, self._mode_at = driver_record(memory), driver_mode(memory)
         self._vet_it_is_the_disk_the_machine_logged_in()
         if self.drive_b is not None:
@@ -508,8 +505,8 @@ class Floppy:
 
     @property
     def served_at(self):
-        """`{entry: function}` of every routine of the driver the model answers: the four, and the formatter's two."""
-        return {**self.entries, **self.formatter}
+        """`{entry: function}` of every routine of the driver the model answers: the four."""
+        return self.entries
 
     def _record_of(self, device):
         return self.record + (device - DRIVE_A) * FLOPPY_BPB_RECORD_BYTES
@@ -580,11 +577,12 @@ class Floppy:
         """THE ROM'S GETBPB OF THE DISK IN THE DRIVE: it reads the boot sector into its buffer again, rewrites the
         drive's record off it (`record_spans`) and ends any change. For the disk the machine logged in the record's
         bytes are the ones it holds and are not laid again — the desk's forced change of A:, GEMDOS's Mediach answered
-        so, and the disk copy's own Getbpb of its source; a disk the formatter rewrote, or drive B:'s first, is logged
-        in. THE LIMIT, KEPT BY RULING (2026-10-29, "Keep the limit"): the ROM's copies the drive's write-protect latch
-        beside it and leaves the mode MAYBE where it is set (`driver_latches`) — a byte of the capture's mask this
-        model does not read: UNCHANGED is stored, the copy untouched, and a latched drive's next transfer would
-        compare the serial and find the same disk. Pinned by name in `test_aes_devices.py`."""
+        so, and the disk copy's own Getbpb of its source; a disk rewritten since, or drive B:'s first, is logged in.
+        IT DIFFERS FROM THE ROM ON THE WRITE-PROTECT LATCH (ruling R-P5c3-2, 2026-12-09): it stores UNCHANGED and
+        ignores the latch, where the ROM's copies the drive's latch (`driver_latches`) and, the latch set, leaves the
+        mode MAYBE — pinned by name in `test_aes_devices.test_the_stand_in_getbpb_differs_from_the_rom_s_on_a_latched_drive`.
+        No run answers Getbpb here since D4 P5c2; it serves its unit callers alone (moving them onto the ROM's driver is a
+        later slice)."""
         device = self._word(sp + DEVICE_AT)
         disk, record = self._disk_of(GETBPB, device), self._record_of(device)
         for at, data in record_spans(disk):
@@ -618,12 +616,6 @@ class Floppy:
             at.append(self._medium_at(track, side, sector + 1))
         return at
 
-    def _lay_the_verify(self, last_record):
-        """What the ROM's Rwabs's verify of a write leaves in the driver's buffer (`RWABS_VERIFY_BUFFER`): the last
-        record read back at its second 512 bytes, the bad-sector list's end at its head."""
-        self._lay(RWABS_VERIFY_BUFFER + VERIFY_READS_AT, last_record)
-        self._lay(RWABS_VERIFY_BUFFER, BAD_SECTORS_END)
-
     def _rwabs(self, sp):
         flag, count, record = (self._word(sp + at) for at in (RWABS_FLAG_AT, RWABS_COUNT_AT, RWABS_RECORD_AT))
         buffer = case.long_in(self._memory, sp + RWABS_BUFFER_AT) & BUS
@@ -638,12 +630,9 @@ class Floppy:
         if any(each + sector_bytes > len(self.disk) for each in at) or buffer + size > RAM_BYTES:
             raise Refused(f"Rwabs of {count} sector(s) at record {record} to {buffer:#x} leaves the disk or the RAM")
         if flag & RWABS_WRITE:
-            for nth, each in enumerate(at):
-                self.disk[each:each + sector_bytes] = self._memory[buffer + nth * sector_bytes:buffer + (nth + 1) * sector_bytes]
-            if at and self._word(SYSVAR_FVERIFY):
-                self._lay_the_verify(self.disk[at[-1]:at[-1] + sector_bytes])
-        else:
-            self._lay(buffer, b"".join(self.disk[each:each + sector_bytes] for each in at))
+            raise Refused(f"Rwabs write of {count} sector(s) at record {record}: the stand-in answers reads alone — a "
+                          f"write runs the ROM's own driver (D4 P5c3, R-P5c3-2)")
+        self._lay(buffer, b"".join(self.disk[each:each + sector_bytes] for each in at))
         self.calls.append(Call(RWABS, (flag, buffer, count, record, DRIVE_A), 0))
         return 0
 
@@ -678,52 +667,6 @@ class Floppy:
         buffer, device, sector, track, side, count, disk, at = self._sectors_asked(FLOPRD, sp)
         self._lay(buffer, disk[at:at + count * st_build.SECTOR_BYTES])
         self.calls.append(Call(FLOPRD, (buffer, device, sector, track, side, count), 0))
-        return 0
-
-    def _flopwr(self, sp):
-        """XBIOS Flopwr (THE FORMATTER's): `count` sectors of the caller's buffer written to one track's one side —
-        and a write that begins at the boot sector marks the drive CHANGED, as the ROM's does before its FDC is
-        touched."""
-        buffer, device, sector, track, side, count, disk, at = self._sectors_asked(FLOPWR, sp)
-        disk[at:at + count * st_build.SECTOR_BYTES] = self._memory[buffer:buffer + count * st_build.SECTOR_BYTES]
-        if (sector - 1) | track | side == 0:
-            self._lay(self._mode_of(device), bytes((MEDIA_CHANGED,)))
-        self.labelled.add(THE_FORMATTER)
-        self.calls.append(Call(FLOPWR, (buffer, device, sector, track, side, count), 0))
-        return 0
-
-    def _flopfmt(self, sp):
-        """XBIOS Flopfmt (THE FORMATTER's): one side of one track formatted in the skew table's order, its sectors
-        the virgin word over — the drive marked CHANGED first, as the ROM's marks it — and the caller's buffer left
-        as the ROM's leaves it: the track it laid (`track_laid`), then its verify's — the sectors read back one by
-        one into the second 512 bytes (the last one's there), the bad-sector list at the head (none: the zero alone).
-        REFUSED BY NAME: another magic, an interleave (the desk hands the skew table, -1), another track than the
-        medium's nine sectors, a skew table that is not those nine, a track past the medium, a buffer past the RAM."""
-        memory = self._memory
-        buffer, skew = (case.long_in(memory, sp + at) & BUS for at in (FLOPFMT_BUFFER_AT, FLOPFMT_SKEW_AT))
-        device, sectors, track, side, interleave, virgin = (self._word(sp + at) for at in (
-            FLOPFMT_DEVICE_AT, FLOPFMT_SECTORS_AT, FLOPFMT_TRACK_AT, FLOPFMT_SIDE_AT, FLOPFMT_INTERLEAVE_AT,
-            FLOPFMT_VIRGIN_AT))
-        magic = case.long_in(memory, sp + FLOPFMT_MAGIC_AT)
-        disk = self._disk_of(FLOPFMT, device)
-        order = [self._word(skew + nth * WORD_BYTES) for nth in range(sectors)]
-        laid = bytearray(track_laid(track, side, order, virgin))
-        if (magic != FLOPFMT_MAGIC or aes.signed(interleave) >= 0 or sectors != st_build.SECTORS_PER_TRACK
-                or sorted(order) != list(range(1, sectors + 1)) or track >= st_build.TRACKS or side >= st_build.HEADS
-                or buffer + len(laid) > RAM_BYTES):
-            raise Refused(f"Flopfmt of track {track}, side {side} ({sectors} sectors {order}, interleave "
-                          f"{aes.signed(interleave)}, magic {magic:#x}) into {buffer:#x}: the model formats the desk's "
-                          f"track alone — nine sectors in a skew table's order, on the medium, the buffer in the RAM")
-        self._lay(self._mode_of(device), bytes((MEDIA_CHANGED,)))
-        data = virgin_sector(virgin)
-        for sector in order:
-            at = self._medium_at(track, side, sector)
-            disk[at:at + st_build.SECTOR_BYTES] = data
-        laid[VERIFY_READS_AT:VERIFY_READS_AT + st_build.SECTOR_BYTES] = data
-        laid[:len(BAD_SECTORS_END)] = BAD_SECTORS_END
-        self._lay(buffer, laid)
-        self.labelled.add(THE_FORMATTER)
-        self.calls.append(Call(FLOPFMT, (buffer, device, track, side), 0))
         return 0
 
 
@@ -761,19 +704,20 @@ LABEL of a machine made through the served door (`served`: a `Served` for each r
 order) — empty for every machine a run of the ROM's own code alone made; `our_boot`: the `OurBoot` of a machine OUR
 gem_entry booted (`laid=AT_GEM_ENTRY`: a labelled staging), or None. WAVE 4's DEVICES (W6-R9): `drive_b`, the image
 in drive B: as the run left it (None: no image there — every capture's, whose drive B: was never logged in); `devices`, the CLASSES of answer the run
-was given that no hardware here gives (`DRIVE_B`, `THE_PRINTER`; since D4 P5c2 no run is labelled `THE_FORMATTER`), sorted; `printed`, the bytes it
+was given that no hardware here gives (`DRIVE_B`, `THE_PRINTER`), sorted; `printed`, the bytes it
 handed the printer, in order (`PRINTER_SEND`); `printer`, whether the machine has a printer on line
 (`with_a_printer_on_line`: its runs are served the GPIP and the port's transaction; False for every capture's). THE FLOPPY
 THROUGH THE FDC MODEL (D4 P5b; a continued and a served run's since D4 P5c2): `fdc_events`, the kit's FDC ledger of the
 run that made it — a boot's, a continuation's — and `fdc_chip` and `port_a`, THE CARRY (R-D4-2): the chip and PSG port A
 as that run left them, what the run continued from it starts from. `floppy`, the calls answered at the driver's entries:
-empty for every run since (no run answers one). `ran_on`: whether the run that made it RAN ON from a stood machine
-(`continued`, `served`: D4 P5c2's `_run_through_the_model`) — False for a boot (R-P5c2-3: the driver's save area is a
-class of a run on alone)."""
+empty for every run (since D4 P5c2 no run answers one; since P5c3 no `Floppy` answers Flopwr or Flopfmt at all).
+`ran_on`: whether the run that made it RAN ON from a stood machine (`continued`, `served`: D4 P5c2's
+`_run_through_the_model`) — False for a boot (R-P5c2-3: the driver's save area is a class of a run on alone)."""
 
 
 def devices_answered(floppy, hardware_reads, printed):
-    """The classes of answer the run was given that no hardware here gives: the floppy's (`Floppy.labelled`), and
+    """The classes of answer the run was given that no hardware here gives: the floppy's (`labelled`: drive B:'s staging
+    where the run's FDC ledger commanded it, `ThroughTheModel.left`), and
     THE_PRINTER where it handed the printer a byte — REFUSED BY NAME unless every read of the MFP's GPIP was the
     printer driver's BUSY poll before a byte it handed (one a byte, BUSY seen clear): the ROM reads that byte elsewhere
     too (the RS232 handshake, the monitor detect, the FDC's done line), which the printer's declaration does not serve.
