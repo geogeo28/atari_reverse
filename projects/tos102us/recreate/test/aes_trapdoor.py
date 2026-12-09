@@ -108,10 +108,10 @@ def mapped_back(blob, value):
 
 
 # ---- A RUN OF A MACHINE FROM A WHOLE REGISTER FILE TO AN ADDRESS -------------------------------------------------------------
-Stopped = namedtuple("Stopped", "ram registers disk instructions cycles streams profile")
+Stopped = namedtuple("Stopped", "ram registers disk instructions cycles streams profile carry")
 Stopped.__doc__ = """Where a run stopped: the megabyte, the CPU's register file (`aes_boot.REGISTER_NAMES`), the disk as
-the run left it, what it cost, the three off-image streams, and `profile` — `{(lo, hi): cycles}` for each span the
-run was asked about."""
+the run left it, what it cost, the three off-image streams, `profile` — `{(lo, hi): cycles}` for each span the
+run was asked about — and THE CARRY there (`boot_late.Carry`: the FDC model's chip and PSG port A)."""
 
 
 class _Met(Exception):
@@ -119,16 +119,20 @@ class _Met(Exception):
 
 
 def _run(memory, served, registers, *, until=None, observing=None, profiled=()):
-    """`aes_boot`'s own run (the device model's five services, one horizontal blank pending) of `memory` from the
-    register file `registers` — `served` the machine it continues (its `disk`, its shifter bytes) — to its first
-    arrival at `until`, or to where a reader of `observing` raises `_Met`. An idle met first is REFUSED BY NAME, as a
-    boot's `until` is. `profiled`: the spans whose cycles are tallied."""
-    floppy = aes_boot.Floppy(memory, served.disk)
-    run = aes_boot._Run(memory, floppy, TRIP_INSNS if until else aes_boot.BOOT_INSNS, until=until, observing=observing)
+    """`aes_boot`'s own run (one horizontal blank pending) of `memory` from the register file `registers` — `served`
+    the machine it continues (its `disk`, its shifter bytes, its `carry`) — to its first arrival at `until`, or to where
+    a reader of `observing` raises `_Met`. An idle met first is REFUSED BY NAME, as a boot's `until` is. `profiled`: the
+    spans whose cycles are tallied. THE FLOPPY THROUGH THE FDC MODEL (D4 P5c2, `aes_boot.ThroughTheModel`): no driver
+    entry answered, the ROM's own driver from `served`'s carry, the disk lent writable; the `Stopped` holds the carry
+    the run left. A boot's (`Booting`) lends it read-only, as `aes_boot.booted` does: a boot writes nothing."""
+    model = aes_boot.ThroughTheModel(memory, served.disk, served.carry, written=not isinstance(served, Booting))
+    run = aes_boot._Run(memory, model.floppy, TRIP_INSNS if until else aes_boot.BOOT_INSNS, until=until, observing=observing,
+                        seeds=model.seeds)
     aes_event.vet_the_profile_is_free("a run of the trap door's")
     emu.prof_reset()
     emu.prof_enable(bool(profiled))
     try:
+        model.arm()
         try:
             run.to_an_idle(registers, aes_boot.io_seed_of(served))
         except _Met:
@@ -139,12 +143,15 @@ def _run(memory, served, registers, *, until=None, observing=None, profiled=()):
         result, left = run.result, aes_boot.registers_at_the_stop(aes_boot.REGISTER_NAMES)
         streams = (tuple(emu.io_events()), tuple(emu.hw_events()), tuple(emu.hw_writes()))
         profile = {span: emu.prof_cycles(*span) for span in profiled}
+        carry = model.where_it_stands("a run to the trap door, or through it")[0]
     finally:
         emu.prof_enable(False)
+        emu.fdc_disarm()
         aes_boot._CPU.m68k_set_irq(aes_boot.NO_INTERRUPT)
         emu.bench_abort()
     rom_bench.vet_the_run_just_made("a run to the trap door, or through it")
-    return Stopped(bytes(memory[:RAM_BYTES]), left, bytes(floppy.disk), result["ninsns"], result["cycles"], streams, profile)
+    return Stopped(bytes(memory[:RAM_BYTES]), left, model.disks()[0], result["ninsns"], result["cycles"], streams, profile,
+                   carry)
 
 
 def _image_of(ram):
@@ -160,10 +167,11 @@ def running_process(memory):
 
 
 # ---- AN ARRIVAL ---------------------------------------------------------------------------------------------------------------
-Arrival = namedtuple("Arrival", "ram registers disk io process")
+Arrival = namedtuple("Arrival", "ram registers disk io process carry")
 Arrival.__doc__ = """The ROM's boot stopped at the handler's first instruction, one process's n-th trap with one
 selector: the megabyte, the register file (the PC is the ROM's handler), the disk and the shifter bytes a run
-continued from it is served, and the PD of the `process` that trapped."""
+continued from it is served, the PD of the `process` that trapped, and THE CARRY there (D4 P5c2: what a run continued
+from it starts the FDC model from)."""
 DESK_NAME = b" " * aes.PD_NAME_BYTES    # the desk's PD carries no name before its own appl_init names it
 
 
@@ -171,7 +179,7 @@ def padded(name):
     return name.encode().ljust(aes.PD_NAME_BYTES)
 
 
-Booting = namedtuple("Booting", "disk io")       # what a boot's run is served: the disk in the drive, the shifter's bytes
+Booting = namedtuple("Booting", "disk io carry")  # a boot's run is served: the disk in the drive, the shifter's bytes, the carry
 
 
 @derived.kept
@@ -189,12 +197,12 @@ def at_the_trap(machine, disk, name, nth=0, selector=SELECTOR_AES):
                 raise _Met
     watched = {HANDLER: ("the handler", at_the_handler), HANDLER_SECOND_INSTRUCTION: ("its second instruction", lambda *_: None)}
     try:
-        stopped = _run(memory, Booting(disk, machine.io), machine.registers, observing=watched)
+        stopped = _run(memory, Booting(disk, machine.io, aes_boot._carry_into(disk)), machine.registers, observing=watched)
     except aes_boot.Refused as idled:
         raise aes_boot.Refused(f"the boot idled after {len(met)} trap(s) of {name!r} with selector {selector:#x}: no "
                                f"{nth}-th to arrive at") from idled
     assert stopped.registers["pc"] == HANDLER and stopped.registers["sr"] & addrs.SR_SUPERVISOR
-    return Arrival(stopped.ram, stopped.registers, stopped.disk, machine.io, running_process(memory)[0])
+    return Arrival(stopped.ram, stopped.registers, stopped.disk, machine.io, running_process(memory)[0], stopped.carry)
 
 
 def program_frame(arrival):

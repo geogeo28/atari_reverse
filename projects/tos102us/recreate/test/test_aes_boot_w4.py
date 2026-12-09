@@ -465,29 +465,29 @@ ITEMS_ON_THE_DISK = {"the desk alone": 0, "two quiet accessories": 2, "the DESKT
 FSFIRST, FSNEXT = 0x4e, 0x4f
 
 
+# THE RECORDS a window's opening reads, through the FDC model (D4 P5c2), MEASURED: the boot sector by the desk's own Floprd,
+# the boot sector again by GEMDOS's Getbpb once the forced change holds the drive CHANGED, then the root directory's first.
+ROOT_RECORD = st_build.RESERVED_SECTORS + st_build.FAT_COPIES * st_build.SECTORS_PER_FAT
+WINDOW_RECORDS = [0, 0, ROOT_RECORD]
+
+
 @pytest.mark.parametrize("label", WINDOW_MACHINES)
-def test_a_drive_s_window_opens_on_the_rom_s_machine_through_the_driver_s_four_entries(label):
+def test_a_drive_s_window_opens_on_the_rom_s_machine_through_its_own_driver_and_the_fdc_model(label):
     """RULING W4-R8, ON THE ROM'S MACHINE: a double click on drive A:'s icon and the run to the next idle — the ROM's
-    own desk, GEMDOS and BIOS, with the driver answered at its entries IN THE DESK'S OWN ORDER: Floprd of the boot
-    sector into a block of the desk's, the forced change, Mediach answered CHANGED, Getbpb, then the root's sectors
-    read and Mediach UNCHANGED from there on. NO HARDWARE IS TOUCHED (no FDC register, no PSG port, no MFP bit — the
-    refusal the design's probe met is gone), nothing is stored in the harness's window, the run ends at the ROM's
-    idle with the desk's block walked: no USERBLK but in the text view."""
+    own desk, GEMDOS and BIOS, and SINCE D4 P5c2 THE ROM'S OWN FLOPPY DRIVER down to the kit's FDC model (no entry
+    answered: until then the driver's entries were, in the desk's own order — Floprd of the boot sector, the forced
+    change, Mediach answered CHANGED, Getbpb, then the root's sectors): the records the reads took, in order
+    (`WINDOW_RECORDS`), every hardware store a store to the FDC/DMA registers, NO hardware read but the model's, the
+    driver's mode byte UNCHANGED at the end. Nothing is stored in the harness's window, nothing written to the disk, the
+    run ends at the ROM's idle with the desk's block walked: no USERBLK but in the text view."""
     booted = WINDOW_MACHINES[label]()
     window = window_of(booted)
-    calls = window.boot.floppy
-    assert [call.function for call in calls[:4]] == [aes_boot.FLOPRD, aes_boot.RWABS, aes_boot.MEDIACH, aes_boot.GETBPB]
-    buffer, *read = calls[0].arguments
-    assert read == [A, 1, 0, 0, 1] and buffer, "the boot sector, one sector, into a block of the desk's own"
-    assert calls[1].arguments == (0, 0, aes_boot.MEDIA_CHANGED, 0, A) and calls[2].answer == aes_boot.MEDIA_CHANGED
-    assert calls[3].answer == aes_boot.driver_record(window.image())
-    rest = calls[4:]
-    assert rest and {call.function for call in rest} == {aes_boot.RWABS, aes_boot.MEDIACH}
-    assert all(call.answer == aes_boot.MEDIA_UNCHANGED for call in rest if call.function == aes_boot.MEDIACH)
-    assert all(call.arguments[1] and not call.arguments[0] & aes_boot.RWABS_WRITE for call in rest if call.function == aes_boot.RWABS)
+    assert window.boot.floppy == () and aes_boot.records_read(window.boot.hardware_writes, window.boot.fdc_events) == WINDOW_RECORDS
+    assert {at for at, _width, _value in window.boot.hardware_writes} <= set(aes_boot.FDC_REGISTERS)
+    assert not aes_boot.written_out(window.boot.fdc_events)
     assert window.ram[aes_boot.driver_mode(window.image())] == aes_boot.MEDIA_UNCHANGED
     assert window.boot.disk == booted.boot.disk, "nothing written to the disk"
-    assert not window.boot.hardware_reads and not window.boot.hardware_writes and not window.boot.io_reads
+    assert not window.boot.hardware_reads and not window.boot.io_reads
     assert window.idle == aes_boot.THE_ROM_S and len(window.waiting()) == len(booted.waiting())
     harness_window = aes_boot.harness_window(aes_boot.ours_of(isr.blob_named(next(iter(isr.BLOBS)))))
     assert not any(aes_boot._stored_within(window.boot.stored, lo, hi) for lo, hi in harness_window.values())
@@ -496,10 +496,15 @@ def test_a_drive_s_window_opens_on_the_rom_s_machine_through_the_driver_s_four_e
     assert aes_event.userblk_slots(booted.ram) == (), "no window, no item"
 
 
-def test_a_double_click_on_drive_b_is_refused_by_name():
-    """The model holds drive A: alone, and says so where the desk asks the other: drive B:'s icon (on a machine with
-    one drive the ROM would ask for the other disk — a hand's)."""
-    with pytest.raises(Refused, match="Floprd of drive 1: the model holds drive A: alone"):
+# A DOUBLE CLICK ON DRIVE B: — EMPTY — the ROM's driver selects the drive and waits for the FDC on a timeout counted in
+# `_hz_200` ticks, which no continued run takes (a mid-run interrupt: D3): it never comes back, MEASURED at the wait.
+DRIVE_B_S_WAIT = 0xfc1de0
+
+
+def test_a_double_click_on_an_empty_drive_b_is_refused_by_name_where_its_driver_waits():
+    """Since D4 P5c2 the ROM's own driver asks the empty drive B: (until then the answered model refused it: "the model
+    holds drive A: alone"): its run never reaches an idle — refused by name, standing in the driver's wait."""
+    with pytest.raises(Refused, match=f"did not reach an idle within .* it stands at {DRIVE_B_S_WAIT:#x}"):
         window_of(aes_boot.desk_machine(), "B")
 
 
@@ -1289,6 +1294,34 @@ CONTINUED_BEHIND_THE_DOOR = {
         "the DESKTOP.INF machine", TEXT, lambda booted: (aes_boot.mouse_to(*drive_icon(booted, "A")), *A_DOUBLE_CLICK),
         {THE_GLUES, THE_TICK, THE_TRAMPOLINE})}
 PROFILE_HELD_BY_A_CONTINUATION = "a profiled continuation of this battery's (`test_aes_boot_w4.py`)"
+THE_WINDOW_OPENED = "the DESKTOP.INF machine as text: drive A:'s window opened"
+A_CLICK_ON_THE_DESKTOP = "the desk alone: the mouse moved, and a click on the desktop"
+
+
+def _continued_behind_the_door(label, blob):
+    """The ROM-booted machine and the door machine of `CONTINUED_BEHIND_THE_DOOR[label]`, each continued: a pair."""
+    machine, view, receives, _entered = CONTINUED_BEHIND_THE_DOOR[label]
+    rom = SCANNED[machine]() if view == ICONS else inf(view)
+    received = receives(rom)
+    return rom.continued(*received), behind_the_door(machine, blob, view).continued(*received)
+
+
+@every_blob
+def test_the_driver_s_save_area_is_a_class_only_of_a_comparison_whose_two_runs_commanded_the_fdc(blob):
+    """RULING R-P5c2-3 "Named by-nature class", ON THE MACHINES: drive A:'s window opened — both runs command the FDC —
+    leaves the lower driver's save area out of the comparison (`aes_boot.THE_DRIVER_S_SAVE_AREA`), and the two machines
+    DO differ there (the two AESes' registers); a byte either side of the span is no class's, held. THE NEGATIVE: a click
+    on the desktop commands nothing, and the span is no class there — held, as every byte."""
+    rom_after, ours_after = _continued_behind_the_door(THE_WINDOW_OPENED, blob)
+    assert aes_boot.fdc_commanded(rom_after.boot.fdc_events) and aes_boot.fdc_commanded(ours_after.boot.fdc_events)
+    classes, nameable = aes_boot.by_nature(rom_after, ours_after)
+    lo, hi = classes[aes_boot.THE_DRIVER_S_SAVE_AREA]
+    assert (lo, hi) == aes_boot.FLOPPY_SAVE_SPAN and rom_after.ram[lo:hi] != ours_after.ram[lo:hi]
+    spans = [*classes.values(), *nameable.values()]
+    assert not any(span_lo <= at < span_hi for at in (lo - 1, hi) for span_lo, span_hi in spans), "a byte beside it is held"
+    rom_after, ours_after = _continued_behind_the_door(A_CLICK_ON_THE_DESKTOP, blob)
+    assert not aes_boot.fdc_commanded(rom_after.boot.fdc_events) and not aes_boot.fdc_commanded(ours_after.boot.fdc_events)
+    assert aes_boot.THE_DRIVER_S_SAVE_AREA not in aes_boot.by_nature(rom_after, ours_after)[0]
 
 
 def continued_and_profiled(machine, received, spans):

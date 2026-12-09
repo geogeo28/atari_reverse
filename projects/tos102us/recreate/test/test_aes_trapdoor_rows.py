@@ -34,6 +34,8 @@ AND NO BYTE OF THE MACHINE once the routine under the arm has returned: nothing 
 reproduce it, and reproducing Alcyon's leavings arm by arm is a second compiler. So each case DECLARES, per blob,
 whether the high word differs — held both ways: declared and equal is refused, as undeclared and different is.
 """
+import types
+
 import pytest
 
 from harness import BASE_IMAGE, addrs, bench_tier3, emu
@@ -41,6 +43,7 @@ from harness import BASE_IMAGE, addrs, bench_tier3, emu
 import aes
 import aes_boot
 import aes_trapdoor as door
+import boot_launch
 import case
 import isr
 import rom_data
@@ -159,6 +162,58 @@ def test_a_round_trip_lands_the_program_where_the_rom_s_does_with_the_rom_s_mach
     the_rom_s, ours = round_trip(name, blob_name)
     declared = blob_name in ROUND_TRIPS[name][2]
     assert not door.differing(the_rom_s, ours, AN_AES_CALL_S_CLASSES, d0_high_differs=declared)
+
+
+@pytest.mark.parametrize("name,blob_name", PARAMETRIZED)
+def test_a_round_trip_runs_the_floppy_through_the_fdc_model_from_the_arrival_s_carry_as_the_rom_s(name, blob_name, round_trip):
+    """(D4 P5c2) THE FLOPPY THROUGH THE FDC MODEL, no driver entry answered: the arrival holds the carry its boot left
+    there, and both shores' trips leave the same chip and port A and the disk as the arrival held it."""
+    the_rom_s, ours = round_trip(name, blob_name)
+    arrival = the_rom_s.arrival
+    assert arrival.carry is not None and the_rom_s.stopped.carry == ours.stopped.carry
+    assert the_rom_s.stopped.disk == ours.stopped.disk == arrival.disk
+
+
+def test_a_trap_arrival_is_booted_from_its_disk_s_carry_and_one_that_reads_nothing_stands_with_it():
+    """THE CARRY IN (review RP5c2's R3): an arrival's boot runs from THE CARRY ITS DISK'S CAPTURE HOLDS (`_carry_into`),
+    never the mid-boot's — the desk's first VDI trap comes before any read, so the arrival stands with that carry, and
+    a boot from another would stand with the other."""
+    arrival = door.at_the_trap(aes_boot.preinit(), aes_boot.blank_disk(), door.DESK_NAME, 0, door.SELECTOR_VDI)
+    assert arrival.carry == aes_boot._carry_into(aes_boot.blank_disk()) != boot_launch.carry_at_the_mid_boot()
+
+
+def test_a_trap_arrival_stands_with_the_carry_its_boot_left_not_the_one_it_began_from():
+    """THE CARRY OUT (review RP5c2's R3): the run's `Stopped` holds the carry the model stands at, not the one it was
+    armed with. The first accessory's arrival READS ITS DISK on the way (its ACC file), and its reads leave the chip
+    where the capture's carry holds it whatever the boot began from: booted from the mid-boot carry instead, the
+    arrival stands with the capture's carry — not the mid-boot one it began from."""
+    disk, mid_boot = aes_boot.accessory_disk_of(*door.QUIET_PAIR), boot_launch.carry_at_the_mid_boot()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(door.aes_boot, "_carry_into", lambda _disk: mid_boot)
+        arrival = door.at_the_trap.derive(aes_boot.accessory_preinit(), disk, door.FIRST_ACCESSORY, 0)
+    assert arrival.carry == aes_boot._carry_into(disk) != mid_boot
+
+
+class _Lent(Exception):
+    """Raised by the model a test lends in its place, once it has heard how the run lends the disk."""
+
+
+def test_a_trip_lends_its_disk_writable_and_a_boot_s_run_read_only():
+    """(D4 P5c2) WHO MAY WRITE THE DISK BACK: a trip continued from an arrival lends the FDC model its disk writable (what
+    it writes, the `Stopped` carries out); the boot's own run to the arrival lends it read-only (a boot writes nothing).
+    Read off the model the run asks for — no trap door row writes a sector, so no row's disk tells the two apart."""
+    lent = []
+
+    def model(_memory, _disk, _carry, *, written):
+        lent.append(written)
+        raise _Lent
+    arrival = types.SimpleNamespace(disk=b"", carry=None)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(door.aes_boot, "ThroughTheModel", model)
+        for served in (arrival, door.Booting(b"", None, None)):
+            with pytest.raises(_Lent):
+                door._run(None, served, {})
+    assert lent == [True, False]
 
 
 @pytest.mark.parametrize("name,blob_name", PARAMETRIZED)

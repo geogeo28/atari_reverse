@@ -2169,7 +2169,7 @@ logged in `scratchpad/gatespeed/FIX/sweep.log`, restored by copy and `cmp`):
       the host slots, the Line-F mask word. EVERY CASE IS HELD TWICE — the second time over the arrival with every
       byte the ROM's routine stored WITHOUT CHANGING IT inverted, the ROM's run made again from that machine; a word
       that steers is left by a reason, each held needed on the ROM alone.
-    - 15 ARRIVALS (186 tests) — 13 a boot makes, 2 with one word staged (the battery's count since the narrow
+    - 15 ARRIVALS (188 tests) — 13 a boot makes, 2 with one word staged (the battery's count since the narrow
       door flip's fix pass: its blob rows' tests and the hold of their replay with them; 140 at the flip, 126 at
       this slice): the accessory capture's boot — sndcli with
       count 0 (the spare static PD) and count 1 (a descriptor of its own), cre_aproc (its five EVBs), ldaccs whole;
@@ -8801,8 +8801,8 @@ logged in `scratchpad/gatespeed/FIX/sweep.log`, restored by copy and `cmp`):
 
 ## Suite
 
-`make gates` (BOOT D4 P5c1, the orchestrator's from-empty gate, build/ and every `__pycache__` moved aside; `make guarded`
-collects the same ids): **35,941 passed**, 8 skipped (the `RUN_SLOW`-gated
+`make gates` (BOOT D4 P5c2, the orchestrator's from-empty gate, build/ and every `__pycache__` moved aside; `make guarded`
+collects the same ids): **36,012 passed**, 8 skipped (the `RUN_SLOW`-gated
 placement search; Crawio's read arm, a parameter its own case drives; and, since slice C, the six `RUN_SLOW` chunks
 of the dispatcher's-own-calls rule over every other row), **0 xfailed**, 0 failed.
 - BOOT D4 P4a, THE FLOPPY'S LOWER DRIVER's PROBE IN C (2026-11-02, the user's rulings: R-P4-1 "Yes, staged calls" (P4b),
@@ -9035,6 +9035,102 @@ of the dispatcher's-own-calls rule over every other row), **0 xfailed**, 0 faile
   `aes_trapdoor._run`, `aes_loader._run_on` and the test-local `_Run`s (`test_aes_boot.py`), all still answering the
   floppy; for P5c3, `test_aes_devices` (its local `_Run`) and the Getbpb latch limit; THE_FORMATTER, W6-R8's copy
   refusal text and DRIVE_B unchanged (R-P5c-2). The count above is the orchestrator's gate: 35,941.
+- BOOT D4 P5c2, THE CONTINUED RUNS AND THE DESK'S DEVICE CHAINS THROUGH THE FDC MODEL (2026-12-08).
+  - **Rulings in force:**
+    - R-P5c-2 "Accept both": the Format/Copy budgets, the W6-R4 re-measure, drive B: and THE_FORMATTER here;
+    - R-KIT-1: the caps' sizing is pinned here;
+    - R-P5c2-1 "A + value check": the printer's port byte seeds the model's GPIP on a printer machine; a ledger poll
+      with the FDC's line not asserted counts as a printer read and must read exactly that byte;
+    - R-P5c2-2: the empty drive B: double click is pinned to the new refusal by name (`DRIVE_B_S_WAIT` $fc1de0) until D3;
+    - R-P5c2-3 "Named by-nature class": [$a28,$a4c), the floppy driver's caller-register save area, is ONE named class
+      (`THE_DRIVER_S_SAVE_AREA`). It applies only where both compared runs RAN ON from a stood machine and commanded the
+      FDC (review RP5c2's R1, the tighter fix):
+      - in `by_nature`: both `Boot.ran_on`, i.e. `continued` / `served` (via `_run_through_the_model`);
+      - in ourboot's `classes_at` (a dead class): both `Stop.ran_on`, a pass begun through the served door;
+      - never in a boot comparison: takeover, door, ourboot's first passes;
+    - R-P5c2-4 "Pin by name": W6-R8's Copy refusal is `COPY_S_RESET_SPIN` $fc2612, with the reset-path returns
+      $fc03ba / $fc2440 on its stack. The chain's stop moves (signed off);
+    - the user's scope ruling: test_aes_devices' Rwabs-verify and printed-file moves are allowed in P5c2.
+  - **No run answers the floppy at the driver's entries.** This covers `continued`, `served` (with `watched_over`'s
+    served-door passes, P5c1's interim flipped), `aes_trapdoor._run`, `aes_loader._run_on` and test_aes_boot's local runs.
+    - Each runs from the carry its machine holds (`carry_of_the_machine`), through `continued_through_the_model`.
+    - Disks are lent writable and handed back from the bays; drive B: is bay B.
+    - Each `Boot` carries the ledger, the chip and port A out. `Boot.floppy` is `()`.
+    - THE_FORMATTER is retired from every run; the DRIVE_B label is kept (a drive-1 command).
+  - **Format and Copy run one run each**, under named budgets:
+
+    | Step | Measured | Budget | Before (answered) |
+    |---|---|---|---|
+    | Format | 2,354,657 | `FORMAT_INSNS` 3,000,000 | 1,004,736 |
+    | Copy | 4,204,938 | `COPY_INSNS` 5,250,000 | 2,473,754 |
+
+  - **Images measured equal** to the answered walk before retirement, pinned by sha: FORMATTED A `cc8ca3e8…`; COPIED A
+    `d77e3ccc…`; COPIED B `358315e6…`.
+  - **Kit caps pinned ×2 (R-KIT-1)** against Copy's 29,374 FDC events and 59,656 hardware writes; Format's are 5,977
+    and 12,124.
+  - **W6-R8 re-pinned by name (R-P5c2-4), old/new.**
+    - Old: COPIED step 4 on our shore read "Rwabs of drive 254: the model holds drive A: alone".
+    - New: it reads "... within 5250000 instructions: it stands at 0xfc2612".
+    - What happens: Copy's tracks overwrite our blob, and the run falls into os_reset → bios_hardware_init →
+      mfp_timer_program, where it spins on timer C's data-register read-back. It does so identically at 4× and 12×
+      the budget.
+    - Pins: the pc and both reset-path returns on the stack. Negatives: a stop elsewhere, and the spin missing either
+      return, are each refused by name.
+    - tools/flipped_depths.py follows (`COPY_S_RESET_SPIN`); its negative is a copy no-idle standing elsewhere. This
+      is UNMEASURED on the flipped state.
+  - **UNPINNED, a kit gap (named): THE MFP TIMER DATA-REGISTER READ-BACK.**
+    - The kit's MFP does not give back what a timer data register ($fffa1f/$21/$23/$25) was written with.
+    - So the ROM's `mfp_timer_program` read-back loop ($fc260e–$fc2616) never ends under the kit. Only a run that
+      re-enters the reset path reaches it (today: W6-R8's Copy on our shore).
+    - No kit edit is made; a kit item is queued if any run ever needs to get past it.
+  - **W6-R4 gate:** 1,548, unchanged; test_aes_desk_ours is green.
+  - **DRIVER_REPLAYED:** drive_check's in-place Replay fields are unchanged at all five arrivals (malloc $1dde2,
+    floprd 0, sector, rwabs 0, mfree 0, instructions 3,296 / 3,421). The returned megabyte's sha moves (the driver's
+    own RAM).
+  - **The driver save area class (R-P5c2-3), where it applies:**
+    - The span is held to the ROM's `movem.l d3-d7/a3-a6,$a28` at $fc1c48, ending at FLOPPY_RECORD_A.
+    - Continued (w4): drive A:'s window opened. The class is named and the machines differ there; the bytes either
+      side are held.
+    - ourboot: the INF teardown (served, reads the disk). The class is at its last kept stop, with 2 bytes apart.
+    - Negatives: a desktop click (no command) gets no class; the blank teardown (runs on, commands nothing) gets no
+      class; a stop said not commanded, or not run on, gets no class.
+    - Boot comparisons pin the span BYTE FOR BYTE, with no class: every takeover machine (×2 blobs); every door
+      machine (×2); ourboot's INF first pass (commanded on both shores; 0 bytes apart at every kept stop, measured).
+  - **Measured pins:** A: opened: 48 FDC events; the served teardown: 0 FDC events, and it leaves its starting carry;
+    the teardown watched pass: 0 events on both shores; a drive A: window reads records [0,0,11].
+  - **Carry negative.** The files disk's carry gives a different ledger; the mid-boot carry gives the same.
+  - fdc_causes_ignored: no real run reaches one; UNPINNED. A staging is proposed only.
+  - **Mutation sweep:** the slice's 25 (M1–M25) are all KILLED. Review RP5c2's six survivors are re-run against the
+    fixed tree, and are all KILLED: X1, X5 and X10 at their own sites; X3, X4 and X9 as Y3, Y4 and Y9, since their
+    sites moved into the shared `_run_through_the_model` / `_the_boot_it_left`. The fix's own mutants are KILLED too:
+    Y11 (the class back on boot comparisons), Y12 (a run on unmarked) and Y13 (the reset-spin returns accepted
+    anywhere on the stack). Review RP5c2 round 2 (0 BLOCKER, 0 REQUIRED, 2 NIT): its Z1–Z3 (`by_nature` without
+    `ran_on`; the shared helper setting `ran_on=False`; ourboot saying every pass ran on) are all KILLED.
+  - **Carry pins (review RP5c2's R3, R4):**
+    - The trap door's arrival is booted from its disk's carry (the desk's VDI arrival, no read: it stands with it,
+      ≠ the mid-boot carry).
+    - Its `Stopped` holds the carry the run left (the accessory arrival booted from the mid-boot carry stands with
+      the capture's).
+    - `continued` and `served` share `_run_through_the_model` / `_the_boot_it_left`. A spy model pins that the run is
+      laid with the model's seeds and hands back the chip, port A and disk the model left.
+    - The served-door negative now also runs the INF teardown (48 FDC events) from the mid-boot carry: it leaves the
+      carry its reads leave, ≠ the one it began from.
+  - **R-P5c2-1's seeds:** a printer run with the model's seeds declaring any GPIP but the printer's is refused
+    (ValueError).
+  - **DEFERRED, cosmetic (review RP5c2 round 2's NITs):**
+    - N7: test_aes_desk_ours' NIT-4 negative indexes the stack with `at`, which reads as an address elsewhere in the
+      file (`index` would read better);
+    - N8: `_run_through_the_model` takes 8 positional parameters; the trailing four (until, ours, observing, what)
+      could be keyword-only.
+  - **The loader's count:** "15 ARRIVALS (186 tests)" becomes 188. test_aes_loader gains two P5c2 tests: the run_on
+    carry test, and the stood machine holding its boot's carry.
+  - **Suite:** 36,020 collected. The author's `make test -n 8` gave 36,011 passed, 8 skipped, and 1 failed: test_status's
+    loader count (186 → 188), the only count test_status asked for; this text clears it.
+  - **tier3:** sha af5df5d7… → 3f62e048…. Two rows move, gem_main $fda062 and sh_main $feb0e6 (the labelled-staging
+    passes): only "the OS both run" cycles, equal on both sides (620,276 → 622,352 and 829,326 → 830,018). Every
+    ratio and verdict is unchanged. These are not in the KNOWN PRICING GAP class. The RP5c2 fix pass leaves the
+    table unchanged (same sha).
+  - The count above is the orchestrator's gate: 36,012.
 
 - BOOT D4, THE FLOPPY THROUGH THE KIT'S FDC/DMA MODEL (2026-11-01, rulings R-D4-1..4): P2 80fc801 (the kit; tos102us
   35,287 unchanged from empty) and P3 (this): +28 tests (test_boot_late.py, test_boot_chain.py, test_boot_sysvars.py);

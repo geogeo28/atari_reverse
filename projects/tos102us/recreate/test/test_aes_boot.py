@@ -51,6 +51,7 @@ import aes_switch
 import aes_trapdoor
 import boot
 import boot_floppy
+import boot_late
 import boot_launch
 import case
 import fs_pexec
@@ -736,10 +737,10 @@ def test_a_read_of_the_wrong_record_or_out_of_order_is_caught(negative):
     assert aes_boot.records_read(tampered, boot.fdc_events) != records_of(ACCESSORY_DISK)
 
 
-def test_a_continued_run_carries_the_boot_s_chip_and_port_a_and_keeps_no_ledger_of_the_boot_s():
-    """`continued` CARRIES THE CARRY (R-D4-2: leg to leg): its floppy still answered at the driver's entries (until P5c),
-    the run touches neither the chip nor port A, so the machine it leaves holds the boot's — and an FDC ledger of its
-    own, empty: not the boot's, which it did not make."""
+def test_a_continued_run_that_reads_nothing_carries_the_boot_s_chip_and_port_a_and_keeps_a_ledger_of_its_own():
+    """`continued` CARRIES THE CARRY (R-D4-2: leg to leg) — THROUGH THE FDC MODEL since D4 P5c2: a run that reads no
+    disk leaves the chip and port A it started from, the boot's, and an FDC ledger of its own, empty: not the boot's,
+    which it did not make."""
     booted = machine("two quiet accessories")
     on = booted.continued(aes_boot.mouse_to(*aes_event.THE_VIEW_TITLE_S_POINT))
     assert (on.boot.fdc_chip, on.boot.port_a) == (booted.boot.fdc_chip, booted.boot.port_a) != (None, None)
@@ -748,12 +749,182 @@ def test_a_continued_run_carries_the_boot_s_chip_and_port_a_and_keeps_no_ledger_
 
 def test_a_boot_and_a_launch_leave_the_fdc_model_disarmed():
     """(Review RP5b's NIT-6.) The model is the run's alone: after a boot — and after a B4 launch — it is DISARMED, so the
-    next run in the process (a continued one, answered at the driver's entries) never inherits its bays or its chip."""
+    next run in the process never inherits its bays or its chip."""
     capture, disk = aes_boot.preinit(), aes_boot.blank_disk()
     aes_boot._booted.derive(capture, disk, aes_boot._carry_into(disk))
     assert not emu.fdc_armed()
     boot_launch.run(boot.midboot_machine(), bytes(disk), boot_launch.GEM_ENTRY, ())
     assert not emu.fdc_armed()
+
+
+# ---- D4 P5c2: A RUN CONTINUED FROM A MACHINE RUNS THE FLOPPY THROUGH THE FDC MODEL ---------------------------------------
+# No driver entry answered (`aes_boot.continued_through_the_model`): the ROM's own driver from the carry the machine holds,
+# the disks lent writable and handed back, the ledger, chip and port A the run left on the `Boot`. A step that opens drive
+# A:'s window reads its directory: MEASURED, its ledger's length.
+A_OPENED = "A: opened"
+FDC_EVENTS_OF_A_OPENED = 48
+
+
+def test_a_continued_run_that_reads_the_disk_talks_to_the_fdc_model_from_the_carry_its_machine_holds():
+    """drive A:'s window opened: no call answered at the driver's entries, the step's own FDC ledger (as many events as
+    measured), the chip it left not the one it started from — and THE CARRY'S NEGATIVE: the same step from another chip
+    talks to the FDC otherwise. MEASURED, the one that does: the files disk's carry (its chip's track register says
+    track 1) — the mid-boot's (`boot_launch.carry_at_the_mid_boot`) leaves the same ledger, chip and port A."""
+    import aes_desk
+    chain = aes_desk.CHAINS[A_OPENED]
+    before = aes_desk.MACHINES[chain.after]()
+    step = aes_desk.walked(A_OPENED).steps[0].boot
+    assert step.floppy == () and len(step.fdc_events) == FDC_EVENTS_OF_A_OPENED
+    assert aes_boot.carry_of_the_machine(before.boot) != aes_boot.carry_of_the_machine(step)
+    received = tuple(chain.steps[0].hand(before))
+    assert aes_boot.continued.derive(before.boot, received).fdc_events == step.fdc_events
+    other = aes_boot._carry_into(aes_boot.files_disk_of())
+    elsewhere = before.boot._replace(fdc_chip=other.chip, port_a=other.port_a)
+    assert aes_boot.continued.derive(elsewhere, received).fdc_events != step.fdc_events, "another carry, the same ledger"
+    assert not emu.fdc_armed()
+
+
+def _refusing_model(monkeypatch):
+    real = boot_launch.fdc_left
+    monkeypatch.setattr(boot_launch, "fdc_left", lambda carry: (real(carry)[0], ["THE MODEL'S OWN REFUSAL"], None, None))
+
+
+def test_a_continuation_or_a_served_run_the_fdc_model_refuses_is_refused_by_name_and_leaves_it_disarmed(monkeypatch):
+    """A RUN THE MODEL REFUSES IS NO MACHINE: `continued` and `served` read the model's causes (`boot_launch.fdc_left`) and
+    are refused BY NAME — each run's own — the model disarmed after. (No real ROM run here reaches one of the model's
+    refusals: measured over every chain, D4 P5c2; the causes are replaced, nothing of the machine is staged.)"""
+    booted = machine("two quiet accessories")
+    at_the_desk = aes_boot.booted(aes_boot.preinit(), aes_boot.blank_disk(), until=addrs.AES_ROM_DESKMAIN)
+    _refusing_model(monkeypatch)
+    with pytest.raises(aes_boot.Refused, match="THE CONTINUATION: THE MODEL'S OWN REFUSAL"):
+        aes_boot.continued.derive(booted.boot, (aes_boot.mouse_to(*aes_event.THE_VIEW_TITLE_S_POINT),))
+    assert not emu.fdc_armed()
+    with pytest.raises(aes_boot.Refused, match="THE SERVED RUN: THE MODEL'S OWN REFUSAL"):
+        aes_boot.served.derive(at_the_desk, 0, until=addrs.AES_ROM_GEM_MAIN)
+    assert not emu.fdc_armed()
+
+
+# The served run from the blank desk to gem_main's next entry reads NOTHING off the disk — MEASURED: its ledger is empty.
+FDC_EVENTS_OF_THE_SERVED_TEARDOWN = 0
+
+
+def test_a_served_run_goes_on_from_the_carry_its_boot_holds_and_carries_what_it_left():
+    """THE SERVED DOOR THROUGH THE FDC MODEL (D4 P5c2): deskmain answered 0 at its entry, the run on to gem_main's next
+    entry — from the carry the stopped boot holds, its `Boot` holding the ledger, chip and port A it left: a run that
+    reads nothing leaves the carry it began from."""
+    at_the_desk = aes_boot.booted(aes_boot.preinit(), aes_boot.blank_disk(), until=addrs.AES_ROM_DESKMAIN)
+    on = aes_boot.served(at_the_desk, 0, until=addrs.AES_ROM_GEM_MAIN)
+    assert on.floppy == () and on.fdc_chip is not None and on.port_a is not None
+    assert len(on.fdc_events) == FDC_EVENTS_OF_THE_SERVED_TEARDOWN
+    assert aes_boot.carry_of_the_machine(on) == aes_boot.carry_of_the_machine(at_the_desk)
+    assert not emu.fdc_armed()
+
+
+def test_a_served_run_runs_with_its_model_s_seeds_and_hands_back_what_its_model_left():
+    """THE SERVED RUN'S FLOPPY PATH (review RP5c2's R4) — `continued`'s too: both run through `_run_through_the_model`.
+    No served run reads the disk (the teardown's ledger is empty), so what the run hands back is told from what it began
+    with by A SPY: the model the run is lent, its `left` and `disks` moved. The run is laid with that model's seeds,
+    and its `Boot` holds the chip, port A and disk the model left — never the stopped boot's."""
+    at_the_desk = aes_boot.booted(aes_boot.preinit(), aes_boot.blank_disk(), until=addrs.AES_ROM_DESKMAIN)
+    the_model, the_run = aes_boot.continued_through_the_model, aes_boot._Run
+    moved_chip, moved_port, moved_disk = bytes(len(at_the_desk.fdc_chip)), at_the_desk.port_a ^ 1, b"the model's own"
+    lent, laid = [], []
+
+    def spied_model(memory, boot):
+        model = the_model(memory, boot)
+        left = model.left
+        model.left = lambda what: (left(what)[0], moved_chip, moved_port)
+        model.disks = lambda: (moved_disk, None)
+        lent.append(model)
+        return model
+
+    class SpiedRun(the_run):
+        def __init__(self, *arguments, seeds=None, **named):
+            laid.append(seeds)
+            super().__init__(*arguments, seeds=seeds, **named)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(aes_boot, "continued_through_the_model", spied_model)
+        patch.setattr(aes_boot, "_Run", SpiedRun)
+        on = aes_boot.served.derive(at_the_desk, 0, until=addrs.AES_ROM_GEM_MAIN)
+    (model,) = lent
+    assert laid == [model.seeds] and model.seeds
+    assert (on.fdc_chip, on.port_a, on.disk) == (moved_chip, moved_port, moved_disk) and on.ran_on
+
+
+def test_the_drive_b_label_is_the_ledger_s_command_of_drive_b():
+    """`aes_boot.commanded_drive_b`: a ledger with one command of drive 1 commands drive B:, one of drive 0 alone does not
+    (an FDC ledger command's `b` is `(drive << 8) | side`)."""
+    assert aes_boot.commanded_drive_b((("command", 0x80, 0x100),)) and aes_boot.commanded_drive_b((("command", 0x80, 0x101),))
+    assert not aes_boot.commanded_drive_b((("command", 0x80, 0x001), ("poll", 0xfe, 0x100), ("read", 0x100, 0x100)))
+
+
+def test_the_gpip_reads_of_a_run_through_the_model_are_its_ledger_s_polls_the_done_line_s_aside():
+    """`aes_boot.gpip_polls_unasserted`: of the model's polls, those that saw the FDC's line NOT asserted (bit 5 high),
+    counted — a done poll (bit 5 low) is the FDC's, served by the model."""
+    assert aes_boot.gpip_polls_unasserted((("poll", 0xfe, 3), ("poll", 0xde, 5), ("command", 0x80, 0), ("poll", 0xff, 1))) == 4
+    assert aes_boot.gpip_polls_unasserted((("poll", 0xde, 5),)) == 0
+    assert aes_boot.gpip_bytes_unasserted((("poll", 0xfe, 3), ("poll", 0xde, 5), ("poll", 0xff, 1))) == {0xfe, 0xff}
+
+
+FLOPPY_SAVE_AT = 0xfc1c48                # `movem.l d3-d7/a3-a6,$a28`: the lower driver's common entry
+MOVEM_TO_ABSOLUTE_LONG = 0x48f9
+
+
+def test_the_driver_s_save_area_is_the_rom_s_movem_s_nine_registers_and_a_class_only_where_every_run_commanded():
+    """RULING R-P5c2-3 "Named by-nature class": the span is the ROM's own save of its caller's registers — `$fc1c48`'s
+    `movem.l` to `FLOPPY_SAVE_AREA`, its mask NINE registers (d3-d7, a3-a6) — up to drive A:'s record. A class only where
+    EVERY run compared commanded the FDC; one that commanded nothing (polls, reads of its registers alone) names none."""
+    mask, at = struct.unpack_from(">HI", BASE_IMAGE, FLOPPY_SAVE_AT + 2)
+    assert struct.unpack_from(">H", BASE_IMAGE, FLOPPY_SAVE_AT)[0] == MOVEM_TO_ABSOLUTE_LONG
+    assert bin(mask).count("1") == aes_boot.FLOPPY_SAVED_REGISTERS and at == aes_boot.FLOPPY_SAVE_SPAN[0]
+    assert aes_boot.FLOPPY_SAVE_SPAN[1] == aes_boot._FLOPPY_H["FLOPPY_RECORD_A"]
+    commanded, quiet = (("poll", 0xfe, 1), ("command", 0x80, 0)), (("poll", 0xfe, 1), ("read", 0xff8604, 0x80))
+    assert aes_boot.fdc_commanded(commanded) and not aes_boot.fdc_commanded(quiet) and not aes_boot.fdc_commanded(())
+    assert aes_boot.the_driver_s_save_area(True, True) == {aes_boot.THE_DRIVER_S_SAVE_AREA: aes_boot.FLOPPY_SAVE_SPAN}
+    for some in ((True, False), (False, True), (False, False), ()):
+        assert aes_boot.the_driver_s_save_area(*some) == {}
+
+
+class _PolledThroughTheModel:
+    """The two figures `devices_answered` reads off a run through the model, laid by hand (a unit of the vet alone)."""
+    labelled = frozenset()
+
+    def __init__(self, fdc_events):
+        self.gpip_polls_unasserted = aes_boot.gpip_polls_unasserted(fdc_events)
+        self.gpip_bytes_unasserted = aes_boot.gpip_bytes_unasserted(fdc_events)
+
+
+PRINTER_S_BYTE = aes_boot.THE_PRINTER_S_PORT["hw_seed"][addrs.MFP_GPIP]
+FDC_DONE_POLL = ("poll", PRINTER_S_BYTE & ~boot_late.GPIP_INTRQ, 9)       # the FDC's line asserted: the model's own
+
+
+PRINTER_BUSY = 0x01                     # GPIP bit 0: the Centronics BUSY line, another byte than the printer's ready one
+
+
+def test_a_printer_run_lays_the_model_s_seeds_only_where_they_declare_the_printer_s_gpip():
+    """RULING R-P5c2-1, ITS SEEDS (review RP5c2's R2): a run with the printer on line through the FDC model takes the
+    model's seeds when they declare the printer's GPIP byte; seeds that declare ANY OTHER byte are refused — never the
+    printer's port silently dropped for theirs, nor theirs for it."""
+    carry, memory = boot_launch.carry_at_the_mid_boot(), bytearray(BASE_IMAGE)
+    aes_boot._Run(memory, boot_launch.NO_ANSWER, 1, printer=True, seeds=boot_launch.fdc_seeds(carry, PRINTER_S_BYTE))
+    with pytest.raises(ValueError, match="another GPIP"):
+        aes_boot._Run(memory, boot_launch.NO_ANSWER, 1, printer=True,
+                      seeds=boot_launch.fdc_seeds(carry, PRINTER_S_BYTE ^ PRINTER_BUSY))
+
+
+def test_a_printer_poll_through_the_model_is_counted_and_must_read_the_printer_s_byte():
+    """RULING R-P5c2-1 "A + value check": through the model a printer's BUSY poll is a ledger poll that saw the FDC's
+    line not asserted — counted one a byte handed, and EACH MUST READ THE PRINTER'S PORT BYTE: a poll of another byte
+    (here the BUSY line high as well) is refused by name though the count matches; a done poll is the FDC's, not counted."""
+    printed = b"AB"
+    right = _PolledThroughTheModel((FDC_DONE_POLL, ("poll", PRINTER_S_BYTE, 2)))
+    assert aes_boot.devices_answered(right, (), printed) == (aes_boot.THE_PRINTER,)
+    wrong_byte = PRINTER_S_BYTE | 1
+    wrong = _PolledThroughTheModel((FDC_DONE_POLL, ("poll", PRINTER_S_BYTE, 1), ("poll", wrong_byte, 1)))
+    with pytest.raises(aes_boot.Refused, match=f"read {PRINTER_S_BYTE:#x}, {wrong_byte:#x} with the FDC's line not asserted"):
+        aes_boot.devices_answered(wrong, (), printed)
+    with pytest.raises(aes_boot.Refused, match="handed the printer 2 byte"):
+        aes_boot.devices_answered(_PolledThroughTheModel((FDC_DONE_POLL,)), (), printed)
 
 
 # THE CARRY INTO EACH CAPTURE (R-P5-2 "Launch on its own disk"): `{the capture's disk: (port A, the chip)}` the ROM's own
@@ -1718,6 +1889,23 @@ def test_a_takeover_machine_differs_from_the_rom_s_in_the_four_classes_alone(lab
     assert unmapped, "the PD's p_ldaddr differs before the mapping: it is what the mapping is for"
 
 
+def _holds_the_driver_s_save_area_byte_for_byte(rom, ours):
+    """R-P5c2-3 NARROWED (review RP5c2's R1): a BOOT comparison names no driver save area — both boots' calls of the
+    driver are the ROM's — and holds its span byte for byte; the class is a run on's alone (`Boot.ran_on`)."""
+    lo, hi = aes_boot.FLOPPY_SAVE_SPAN
+    assert not rom.boot.ran_on and not ours.boot.ran_on
+    assert aes_boot.THE_DRIVER_S_SAVE_AREA not in aes_boot.by_nature(rom, ours)[0]
+    assert rom.ram[lo:hi] == aes_boot.mapped_back(ours)[lo:hi]
+
+
+@every_machine
+@every_blob
+def test_a_takeover_machine_holds_the_driver_s_save_area_as_the_rom_s_boot_left_it(label, blob):
+    """...THE DRIVER'S SAVE AREA, on a takeover machine: no class, the span equal — though the two boots commanded the
+    FDC wherever the boot reads its disk (measured: every machine but the desk alone)."""
+    _holds_the_driver_s_save_area_byte_for_byte(booted_as(label), booted_as(label, blob))
+
+
 @every_machine
 @every_blob
 def test_each_class_is_where_the_machine_s_own_pointers_put_it(label, blob):
@@ -2098,7 +2286,8 @@ def test_a_poll_of_ours_is_an_idle_only_where_the_blob_s_idle_made_it(blob):
                        (ours.idle[0] - WORD_BYTES, False), (ours.entry, False)):
         memory = booted.image()
         memory[sp:sp + LONG_BYTES] = struct.pack(">I", back)
-        run = aes_boot._Run(memory, aes_boot.Floppy(memory, booted.boot.disk), aes_boot.CONTINUED_INSNS, ours=ours)
+        floppy = aes_boot.continued_through_the_model(memory, booted.boot).floppy
+        run = aes_boot._Run(memory, floppy, aes_boot.CONTINUED_INSNS, ours=ours)
         assert run._stopped(ours.poll, sp) is ends
         assert (run.idle, run.polls) == ((aes_boot.OURS, 1) if ends else (None, 0))
 
@@ -2576,6 +2765,13 @@ def classes_of_the_waits(rom, ours):
 
 @every_door_machine
 @every_blob
+def test_a_door_machine_holds_the_driver_s_save_area_as_the_rom_s_boot_left_it(label, blob):
+    """...AND BEHIND A DOOR: no driver save area named, the span equal (`_holds_the_driver_s_save_area_byte_for_byte`)."""
+    _holds_the_driver_s_save_area_byte_for_byte(booted_as(label), behind_a_door(label, blob))
+
+
+@every_door_machine
+@every_blob
 def test_a_door_machine_differs_from_the_rom_s_in_the_classes_of_each_process_alone(label, blob):
     """THE HEART, BEHIND A DOOR. Beside the machine the ROM booted, the whole megabyte differs ONLY in wave 2's classes
     — now PER PROCESS: the screen manager's and each program's saved context and stack — in the parameter of a wait
@@ -2899,17 +3095,20 @@ def arrivals_at_the_rom_s_handler(stepped_off=None):
     capture, disk = capture_and_disk(A_DESK)
     memory = bytearray(BASE_IMAGE)
     memory[:RAM_BYTES] = capture.ram
-    run = aes_boot._Run(memory, aes_boot.Floppy(memory, disk), aes_boot.BOOT_INSNS,
-                        observing={addrs.GEM_TRAP2: ("trap #2", lambda _memory, _sp: None)})
+    model = aes_boot.ThroughTheModel(memory, disk, aes_boot._carry_into(disk))
+    run = aes_boot._Run(memory, model.floppy, aes_boot.BOOT_INSNS,
+                        observing={addrs.GEM_TRAP2: ("trap #2", lambda _memory, _sp: None)}, seeds=model.seeds)
     if stepped_off is not None:
         run._stepped_off = stepped_off
     emu.prof_reset()
     emu.prof_enable(True)
     try:
+        model.arm()
         run.to_an_idle(capture.registers, aes_boot.io_seed_of(capture))
         tallied = emu.prof_cycles(addrs.GEM_TRAP2, addrs.GEM_TRAP2 + WORD_BYTES)
     finally:
         emu.prof_enable(False)
+        emu.fdc_disarm()
         aes_boot._CPU.m68k_set_irq(aes_boot.NO_INTERRUPT)
         emu.bench_abort()
     return len(run.observed), tallied // CMPI_W_D0_CYCLES
@@ -2928,17 +3127,19 @@ def test_every_arrival_at_a_stop_is_a_stop():
     assert the_same_arrivals == arrivals and fewer < arrivals // 2
 
 
-def executions_of_the_idle_s_poll(run, registers, io):
-    """`run` taken to its idle under the cycle profile: the cycles tallied at the instruction the ROM's idle poll
-    COMES BACK TO (`IDLE_POLLED`: run once per poll made, and a plain instruction — the poll's own is a Line-F word,
-    whose exception the profile does not tally evenly)."""
+def executions_of_the_idle_s_poll(run, model, registers, io):
+    """`run` taken to its idle under the cycle profile, the floppy through the FDC model `model`: the cycles tallied
+    at the instruction the ROM's idle poll COMES BACK TO (`IDLE_POLLED`: run once per poll made, and a plain
+    instruction — the poll's own is a Line-F word, whose exception the profile does not tally evenly)."""
     emu.prof_reset()
     emu.prof_enable(True)
     try:
+        model.arm()
         run.to_an_idle(registers, io)
         return emu.prof_cycles(aes_boot.IDLE_POLLED, aes_boot.IDLE_POLLED + WORD_BYTES)
     finally:
         emu.prof_enable(False)
+        emu.fdc_disarm()
         aes_boot._CPU.m68k_set_irq(aes_boot.NO_INTERRUPT)
         emu.bench_abort()
 
@@ -2954,8 +3155,9 @@ def test_a_run_entered_at_a_stop_does_not_count_its_entry():
     capture, disk = capture_and_disk(A_DESK)
     memory = bytearray(BASE_IMAGE)
     memory[:RAM_BYTES] = capture.ram
-    booting = aes_boot._Run(memory, aes_boot.Floppy(memory, disk), aes_boot.BOOT_INSNS)
-    tallied = executions_of_the_idle_s_poll(booting, capture.registers, aes_boot.io_seed_of(capture))
+    model = aes_boot.ThroughTheModel(memory, disk, aes_boot._carry_into(disk))
+    booting = aes_boot._Run(memory, model.floppy, aes_boot.BOOT_INSNS, seeds=model.seeds)
+    tallied = executions_of_the_idle_s_poll(booting, model, capture.registers, aes_boot.io_seed_of(capture))
     per_execution, odd = divmod(tallied, booting.polls - 1)
     assert per_execution and not odd and booting.polls == booted_as(A_DESK).boot.polls
     boot = booted_as(A_DESK).boot
@@ -2963,8 +3165,10 @@ def test_a_run_entered_at_a_stop_does_not_count_its_entry():
     memory = bytearray(BASE_IMAGE)
     memory[:RAM_BYTES] = boot.ram
     aes_boot._Receiving(memory, boot.registers["sr"]).all_of(ONTO_THE_VIEW_TITLE)
-    continuing = aes_boot._Run(memory, aes_boot.Floppy(memory, boot.disk), aes_boot.CONTINUED_INSNS)
-    executed, odd = divmod(executions_of_the_idle_s_poll(continuing, boot.registers, aes_boot._io_seed(boot.io)), per_execution)
+    model = aes_boot.continued_through_the_model(memory, boot)
+    continuing = aes_boot._Run(memory, model.floppy, aes_boot.CONTINUED_INSNS, seeds=model.seeds)
+    executed, odd = divmod(executions_of_the_idle_s_poll(continuing, model, boot.registers, aes_boot._io_seed(boot.io)),
+                           per_execution)
     assert not odd and continuing.polls == executed >= 2
     assert booted_as(A_DESK).continued(*ONTO_THE_VIEW_TITLE).boot.polls == continuing.polls
 

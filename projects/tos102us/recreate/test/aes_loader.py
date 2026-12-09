@@ -114,10 +114,11 @@ class Refused(RuntimeError):
 
 
 # ---- A MACHINE WHERE A ROM RUN STANDS STOPPED, AND THE ROM'S RUN ON FROM IT ------------------------------------------------
-Stood = namedtuple("Stood", "ram registers disk io")
+Stood = namedtuple("Stood", "ram registers disk io carry")
 Stood.__doc__ = """A machine where the ROM's boot stands stopped: its megabyte, the CPU's whole register file there
-(`aes_boot.REGISTER_NAMES`: the PC is the stop), the `disk` in drive A: as the boot has left it, and the shifter
-bytes the pre-init machine carried (`io`: what a run continued from it is served)."""
+(`aes_boot.REGISTER_NAMES`: the PC is the stop), the `disk` in drive A: as the boot has left it, the shifter
+bytes the pre-init machine carried (`io`: what a run continued from it is served), and THE CARRY there (D4 P5c2:
+`boot_late.Carry`, the FDC model's chip and PSG port A a run continued from it starts from)."""
 Call = namedtuple("Call", "function frame own answer stored")
 Call.__doc__ = """ONE GEMDOS CALL of a watched run: its `function`, its `frame`'s own bytes (FRAME_BYTES), `own` — what
 THE ROUTINE ITSELF changed in RAM since the call before (or the run's start), as `((address, bytes), ...)` — the
@@ -134,7 +135,7 @@ COMPARED_BLOCK_BYTES = 0x1000
 
 def stood_at(boot):
     """A `Boot` stopped at `until` as a `Stood`."""
-    return Stood(boot.ram, boot.registers, boot.disk, boot.io)
+    return Stood(boot.ram, boot.registers, boot.disk, boot.io, aes_boot.carry_of_the_machine(boot))
 
 
 def _changed(before, after):
@@ -215,27 +216,30 @@ class _GemdosWatched:
 def _run_on(stood, until, budget):
     memory = bytearray(BASE_IMAGE)
     memory[:RAM_BYTES] = stood.ram
-    floppy = aes_boot.Floppy(memory, stood.disk)
+    model = aes_boot.ThroughTheModel(memory, stood.disk, stood.carry, written=True)
     watch = _GemdosWatched(memory)
-    run = aes_boot._Run(memory, floppy, budget, until=until, observing=watch.stops())
+    run = aes_boot._Run(memory, model.floppy, budget, until=until, observing=watch.stops(), seeds=model.seeds)
     try:
+        model.arm()
         result = run.to_an_idle(stood.registers, aes_boot._io_seed(stood.io))
         registers = aes_boot._registers_now()
         watch.ended()
         _writes, truncated = emu.bench_writes(memory)
+        carry = model.where_it_stands(f"the ROM's boot continued to {until:#x}")[0]
     finally:
+        emu.fdc_disarm()
         aes_boot._CPU.m68k_set_irq(aes_boot.NO_INTERRUPT)
         emu.bench_abort()
     rom_bench.vet_the_run_just_made(f"the ROM's boot continued to {until:#x}")
     ram = bytes(memory[:RAM_BYTES])
     silent = None if truncated else aes_boot._runs(sorted(at for at in watch.own_stores if ram[at] == stood.ram[at]))
-    return Ran(Stood(ram, registers, bytes(floppy.disk), stood.io), tuple(watch.calls), silent, result["ninsns"])
+    return Ran(Stood(ram, registers, model.disks()[0], stood.io, carry), tuple(watch.calls), silent, result["ninsns"])
 
 
 @derived.kept
 def run_on(stood, until, budget=RUN_INSNS):
     """THE ROM'S OWN RUN from the machine `stood` (a `Stood`: where a boot was stopped) to its NEXT ARRIVAL at the ROM
-    address `until`, through `aes_boot`'s device model, watched at `trap #1`: a `Ran`. An idle met first, or the
+    address `until`, the floppy through the FDC model (from `stood`'s carry, D4 P5c2), watched at `trap #1`: a `Ran`. An idle met first, or the
     budget run out, is refused by `aes_boot`'s own name for it — and so is a run ENTERED AT `until` (whether the stop
     it stands at counts as the arrival is the run loop's to say, and has been both)."""
     if stood.registers["pc"] == until:

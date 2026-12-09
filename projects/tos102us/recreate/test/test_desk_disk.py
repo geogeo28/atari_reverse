@@ -331,10 +331,12 @@ def test_every_routine_of_the_unit_has_a_case_and_those_a_run_reaches_one_at_an_
 
 def test_the_device_cases_name_their_device_class():
     """A case over a device machine says so in its id: the formatter's and drive B:'s runs are replayed (FLOPPY
-    REPLAYED) — and the copy's chains are DRIVE_B machines (`aes_boot`'s label, on the walked machine's devices)."""
+    REPLAYED) — and the copy's chains are DRIVE_B machines (`aes_boot`'s label, on the walked machine's devices). The
+    format is labelled with nothing since D4 P5c2: the ROM's own Flopfmt formats the disk through the FDC model (the
+    W6-R9 formatter's label retired; it was `aes_boot.THE_FORMATTER`)."""
     for chain in (COPIED, NOT_THE_SAME_TYPE):
         assert aes_boot.DRIVE_B in aes_desk.walked(chain).machine.boot.devices
-    assert aes_boot.THE_FORMATTER in aes_desk.walked(FORMATTED).machine.boot.devices
+    assert aes_desk.walked(FORMATTED).machine.boot.devices == ()
     for each in CASES:
         if each.chain in (COPIED, NOT_THE_SAME_TYPE, FORMATTED) and each.name in (dd.FORMAT, dd.COPY_DISK, dd.COPY_TRACKS):
             assert each.xbios, f"{label(each)}: a device run, not replayed"

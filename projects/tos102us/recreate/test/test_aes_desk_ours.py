@@ -44,6 +44,7 @@ import aes
 import aes_boot
 import aes_desk as desk
 import aes_stack
+import case
 import derived
 import transcription
 from aes_boot import OURS, Refused
@@ -60,10 +61,19 @@ A_COPY_OVER_THE_BLOB = "W6-R8: THE DISK COPY — its buffer, all free memory but
 # "Rwabs of drive 254" until boot B6's fix pass moved the blob's code past `hwinit_entry.S` by twelve bytes (B3's entries
 # leaving A3 / D3 as the ROM's), a run that never idles since (measured, the PC in no routine: `$41fc260e`) — and
 # "Rwabs of drive 254" again since D4 P4d moved the bench blob's code +$ec (the floppy VBL service's routines in
-# `src/bios/isr.S` and its C twin; measured).
+# `src/bios/isr.S` and its C twin; measured) — and SINCE D4 P5c2 (no driver entry answered: the ROM's own driver down to
+# the FDC model, so no answering model is left to refuse drive 254) RULING R-P5c2-4 "Pin by name": the overwritten code
+# falls into the ROM's RESET PATH (os_reset → bios_hardware_init → mfp_timer_program) and spins at `$fc2612`, the timer
+# data register's read-back loop (`move.b d2,(a0,d3.w); cmp.b (a0,d3.w),d2; bne`), which the kit's MFP never satisfies
+# — a gap of the kit's, UNPINNED by name in STATUS. Measured the same at 4x and 12x the copy's budget: no slow progress.
+COPY_S_RESET_SPIN = 0xfc2612
+# the calls the spin is reached by, `{the stack's longword slot at the stop: the return there}` (measured: sp+$24, sp+$28)
+RESET_PATH_RETURNS = {9: 0xfc2440, 10: 0xfc03ba}      # bios_hardware_init+$38, os_reset+$38a
+RESET_PATH_STACK_LONGS = max(RESET_PATH_RETURNS) + 1  # longwords of the stack read at the stop
 REFUSED_ON_OUR_SHORE = {   # `{chain: (its class, the step refused, what the refusal reads)}`
     LAUNCHED: (A_LAUNCH_OVER_THE_BLOB, 0, "the run did not reach an idle within 6000000 instructions"),
-    desk.COPIED: (A_COPY_OVER_THE_BLOB, 4, "Rwabs of drive 254: the model holds drive A: alone")}
+    desk.COPIED: (A_COPY_OVER_THE_BLOB, 4, f"the run did not reach an idle within {desk.COPY_INSNS} instructions: "
+                                           f"it stands at {COPY_S_RESET_SPIN:#x}")}
 
 
 def _goes_on_from_a_refused(name):
@@ -108,6 +118,55 @@ def test_w6_r8_s_two_chains_are_refused_on_our_shore_by_name_and_the_rom_s_own_w
     over = _stored_over(name, (lo, hi))
     assert over == hi - lo if STORES_OVER_ALL_THE_BLOB[name] else 0 < over < hi - lo, (
         f"{labelled}: the ROM's walk of {name!r} stores {over} bytes over [{lo:#x}, {hi:#x})")
+
+
+def vet_a_reset_spin(pc, stack):
+    """R-P5c2-4: REFUSED BY NAME unless the stop stands at `COPY_S_RESET_SPIN` with both reset-path returns in their
+    slots of its `stack` (longwords from the stack pointer up)."""
+    missing = [f"{at:#x}" for slot, at in RESET_PATH_RETURNS.items() if slot >= len(stack) or stack[slot] != at]
+    if pc != COPY_S_RESET_SPIN or missing:
+        raise Refused(f"not the copy's reset spin: it stands at {pc:#x} (the spin is {COPY_S_RESET_SPIN:#x}) and its stack "
+                      f"lacks the reset path's returns {missing}")
+
+
+def _the_copy_s_refused_stop():
+    """`(pc, stack)` where our shore's copy is refused: its steps before the refused one walked, the refused one run
+    here and now (`continued.derive`), the stop read as the refusal is raised."""
+    chain = desk.CHAINS[desk.COPIED]
+    _labelled, refused_step, _reads = REFUSED_ON_OUR_SHORE[desk.COPIED]
+    machine = desk.OUR_MACHINES[chain.after]()
+    for step in chain.steps[:refused_step]:
+        machine = aes_boot.Machine(desk.stepped_ours(machine.boot, tuple(step.hand(machine)), None, None, step.budget).boot)
+    seen, resumed = {}, aes_boot._Run._resumed
+
+    def read_at_the_refusal(run, left):
+        try:
+            return resumed(run, left)
+        except Refused:
+            pc, sp = aes_boot.registers_at_the_stop(("pc", "a7")).values()
+            seen["stop"] = pc, [case.long_in(run._memory, (sp & BUS) + n * aes.LONG_BYTES) for n in range(RESET_PATH_STACK_LONGS)]
+            raise
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(aes_boot._Run, "_resumed", read_at_the_refusal)
+        with pytest.raises(Refused, match="did not reach an idle"):
+            aes_boot.continued.derive(machine.boot, tuple(chain.steps[refused_step].hand(machine)), chain.steps[refused_step].budget)
+    return seen["stop"]
+
+
+def test_the_copy_is_refused_on_our_shore_spinning_in_the_reset_path_s_timer_read_back():
+    """RULING R-P5c2-4 "Pin by name": the copy's refused step stands at `$fc2612` — mfp_timer_program's read-back of the
+    timer data register — with os_reset's and bios_hardware_init's returns on its stack: the reset path, entered
+    once the copy's tracks overwrote our blob. THE NEGATIVES: a stop elsewhere, and the spin's pc without the
+    reset path's returns, are each refused by name."""
+    pc, stack = _the_copy_s_refused_stop()
+    vet_a_reset_spin(pc, stack)
+    with pytest.raises(Refused, match="not the copy's reset spin"):
+        vet_a_reset_spin(pc + aes.WORD_BYTES, stack)
+    for slot, dropped in RESET_PATH_RETURNS.items():
+        with pytest.raises(Refused, match=f"lacks the reset path's returns \\['{dropped:#x}'\\]"):
+            vet_a_reset_spin(pc, [0 if at == slot else each for at, each in enumerate(stack)])
+    with pytest.raises(Refused, match="lacks the reset path's returns"):     # both there, one slot off: not the frames
+        vet_a_reset_spin(pc, [0, *stack])
 
 
 def test_no_walked_chain_s_rom_walk_stores_over_the_blob():
@@ -572,6 +631,11 @@ def test_the_tool_s_refusals_are_held_to_its_declared_list_each_way():
     assert tool.misrefused(found, declared) == ([], [copied])
     found = {launched: {"refused": "Rwabs of drive 254"}, "a chain": {"refused": tool.NO_IDLE_REACHED}}
     assert tool.misrefused(found, declared) == ([launched, "a chain"], [])
+    elsewhere = f"step 4: {tool.NO_IDLE_REACHED} 5250000 instructions: it stands at {tool.COPY_S_RESET_SPIN + 2:#x}"
+    found = {copied: {"refused": elsewhere}}            # R-P5c2-4: the copy's no-idle anywhere but its reset spin
+    assert tool.misrefused(found, declared) == ([copied], [])
+    found = {copied: {"refused": elsewhere.replace(f"{tool.COPY_S_RESET_SPIN + 2:#x}", f"{tool.COPY_S_RESET_SPIN:#x}")}}
+    assert tool.misrefused(found, declared) == ([], [])
     assert set(tool.declared_refusals(unflipped=True)) == {launched, copied}
 
 
@@ -580,7 +644,7 @@ def test_the_tool_s_declared_refusals_are_w6_r8_s_two_and_every_chain_that_stops
     (band 6 slice F4's prep, ruling O3): every chain with a step at a named stop the flipped blob has no C-side stop
     for — the viewer's key waits while `key_awaited` is inlined — reading `our_stop`'s refusal, and none once it is not."""
     tool = _the_tool()
-    assert set(tool.REFUSED_ON_EITHER_STATE) == set(REFUSED_ON_OUR_SHORE)
+    assert set(tool.REFUSED_ON_EITHER_STATE) == set(REFUSED_ON_OUR_SHORE) and tool.COPY_S_RESET_SPIN == COPY_S_RESET_SPIN
     assert all(reads in REFUSED_ON_OUR_SHORE[name][2] for name, (_why, reads) in tool.REFUSED_ON_EITHER_STATE.items())
     viewer = set(desk.OUR_STOPS_ONCE_FLIPPED)
     stopping = {name for name, chain in desk.CHAINS.items() if any(step.until in viewer for step in chain.steps)}
@@ -686,7 +750,8 @@ def test_the_converse_reader_holds_a_differing_routine_and_the_class_one_pass_a_
 @pytest.mark.parametrize("name", WALKED_ON_OUR_SHORE)
 def test_the_chain_on_our_shore_is_the_rom_s_to_the_screen_the_os_and_each_rom_routine(name):
     """EACH CHAIN ON OUR SHORE (the module's docstring): every step at OUR idle or its stop of ours, its ledger whole;
-    our blob ran; the screen and the desk's block the ROM's where every step ends; per step the OS's cycles and each ROM
+    our blob ran; the screen, the desk's block, the FDC talk and the disks the ROM's where every step ends; per step the
+    OS's cycles and each ROM
     desk routine's own the ROM's (the converse, `converse_broken`); no cycle of the ROM's GEM text outside the
     declared spans; the four depths `DEPTHS`', PD0 under the gate."""
     declared, rom, ours = desk.CHAINS[name], desk.walked(name), desk.walked_ours(name)
@@ -701,6 +766,10 @@ def test_the_chain_on_our_shore_is_the_rom_s_to_the_screen_the_os_and_each_rom_r
     for nth, (mine, theirs) in enumerate(zip(ours.steps, rom.steps)):      # ...AT EVERY STEP'S END (reviewer B's F2)
         assert desk.screen_of(mine.boot) == desk.screen_of(theirs.boot), f"the screens differ where step {nth} ends"
         assert desk.our_desk_block(mine.boot) == desk.desk_block(theirs.boot.ram), f"the desk's blocks differ where step {nth} ends"
+        # (D4 P5c2) THE FLOPPY THROUGH THE FDC MODEL ON BOTH SHORES: the same talk — the ledger, the chip, port A — and the
+        # disks the step leaves, both drives'
+        assert aes_boot.floppy_left(mine.boot) == aes_boot.floppy_left(theirs.boot), f"the FDC talk differs in step {nth}"
+        assert (mine.boot.disk, mine.boot.drive_b) == (theirs.boot.disk, theirs.boot.drive_b), f"the disks differ after step {nth}"
     assert (ours.machine.ram, rom.machine.ram) == (ours.steps[-1].boot.ram, rom.steps[-1].boot.ram)
     assert [stepped.profile.os for stepped in ours.steps] == [stepped.profile.os for stepped in rom.steps]
     broken = {nth: converse_broken(mine.profile, theirs.profile) for nth, (mine, theirs) in enumerate(zip(ours.steps, rom.steps))}
@@ -733,12 +802,21 @@ def test_a_row_s_machine_is_the_arrival_whole_but_the_harness_s_window_and_refus
 
 
 # ---- N6: EVERY RUN OF `aes_boot`'s SURFACES ITS DEVICES ------------------------------------------------------------------------------
+RUNS_ON_THROUGH_THE_MODEL = (aes_boot._run_through_the_model, aes_boot._the_boot_it_left)
+
+
 @pytest.mark.parametrize("run", (aes_boot._booted, aes_boot.continued.derive, aes_boot.served))
 def test_every_run_of_aes_boot_returns_what_its_devices_left(run):
     """The three runs of the module that make a `Boot` (`_Run`'s callers there; a boot's is `_booted` since D4 P5b,
-    `booted` deriving its carry): each returns `surfaced`'s fields."""
+    `booted` deriving its carry): each returns `surfaced`'s fields — a run on (`continued`, `served`) through the two
+    helpers it shares since review RP5c2 (`_run_through_the_model` runs it, `_the_boot_it_left` surfaces)."""
     source = inspect.getsource(getattr(run, "__wrapped__", run))
-    assert "_Run(" in source and "**surfaced(floppy, streams[1], run.printed)" in source
+    if run is aes_boot._booted:
+        assert "_Run(" in source and "**surfaced(floppy, streams[1], run.printed)" in source
+        return
+    run_on, left = (inspect.getsource(helper) for helper in RUNS_ON_THROUGH_THE_MODEL)
+    assert all(f"{helper.__name__}(" in source for helper in RUNS_ON_THROUGH_THE_MODEL) and "_Run(" not in source
+    assert "_Run(" in run_on and "**surfaced(made.floppy, made.streams[1], run.printed)" in left
 
 
 def test_a_boot_s_devices_are_vetted_as_a_continuation_s():

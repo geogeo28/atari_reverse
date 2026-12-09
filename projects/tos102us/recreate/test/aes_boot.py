@@ -291,11 +291,15 @@ FLOPPY_RECORD_FLAGS = 16
 #     desk's File > Format and its disk copy ask them FOR THEMSELVES, under the three vectors). What they reach below
 #     those entries — the PSG's register 14 (the drive's select, `$fc1e60`) and the MFP's `$fffa01` (the FDC's done
 #     line, `$fc1a92`) — is the FDC's transaction, which no declaration serves: they are answered at the entry, as
-#     Floprd is, and nothing of the two is read.
+#     Floprd is, and nothing of the two is read. RETIRED FROM EVERY RUN BY D4 P5c2: the ROM's own Flopfmt and Flopwr
+#     run down to the kit's FDC model, which formats and writes the disk itself; no `Boot` is labelled with it (the
+#     answering methods and the class stay for W6-R9's battery until P5c3).
 #   * DRIVE B: — THE ROM'S OWN TWO-DRIVE PATH. The capture's machine counts TWO floppies (`_nflops`, read in place:
 #     the driver's one-drive swap, `$fc1ebe`, is not taken) and its drive B: was never LOGGED IN (its record all
 #     zeros — the boot did touch drive 1: its access time `$9fc + 4` is stamped on every capture); a machine made with a
-#     disk in it (`with_a_disk_in_drive_b`) answers Getbpb, Floprd and Flopwr of drive 1 off a second image.
+#     disk in it (`with_a_disk_in_drive_b`) answers Getbpb, Floprd and Flopwr of drive 1 off a second image. SINCE
+#     D4 P5c2 that image is the FDC model's bay B (`ThroughTheModel`), and the label is kept — the disk put there is
+#     still a staging — on every run whose FDC ledger commands drive B: holding it (`commanded_drive_b`).
 #   * THE PRINTER — ON A MACHINE MADE WITH ONE (`with_a_printer_on_line`, `Boot.printer`; every other machine's
 #     GPIP is declared by nothing, and a run that reads it is refused by the kit, by name). The BIOS's printer driver
 #     (`$fc2090`) runs as the ROM's — its five-second hold-off, its BUSY poll — over the MFP's GPIP DECLARED with
@@ -479,6 +483,8 @@ class Floppy:
     must hold its BPB, its geometry and its serial. `calls`: every call made, in order. AND WAVE 4's DEVICES (above,
     W6-R9): the formatter's two entries (`formatter`), and `drive_b` — a second image in drive B:, or None (no image:
     the drive as the capture left it, never logged in) — each class of answer a run was given kept in `labelled`."""
+    gpip_polls_unasserted, gpip_bytes_unasserted = 0, frozenset()     # (an answered floppy talks to no FDC: `devices_answered`
+                                                                       # reads the kit's ledger alone)
 
     def __init__(self, memory, disk, drive_b=None):
         self._memory, self.disk, self.calls, self._laid = memory, bytearray(disk), [], []
@@ -738,8 +744,8 @@ ONE_INSTRUCTION = stopped_cpu.ONE_INSTRUCTION      # the segment a run leaves a 
 THE_ROM_S, OURS = "the ROM's", "ours"     # whose code a PC is, and whose dispatcher an idle is (`whose`)
 Boot = namedtuple("Boot", "ram registers disk instructions cycles polls blanks floppy io_reads hardware_reads "
                           "hardware_writes stored bus_error_frame writes_truncated io idle takeover observed served "
-                          "our_boot drive_b devices printed printer fdc_events fdc_chip port_a",
-                  defaults=(None, THE_ROM_S, None, (), (), None, None, (), b"", False, (), None, None))
+                          "our_boot drive_b devices printed printer fdc_events fdc_chip port_a ran_on",
+                  defaults=(None, THE_ROM_S, None, (), (), None, None, (), b"", False, (), None, None, False))
 Boot.__doc__ = """One boot of the ROM from a pre-init machine to the first idle: the megabyte of `ram` it left and the
 CPU's `registers` there (REGISTER_NAMES; the PC is idle's poll), the `disk` as it left it, its cost, how many times
 idle polled on the way (`polls`, the last the idle), how many horizontal blanks it took (`blanks`), every `floppy`
@@ -755,24 +761,35 @@ LABEL of a machine made through the served door (`served`: a `Served` for each r
 order) — empty for every machine a run of the ROM's own code alone made; `our_boot`: the `OurBoot` of a machine OUR
 gem_entry booted (`laid=AT_GEM_ENTRY`: a labelled staging), or None. WAVE 4's DEVICES (W6-R9): `drive_b`, the image
 in drive B: as the run left it (None: no image there — every capture's, whose drive B: was never logged in); `devices`, the CLASSES of answer the run
-was given that no hardware here gives (`THE_FORMATTER`, `DRIVE_B`, `THE_PRINTER`), sorted; `printed`, the bytes it
+was given that no hardware here gives (`DRIVE_B`, `THE_PRINTER`; since D4 P5c2 no run is labelled `THE_FORMATTER`), sorted; `printed`, the bytes it
 handed the printer, in order (`PRINTER_SEND`); `printer`, whether the machine has a printer on line
 (`with_a_printer_on_line`: its runs are served the GPIP and the port's transaction; False for every capture's). THE FLOPPY
-THROUGH THE FDC MODEL (D4 P5b): `fdc_events`, the kit's FDC ledger of the run that made it — a boot's; empty for a
-`continued` run, whose floppy is still answered at the driver's entries (`Floppy`, until P5c) — and `fdc_chip` and
-`port_a`, THE CARRY (R-D4-2): the chip and PSG port A as the boot left them, carried by every run continued from it (the
-answered run touches neither)."""
+THROUGH THE FDC MODEL (D4 P5b; a continued and a served run's since D4 P5c2): `fdc_events`, the kit's FDC ledger of the
+run that made it — a boot's, a continuation's — and `fdc_chip` and `port_a`, THE CARRY (R-D4-2): the chip and PSG port A
+as that run left them, what the run continued from it starts from. `floppy`, the calls answered at the driver's entries:
+empty for every run since (no run answers one). `ran_on`: whether the run that made it RAN ON from a stood machine
+(`continued`, `served`: D4 P5c2's `_run_through_the_model`) — False for a boot (R-P5c2-3: the driver's save area is a
+class of a run on alone)."""
 
 
 def devices_answered(floppy, hardware_reads, printed):
     """The classes of answer the run was given that no hardware here gives: the floppy's (`Floppy.labelled`), and
     THE_PRINTER where it handed the printer a byte — REFUSED BY NAME unless every read of the MFP's GPIP was the
     printer driver's BUSY poll before a byte it handed (one a byte, BUSY seen clear): the ROM reads that byte elsewhere
-    too (the RS232 handshake, the monitor detect, the FDC's done line), which the printer's declaration does not serve."""
-    polls = sum(1 for at, _value in hardware_reads if at == addrs.MFP_GPIP)
+    too (the RS232 handshake, the monitor detect, the FDC's done line), which the printer's declaration does not serve.
+    THROUGH THE FDC MODEL (`ThroughTheModel`, D4 P5c2) every GPIP read is the model's, in its ledger, not the kit's: a
+    read that saw the FDC's line ASSERTED is the FDC's done poll, served by the model; every other one is counted here
+    (`gpip_polls_unasserted`) — so a done poll that found the line not yet asserted is refused as any stray read is —
+    AND EACH MUST HAVE READ EXACTLY THE PRINTER'S PORT BYTE (ruling R-P5c2-1 "A + value check"), else refused by name."""
+    polls = sum(1 for at, _value in hardware_reads if at == addrs.MFP_GPIP) + floppy.gpip_polls_unasserted
     if polls != len(printed):
         raise Refused(f"the run read the MFP's GPIP ({addrs.MFP_GPIP:#x}) {polls} time(s) and handed the printer "
                       f"{len(printed)} byte(s): a GPIP read that is no BUSY poll of the printer's is served by no device here")
+    printer_s = THE_PRINTER_S_PORT["hw_seed"][addrs.MFP_GPIP]
+    if floppy.gpip_bytes_unasserted - {printer_s}:
+        read = ", ".join(f"{byte:#x}" for byte in sorted(floppy.gpip_bytes_unasserted))
+        raise Refused(f"the run's GPIP polls through the FDC model read {read} with the FDC's line not asserted: a poll "
+                      f"of the printer's reads its port byte {printer_s:#x} alone")
     return tuple(sorted(floppy.labelled | ({THE_PRINTER} if printed else set())))
 
 
@@ -1346,9 +1363,11 @@ class _Run:
         self._taking, self._ours, self._observing = taking, ours, dict(observing or {})
         self._printer = printer         # a printer on line (`Boot.printer`): its port declared, its transaction a stop
         # `emu.install_chip_seeds`'s declarations for the run (boot B4 through the FDC model: port A and GPIP), or None;
-        # the printer's port is a declaration of its own, so the two are never combined (refused, not silently dropped)
-        if printer and seeds:
-            raise ValueError("a run with the printer on line declares its own port: seeds cannot be laid beside it")
+        # the printer's port is a declaration of its own: seeds beside it must declare THAT GPIP (a run continued through
+        # the FDC model, D4 P5c2: `ThroughTheModel(printer=True)`) — any other is refused, never one silently dropped
+        if printer and seeds and seeds.get("hw_seed") != THE_PRINTER_S_PORT["hw_seed"]:
+            raise ValueError("a run with the printer on line declares its own port: seeds that declare another GPIP "
+                             "cannot be laid beside it")
         self._seeds = seeds
         self._hbl = case.long_in(memory, addrs.VECTOR_HBL) & BUS
         self._back = None               # where a poll of ours returns: the poll's entry is a stop again from there
@@ -1375,7 +1394,7 @@ class _Run:
         """Entered with the register file `entered` — the door at its PC, so the run stops before one instruction —
         and a horizontal blank pending; then each stop, to the idle."""
         budget, memory = self._budget, self._memory
-        emu.install_chip_seeds(**(THE_PRINTER_S_PORT if self._printer else self._seeds or {}))
+        emu.install_chip_seeds(**(self._seeds or (THE_PRINTER_S_PORT if self._printer else {})))
         result = emu.run_bench(memory, entered["pc"], 0, OFF_THE_MACHINE, emu.SENTINEL, max_insns=budget,
                                door={entered["pc"]}, seed_regs=None, io_seed=io_seed)
         assert result["status"] == emu.BENCH_DOOR and not result["ninsns"], "the run began before its registers were laid"
@@ -1738,7 +1757,8 @@ FDC_ACCESS, FDC_MODE = _FLOPPY_H["FDC_DMA_ACCESS"], _FLOPPY_H["FDC_DMA_ACCESS"] 
 FDC_REGISTERS = (FDC_ACCESS, FDC_MODE, _FLOPPY_H["FDC_DMA_ADDRESS_HI"], _FLOPPY_H["FDC_DMA_ADDRESS_MID"],
                  _FLOPPY_H["FDC_DMA_ADDRESS_LO"])
 WD1772_READ_SECTOR = _FLOPPY_H["WD1772_READ_SECTOR"]
-LEDGER_SIDE_MASK = 0xff                 # an FDC ledger command's `b`: (drive << 8) | side
+# an FDC ledger command's `b`: (drive << 8) | side, drive $ff none
+LEDGER_SIDE_MASK, LEDGER_DRIVE_SHIFT, LEDGER_DRIVE_MASK = 0xff, 8, 0xff
 
 
 def fdc_register_stores(hardware_writes):
@@ -1775,6 +1795,11 @@ def records_read(hardware_writes, fdc_events):
 # the kit's FDC/DMA model, armed for the run (R-D4-1): the boot's disk in drive A: lent READ-ONLY (a boot writes nothing: a
 # write would be refused by the model, by name), drive B: as the capture's (present, empty), GPIP's other bits the COLD arm's,
 # port A and the chip THE CARRY (`ThroughTheModel`).
+# A RUN CONTINUED FROM A MACHINE (D4 P5c2: `_continue`, `served`, `aes_trapdoor`'s and `aes_loader`'s runs) is the same,
+# from THE CARRY THAT MACHINE HOLDS (`carry_of_the_machine`), and WRITES: its disks lent WRITABLE (`written`) — drive A:'s,
+# and drive B:'s where the machine was made with one there (`with_a_disk_in_drive_b`, else the capture's empty bay) —
+# and handed back as the run left them (`disks`). A machine with a printer on line declares the printer's GPIP for the
+# run (`THE_PRINTER_S_PORT`: every line high but BUSY, its bit 5 the model's while armed, R-D4-3) beside the carry's port A.
 class ThroughTheModel:
     """THE FLOPPY THROUGH THE FDC MODEL for one run (above): `disk` in drive A:, `carry` (a
     `boot_late.Carry`) what the chip and port A start from. `vetted`: a `Floppy` constructed for its vets alone — the
@@ -1783,16 +1808,35 @@ class ThroughTheModel:
     run, `left(what)` while the model is still armed — at the run's end or at a stop inside it — and `emu.fdc_disarm()`
     in the caller's `finally`. Its runs: a boot from a pre-init capture (`_booted`) and, since D4 P5c1, the stack
     battery's door and start-up runs and `aes_ourboot.watched_over`'s — a pass from the pre-init stop, and a run made
-    again from one of its kept stops (`aes_ourboot.noise_proved`), from the carry that stop holds."""
+    again from one of its kept stops (`aes_ourboot.noise_proved`), from the carry that stop holds. SINCE D4 P5c2, a run
+    continued from a machine (`written`: `drive_b` the image a machine made with one holds in drive B:, `printer` its
+    printer on line). What a `Boot` surfaces of it (`surfaced`): `held_in_b()`, and `labelled` — `DRIVE_B` where the
+    run's FDC ledger commanded drive B: holding a disk put there (`left`)."""
 
-    def __init__(self, memory, disk, carry):
+    def __init__(self, memory, disk, carry, drive_b=None, *, written=False, printer=False):
         import boot_launch              # (it imports this module: read lazily)
-        self.vetted, self.carry, self.floppy = Floppy(memory, disk), carry, boot_launch.NO_ANSWER
-        self.seeds = boot_launch.fdc_seeds(carry, boot_launch.gpip_at_the_mid_boot())
-        self._bays = boot_launch.bays(disk)
+        self.vetted, self.carry, self.floppy = Floppy(memory, disk, drive_b), carry, boot_launch.NO_ANSWER
+        gpip = boot_launch.gpip_at_the_mid_boot() if not printer else THE_PRINTER_S_PORT["hw_seed"][addrs.MFP_GPIP]
+        self.seeds = boot_launch.fdc_seeds(carry, gpip)
+        self.labelled, self._disk, self.commanded = set(), bytes(disk), False
+        self.gpip_polls_unasserted, self.gpip_bytes_unasserted = 0, frozenset()
+        self._disk_a = bytearray(disk) if written else None
+        self._disk_b = bytearray(drive_b) if written and drive_b is not None else None
+        capture_s = boot_launch.bays(disk)
+        self._bays = (capture_s if not written else
+                      (emu.FdcDrive(self._disk_a), capture_s[1] if self._disk_b is None else emu.FdcDrive(self._disk_b)))
 
     def arm(self):
         emu.fdc_arm(*self._bays, chip=self.carry.chip)
+
+    def disks(self):
+        """`(drive A:'s image, drive B:'s or None)` as the run left them: a written run's bays' own bytes, a read-only
+        one's the disk it was lent."""
+        return bytes(self._disk_a) if self._disk_a is not None else self._disk, self.held_in_b()
+
+    def held_in_b(self):
+        """The image in drive B: as the run leaves it — None where no disk was put there."""
+        return None if self._disk_b is None else bytes(self._disk_b)
 
     def left(self, what):
         """`(the FDC ledger, the chip, PSG port A)` the run has left so far — REFUSED BY NAME (`what`) where the model
@@ -1801,6 +1845,10 @@ class ThroughTheModel:
         fdc_events, causes, chip, port_a = boot_launch.fdc_left(self.carry)
         if causes:
             raise Refused(f"{what}: " + "; ".join(causes))
+        if self._disk_b is not None and commanded_drive_b(fdc_events):
+            self.labelled.add(DRIVE_B)
+        self.gpip_polls_unasserted, self.gpip_bytes_unasserted = gpip_polls_unasserted(fdc_events), gpip_bytes_unasserted(fdc_events)
+        self.commanded = fdc_commanded(fdc_events)
         return fdc_events, chip, port_a
 
     def where_it_stands(self, what):
@@ -1817,6 +1865,69 @@ def floppy_left(run):
     return run.fdc_events, run.fdc_chip, run.port_a
 
 
+def _unasserted_polls(fdc_events):
+    """The `(byte, how many)` of each poll in the FDC ledger `fdc_events` (the model serves every GPIP read while armed)
+    that saw the FDC's line NOT asserted (`boot_late.GPIP_INTRQ` high): no FDC done poll."""
+    import boot_late                    # (it imports this module: read lazily)
+    return [(byte, count) for kind, byte, count in fdc_events if kind == "poll" and byte & boot_late.GPIP_INTRQ]
+
+
+def gpip_polls_unasserted(fdc_events):
+    """How many of the GPIP reads in the FDC ledger `fdc_events` saw the FDC's line not asserted."""
+    return sum(count for _byte, count in _unasserted_polls(fdc_events))
+
+
+def gpip_bytes_unasserted(fdc_events):
+    """The bytes those reads saw (`gpip_polls_unasserted`'s), as a set."""
+    return frozenset(byte for byte, _count in _unasserted_polls(fdc_events))
+
+
+def commanded_drive_b(fdc_events):
+    """Did the FDC ledger `fdc_events` command drive B:?"""
+    return any(kind == "command" and b >> LEDGER_DRIVE_SHIFT & LEDGER_DRIVE_MASK == DRIVE_B_DEVICE for kind, _a, b in fdc_events)
+
+
+def fdc_commanded(fdc_events):
+    """Did the FDC ledger `fdc_events` hold a command — did the run reach the floppy's lower driver's transfer?"""
+    return any(kind == "command" for kind, _a, _b in fdc_events)
+
+
+# RULING R-P5c2-3 "Named by-nature class" (D4 P5c2): THE LOWER DRIVER'S CALLER-REGISTER SAVE AREA. The driver's common
+# entry saves its CALLER's D3-D7 / A3-A6 there (`movem.l d3-d7/a3-a6,$a28` at `$fc1c48`, `FLOPPY_SAVE_AREA`) and
+# gives them back on its way out: dead after its return, and holding what the AES that called left in its registers —
+# the ROM's AES on one shore, our C on the other. Named ONLY where every run compared commanded the FDC (the driver ran);
+# a run that commanded nothing leaves the span as it found it, and it is held there as every other byte. Between two
+# MACHINES (`by_nature`) only where both RAN ON from a stood machine (`Boot.ran_on`: a desk step, a served run): at a
+# BOOT both shores' calls of the driver are the ROM's own (review RP5c2's R1, measured: the span equal on every takeover
+# and door machine), and a boot comparison holds the span byte for byte.
+THE_DRIVER_S_SAVE_AREA = "the floppy driver's caller-register save area: the D3-D7 / A3-A6 of the AES that called it"
+FLOPPY_SAVED_REGISTERS = 9              # d3-d7, a3-a6
+FLOPPY_SAVE_SPAN = (_FLOPPY_H["FLOPPY_SAVE_AREA"], _FLOPPY_H["FLOPPY_SAVE_AREA"] + FLOPPY_SAVED_REGISTERS * LONG_BYTES)
+
+
+def the_driver_s_save_area(*commanded):
+    """`{THE_DRIVER_S_SAVE_AREA: its span}` where every run compared commanded the FDC (`commanded`: each run's
+    `fdc_commanded`), else `{}`."""
+    return {THE_DRIVER_S_SAVE_AREA: FLOPPY_SAVE_SPAN} if commanded and all(commanded) else {}
+
+
+def written_out(fdc_events):
+    """The FDC ledger `fdc_events`' transfers TO the disk, in order: `(the RAM address, the bytes sent)` of each DMA out — a
+    sector written, a track formatted."""
+    return [(at, count) for kind, at, count in fdc_events if kind == "dma_out"]
+
+
+def carry_of_the_machine(boot):
+    """THE CARRY a run continued from `boot` (a `Boot`) starts from (R-D4-2, leg to leg): the chip and port A it left."""
+    import boot_late                    # (it imports this module: read lazily)
+    return boot_late.Carry(boot.port_a, boot.fdc_chip)
+
+
+def continued_through_the_model(memory, boot):
+    """THE FLOPPY THROUGH THE FDC MODEL for a run continued from `boot` over `memory` (`ThroughTheModel`, written)."""
+    return ThroughTheModel(memory, boot.disk, carry_of_the_machine(boot), boot.drive_b, written=True, printer=boot.printer)
+
+
 @derived.kept
 def _booted(machine, disk, carry, budget=BOOT_INSNS, until=None, ours=None, laid=AT_THE_FIRST_ENTRY):
     ours_boots = laid == AT_GEM_ENTRY
@@ -1825,7 +1936,7 @@ def _booted(machine, disk, carry, budget=BOOT_INSNS, until=None, ours=None, laid
     memory = bytearray(BASE_IMAGE)                  # ...for the ROM in it: the megabyte below is the pre-init machine's
     memory[:RAM_BYTES] = machine.ram
     model = ThroughTheModel(memory, disk, carry)
-    floppy, seeds = model.vetted, model.seeds
+    floppy, seeds = model, model.seeds
     booting = BootingOurs(memory, ours) if ours_boots else None
     taking = _TakingOver(memory, ours, laid) if ours is not None and not ours_boots else None
     run = (_Run(memory, model.floppy, budget, until=until, ours=ours, observing=booting.watched, seeds=seeds)
@@ -1869,8 +1980,8 @@ def _booted(machine, disk, carry, budget=BOOT_INSNS, until=None, ours=None, laid
         _CPU.m68k_set_irq(NO_INTERRUPT)
         emu.bench_abort()
     rom_bench.vet_the_run_just_made("the ROM's boot from the pre-init machine")
-    return Boot(bytes(memory[:RAM_BYTES]), registers, bytes(floppy.disk), result["ninsns"], result["cycles"], run.polls,
-                run.blanks, tuple(floppy.calls), *streams, run.stored(writes), run.frame, truncated, machine.io, run.idle,
+    return Boot(bytes(memory[:RAM_BYTES]), registers, floppy.disks()[0], result["ninsns"], result["cycles"], run.polls,
+                run.blanks, (), *streams, run.stored(writes), run.frame, truncated, machine.io, run.idle,
                 takeover, our_boot=our_boot, **surfaced(floppy, streams[1], run.printed), fdc_events=fdc_events,
                 fdc_chip=chip, port_a=port_a)
 
@@ -2414,6 +2525,45 @@ def _continued_or_its_refusal(boot, received, budget, until, at, watches):
         return KeptRefusal(str(refused))
 
 
+ModelRun = namedtuple("ModelRun", "run result registers writes truncated streams floppy fdc")
+ModelRun.__doc__ = """One run of `_run_through_the_model`: the `_Run`, its result, the registers it stopped in, its write ledger
+(`writes`, `truncated`), its three streams (I/O reads, hardware reads, hardware writes), the `ThroughTheModel` it ran
+through and `fdc` — `(the FDC ledger, the chip, PSG port A)` it left."""
+
+
+def _run_through_the_model(boot, memory, registers, budget, until, ours, observing, what):
+    """THE RUN ON FROM `boot` THROUGH THE FDC MODEL, `continued`'s and `served`'s alike (D4 P5c2): over `memory`, from
+    the register file `registers`, to an idle or `until` — the model armed from the carry `boot` holds, its seeds the
+    run's, and always disarmed; what it left read under `what` (the model's refusal's name). A `ModelRun`."""
+    floppy = continued_through_the_model(memory, boot)
+    run = _Run(memory, floppy.floppy, budget, until=until, ours=ours, observing=observing, printer=boot.printer,
+               seeds=floppy.seeds)
+    try:
+        floppy.arm()
+        result = run.to_an_idle(registers, _io_seed(boot.io))
+        stopped_in = _registers_now()
+        writes, truncated = emu.bench_writes(memory)
+        streams = (tuple(emu.io_events()), tuple(emu.hw_events()), tuple(emu.hw_writes()))
+        fdc = floppy.left(what)
+    finally:
+        emu.fdc_disarm()
+        _CPU.m68k_set_irq(NO_INTERRUPT)
+        emu.bench_abort()
+    return ModelRun(run, result, stopped_in, writes, truncated, streams, floppy, fdc)
+
+
+def _the_boot_it_left(boot, memory, made, **more):
+    """`boot` as the `ModelRun` `made` over `memory` left it — the megabyte, the registers, the disk the model's bay
+    holds, the run's cost and streams, the FDC ledger, chip and port A it left — and `more` beside."""
+    run, (fdc_events, chip, port_a) = made.run, made.fdc
+    return boot._replace(ram=bytes(memory[:RAM_BYTES]), registers=made.registers, disk=made.floppy.disks()[0],
+                         instructions=made.result["ninsns"], cycles=made.result["cycles"], polls=run.polls, blanks=run.blanks,
+                         floppy=(), io_reads=made.streams[0], hardware_reads=made.streams[1],
+                         hardware_writes=made.streams[2], stored=run.stored(made.writes), bus_error_frame=run.frame,
+                         writes_truncated=made.truncated, idle=run.idle, observed=tuple(run.observed), fdc_events=fdc_events,
+                         fdc_chip=chip, port_a=port_a, ran_on=True, **surfaced(made.floppy, made.streams[1], run.printed), **more)
+
+
 def _continue(boot, received, budget=CONTINUED_INSNS, until=None, at=None, watches=None):
     """`boot` — a machine at its idle — CONTINUED (above): what it `received` taken through the ROM's interrupt
     handlers, then the run to its next idle. `until`, `at` (band 6 wave 0): A NAMED STOP the run ENDS AT instead of an
@@ -2425,8 +2575,11 @@ def _continue(boot, received, budget=CONTINUED_INSNS, until=None, at=None, watch
     cost, polls, stores and streams, whose `idle` it ended at, and `observed` — `(the handler, (mx, my))` for each
     call of a screen manager's handler (`handler_stops`), in order, whichever shore's ctlmgr made it, and
     `(TRAMPOLINE, (the object, its USERBLK's parameter))` for each arrival at the desk's user-block trampoline
-    (`trampoline_stops`). THE DEVICE MODEL IS THE BOOT'S (`Floppy`: the driver's four entries, the forced change).
-    REFUSED BY NAME: a reception the idle's interrupt mask would never let in (`_Receiving`); and, on a machine whose
+    (`trampoline_stops`). THE FLOPPY THROUGH THE FDC MODEL (D4 P5c2, `continued_through_the_model`): no driver entry
+    answered, the ROM's own driver on both shores, from the carry the boot holds — the `Boot` the FDC ledger the run made,
+    the chip and port A it left, and the disks as it wrote them.
+    REFUSED BY NAME: a reception the idle's interrupt mask would never let in (`_Receiving`); anything the FDC model
+    refuses; and, on a machine whose
     screen manager is ours, A CONTINUATION THAT REACHES THE BLOB (`_vet_the_blob_was_not_reached`: the blob lies in
     memory GEMDOS believes free — a row's chain may not Malloc or Pexec its way into it)."""
     _vet_stands_where_it_is_continued_from(boot, at)
@@ -2436,31 +2589,17 @@ def _continue(boot, received, budget=CONTINUED_INSNS, until=None, at=None, watch
     for rom_at, data in (ours.rom if ours is not None else ()):  # the ROM data a staging mapped for the blob (`restaged`)
         memory[rom_at:rom_at + len(data)] = data
     receiving = _Receiving(memory, boot.registers["sr"]).all_of(received)
-    floppy = Floppy(memory, boot.disk, boot.drive_b)
-    run = _Run(memory, floppy, budget, until=until, ours=ours,
-               observing={**handler_stops(ours), **trampoline_stops(ours), **(watches or {})}, printer=boot.printer)
-    try:
-        result = run.to_an_idle(boot.registers, _io_seed(boot.io))
-        registers = _registers_now()
-        writes, truncated = emu.bench_writes(memory)
-        streams = (tuple(emu.io_events()), tuple(emu.hw_events()), tuple(emu.hw_writes()))
-    finally:
-        _CPU.m68k_set_irq(NO_INTERRUPT)
-        emu.bench_abort()
+    made = _run_through_the_model(boot, memory, boot.registers, budget, until, ours,
+                                  {**handler_stops(ours), **trampoline_stops(ours), **(watches or {})}, "THE CONTINUATION")
     rom_bench.vet_the_run_just_made("a booted machine's run from its idle to the next")
-    if truncated:
+    if made.truncated:
         raise Refused("the continued run's write ledger saturated: what it stored is not known")
-    _vet_nothing_stored_under_the_rom_s_shadow(boot.ram, memory, writes, "THE CONTINUATION")
+    _vet_nothing_stored_under_the_rom_s_shadow(boot.ram, memory, made.writes, "THE CONTINUATION")
     if ours is not None:
-        harness_s = {at for start, data in run.laid.items() for at in range(start, start + len(data))}
-        _vet_the_blob_was_not_reached(memory, ours, {*writes, *receiving.stored, *harness_s})
+        harness_s = {at for start, data in made.run.laid.items() for at in range(start, start + len(data))}
+        _vet_the_blob_was_not_reached(memory, ours, {*made.writes, *receiving.stored, *harness_s})
         vet_the_door_stands(memory, ours, "where the continuation ends")
-    return boot._replace(ram=bytes(memory[:RAM_BYTES]), registers=registers, disk=bytes(floppy.disk),
-                         instructions=result["ninsns"], cycles=result["cycles"], polls=run.polls, blanks=run.blanks,
-                         floppy=tuple(floppy.calls), io_reads=streams[0], hardware_reads=streams[1],
-                         hardware_writes=streams[2], stored=run.stored(writes), bus_error_frame=run.frame,
-                         writes_truncated=truncated, idle=run.idle, observed=tuple(run.observed), fdc_events=(),
-                         **surfaced(floppy, streams[1], run.printed))
+    return _the_boot_it_left(boot, memory, made)
 
 
 continued.derive = _continue            # the run made here and now, never kept (`kept`'s own attribute, as it was)
@@ -2540,6 +2679,7 @@ def by_nature(rom, ours):
                THE_BLOB: (taken.ours.base, taken.ours.end)}
     for program in (taken.door.programs if taken.door else ()):
         classes.update(_of_a_program(rom, ours, program))
+    classes.update(the_driver_s_save_area(*(machine.boot.ran_on and fdc_commanded(machine.boot.fdc_events) for machine in (rom, ours))))
     (mask_lo, mask_hi, _mask_why), = aes.LINE_F_MASK_WINDOW
     return classes, {LINE_F_MASK: (mask_lo, mask_hi), TRAP_SAVE_FRAME: trap_save_frame(ours)}
 
@@ -2812,34 +2952,20 @@ def served(boot, answer, until=None, calls=(), budget=BOOT_INSNS):
     one `Served` longer. Each refusal is by name (above)."""
     name, at, memory, called, answered = answered_at_its_entry(boot, answer, calls)
     ours = blob_of(boot)
-    floppy = Floppy(memory, boot.disk, boot.drive_b)
-    run = _Run(memory, floppy, budget, until=until, ours=ours,
-               observing={**handler_stops(ours), **trampoline_stops(ours), **second_arrivals_refused(ours, until)},
-               printer=boot.printer)
-    try:
-        result = run.to_an_idle(answered, _io_seed(boot.io))
-        registers = _registers_now()
-        writes, truncated = emu.bench_writes(memory)
-        streams = (tuple(emu.io_events()), tuple(emu.hw_events()), tuple(emu.hw_writes()))
-    finally:
-        _CPU.m68k_set_irq(NO_INTERRUPT)
-        emu.bench_abort()
+    made = _run_through_the_model(boot, memory, answered, budget, until, ours,
+                                  {**handler_stops(ours), **trampoline_stops(ours), **second_arrivals_refused(ours, until)},
+                                  "THE SERVED RUN")
     rom_bench.vet_the_run_just_made(f"a boot's run on from {name}, served at its entry")
-    if truncated:
+    if made.truncated:
         raise Refused("the served run's write ledger saturated: what it stored is not known")
-    _vet_nothing_stored_under_the_rom_s_shadow(boot.ram, memory, writes, "THE SERVED RUN")
-    run.laid.update(called)
+    _vet_nothing_stored_under_the_rom_s_shadow(boot.ram, memory, made.writes, "THE SERVED RUN")
+    made.run.laid.update(called)
     if ours is not None:
-        harness_s = {each for start, data in run.laid.items() for each in range(start, start + len(data))}
-        _vet_the_blob_was_not_reached(memory, ours, {*writes, *harness_s})
+        harness_s = {each for start, data in made.run.laid.items() for each in range(start, start + len(data))}
+        _vet_the_blob_was_not_reached(memory, ours, {*made.writes, *harness_s})
         vet_the_door_stands(memory, ours, "where the served run ends")
     label = Served(name, at, answer & aes.WORD_MASK, tuple(routine for routine, _arguments, _pokes in calls))
-    return boot._replace(ram=bytes(memory[:RAM_BYTES]), registers=registers, disk=bytes(floppy.disk),
-                         instructions=result["ninsns"], cycles=result["cycles"], polls=run.polls, blanks=run.blanks,
-                         floppy=tuple(floppy.calls), io_reads=streams[0], hardware_reads=streams[1],
-                         hardware_writes=streams[2], stored=run.stored(writes), bus_error_frame=run.frame,
-                         writes_truncated=truncated, idle=run.idle, observed=tuple(run.observed),
-                         served=(*boot.served, label), **surfaced(floppy, streams[1], run.printed))
+    return _the_boot_it_left(boot, memory, made, served=(*boot.served, label))
 
 
 # ---- THE SCAN: NO LONGWORD HOLDS, BY VALUE, THE ROM'S COPY OF A ROUTINE THE REGISTRY DECLARES (band 5 wave 4; the design's §3.4) ----

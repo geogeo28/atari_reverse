@@ -21,10 +21,12 @@ NOTHING OF OURS RUNS IN THIS BATTERY: every machine is one the ROM booted, with 
 MEASURED NUMBERS ARE THE ROM'S OVER THESE HANDS AND THESE DISKS: a count below is pinned where the ROM, the disk and
 the chain decide it (a routine entered, a stack's lowest store) and nowhere a capture's phase does.
 """
+import hashlib
 import struct
 
 import pytest
 
+import harness
 from harness import BASE_IMAGE, addrs, emu
 
 import st_build
@@ -261,9 +263,9 @@ def name_on_disk(name):
 
 
 def written(chain):
-    """The sectors the chain's own steps wrote to the floppy: Rwabs calls with the write flag."""
-    return [call for stepped in chain.steps for call in stepped.boot.floppy
-            if call.function == aes_boot.RWABS and call.arguments[0] & aes_boot.RWABS_WRITE and call.arguments[1]]
+    """What the chain's own steps wrote to the floppy: the DMA transfers out of their FDC ledgers (since D4 P5c2, the
+    ROM's own driver through the kit's FDC model; until then the Rwabs calls with the write flag answered at its entry)."""
+    return [out for stepped in chain.steps for out in aes_boot.written_out(stepped.boot.fdc_events)]
 
 
 INF_ON_DISK, FOLDER_ON_DISK = name_on_disk(desk.THE_INF), name_on_disk(desk.NEW_FOLDER)
@@ -386,6 +388,71 @@ THROUGH_THE_TWO_WORDS = {
     desk.EMPTIED_INFO: (SHOW_INFO_WORD,), desk.READ_ONLY_COPIED: (NEW_FOLDER_WORD,), desk.A_FIFTH_ENTRY: (NEW_FOLDER_WORD,),
     # (band 6 W3a stage 1's fix pass) the filled folder's Show Info
     desk.FILLED_FOLDER_INFO: (SHOW_INFO_WORD,)}
+
+
+# ---- D4 P5c2: THE DEVICE STEPS THROUGH THE FDC MODEL — the format and the copy, ONE RUN EACH --------------------------------
+# Since D4 P5c2 no continued run answers a driver entry: the ROM's own Flopfmt, Flopwr and Floprd run down to the kit's FDC
+# model. The two device steps, MEASURED: `(instructions, FDC ledger entries, hardware writes)` — the instructions under
+# their own named budgets (`aes_desk.FORMAT_INSNS`, `COPY_INSNS`, R-P5c-2), the two ledgers the largest single runs of the
+# project, the counts R-KIT-1 sized the kit's caps by (at least twice the copy's: a lowered cap reddens here) — and THE
+# IMAGES each leaves, by sha-256: the bytes the answered device model left (`aes_boot.Floppy`'s Flopfmt / Flopwr, measured
+# equal at P5c2 before it was retired from the runs: the probe's comparison, every step's disks).
+DEVICE_STEPS = {desk.FORMATTED: (2_354_657, 5_977, 12_124), desk.COPIED: (4_204_938, 29_374, 59_656)}
+KIT_CAP_MARGIN = 2                      # R-KIT-1: the caps hold the copy's ledgers x2.23 (FDC) and x2.2 (hardware writes)
+DEVICE_IMAGES = {               # sha256 of (drive A:'s image, drive B:'s — None: no disk), MEASURED equal to the answered walk's
+    desk.FORMATTED: ("cc8ca3e854a6ef42ae793bfcd573fafafc6313608bfbcaf426556a5aa8285013", None),
+    desk.COPIED: ("d77e3ccc1a466b63ab62a41baca6ac9984e62c45c139239744eaabd6503637a3",
+                  "358315e69ab10a5495e76596bf5174c8962ae0c837240bfc44a3f69f69d31942"),
+}
+
+
+def _sha_of(image):
+    return None if image is None else hashlib.sha256(image).hexdigest()
+
+
+@pytest.mark.parametrize("name", DEVICE_STEPS)
+def test_a_device_step_runs_through_the_fdc_model_in_one_run_as_measured_under_its_named_budget(name):
+    """THE DEVICE STEP (above): one run, nothing answered at the driver's entries, as measured — under its own budget —
+    the format labelled with nothing (W6-R9's formatter retired), the copy with drive B:'s staging alone."""
+    step, declared = desk.walked(name).steps[-1].boot, desk.CHAINS[name].steps[-1]
+    assert (step.instructions, len(step.fdc_events), len(step.hardware_writes)) == DEVICE_STEPS[name]
+    assert step.instructions <= declared.budget == {desk.FORMATTED: desk.FORMAT_INSNS, desk.COPIED: desk.COPY_INSNS}[name]
+    assert step.floppy == () and step.devices == ((aes_boot.DRIVE_B,) if name == desk.COPIED else ())
+
+
+def test_what_a_chain_wrote_is_its_dma_out_alone_never_what_it_read():
+    """`written` (above) counts the transfers TO the disk: drive A:'s window opened READS the directory off it (DMA in)
+    and writes nothing; the file dragged to the trash, OK, writes."""
+    opened = [event for step in desk.walked("A: opened").steps for event in step.boot.fdc_events]
+    assert any(kind == "dma_in" for kind, _at, _count in opened) and not written(desk.walked("A: opened"))
+    assert written(desk.walked("file: dragged to the trash, OK"))
+
+
+def test_drive_b_is_labelled_on_a_step_that_commands_it_and_on_no_step_that_only_holds_it():
+    """THE DRIVE_B LABEL IS THE LEDGER'S, NOT THE BAY'S: every step of the copy holds a disk in drive B:, the four before
+    COPY is clicked command no drive B: and are labelled with nothing; the copy commands it and is labelled DRIVE_B."""
+    *before, copy = (step.boot for step in desk.walked(desk.COPIED).steps)
+    assert all(step.drive_b is not None for step in (*before, copy))
+    assert not any(aes_boot.commanded_drive_b(step.fdc_events) or step.devices for step in before)
+    assert aes_boot.commanded_drive_b(copy.fdc_events) and copy.devices == (aes_boot.DRIVE_B,)
+
+
+def test_the_kit_s_two_ledgers_hold_the_largest_device_run_twice_over():
+    """R-KIT-1's SIZING, PINNED (deferred to D4 P5c2 by the kit's own commit): the FDC ledger's cap and the hardware-write
+    ledger's hold the copy's — the largest single run — at least twice over; the format's are smaller."""
+    (_, format_events, format_writes), (_, copy_events, copy_writes) = DEVICE_STEPS[desk.FORMATTED], DEVICE_STEPS[desk.COPIED]
+    assert format_events < copy_events and format_writes < copy_writes
+    assert emu.FDC_LOG_MAX >= KIT_CAP_MARGIN * copy_events and harness.OS_HW_WRITE_LOG_MAX >= KIT_CAP_MARGIN * copy_writes
+
+
+@pytest.mark.parametrize("name", DEVICE_IMAGES)
+def test_a_device_chain_leaves_the_images_the_answered_device_model_left(name):
+    """THE DISKS AS THE STEP WROTE THEM, written back from the model's bays: drive A:'s, and drive B:'s on the copy's
+    machine — by value. Every step before the device step leaves them as it found them."""
+    walked = desk.walked(name)
+    assert (_sha_of(walked.machine.boot.disk), _sha_of(walked.machine.boot.drive_b)) == DEVICE_IMAGES[name]
+    first = walked.steps[0].boot
+    assert all((step.boot.disk, step.boot.drive_b) == (first.disk, first.drive_b) for step in walked.steps[:-1])
 
 
 def test_the_tables_of_this_battery_name_chains_there_are():
@@ -656,7 +723,7 @@ def test_new_folder_makes_its_folder_through_the_cpu_s_own_line_f_exception():
     for step in desk.CHAINS["folder: File > New Folder, 'A', Return"].steps:
         stepped = desk.stepped.derive(machine.boot, tuple(step.hand(machine)))
         assert stepped.boot.idle == THE_ROM_S
-        wrote |= any(call.function == aes_boot.RWABS and call.arguments[0] & aes_boot.RWABS_WRITE for call in stepped.boot.floppy)
+        wrote |= bool(aes_boot.written_out(stepped.boot.fdc_events))
         machine, ran = aes_boot.Machine(stepped.boot), ran | set(desk.cycles_at(stepped.profile))
     assert NEW_FOLDER_WORD[0] in ran and desk.MAKE_FOLDER in ran and wrote and FOLDER_ON_DISK in root_of(machine.boot.disk)
 

@@ -391,8 +391,8 @@ def item(title, text):
             Step("...clicked", lambda _machine: A_CLICK))
 
 
-def clicked(what, point_of):
-    return (Step(f"{what} clicked", _moved(point_of, *A_CLICK)),)
+def clicked(what, point_of, budget=STEP_INSNS):
+    return (Step(f"{what} clicked", _moved(point_of, *A_CLICK), None, budget),)
 
 
 def double_clicked(what, point_of, until=None, budget=STEP_INSNS):
@@ -413,9 +413,9 @@ def dragged(what, from_point_of, to, to_point_of):
 RETURN = typed("Return", SCAN_RETURN)
 
 
-def pressed(text):
+def pressed(text, budget=STEP_INSNS):
     """The dialog's button reading `text`, clicked."""
-    return clicked(f"the dialog's {text!r}", lambda machine: button_point(machine, text))
+    return clicked(f"the dialog's {text!r}", lambda machine: button_point(machine, text), budget)
 
 
 def drive(letter):
@@ -1005,7 +1005,11 @@ SHOW_PRINT_ALERT = "file: File > Open (the Show / Print / Cancel alert)"
 PRINTER_ON_LINE = "the Show / Print / Cancel alert's machine, a printer on line"
 MACHINES[PRINTER_ON_LINE] = lambda: aes_boot.with_a_printer_on_line(walked(SHOW_PRINT_ALERT).machine)
 FIVE_SECONDS = Step("five seconds pass (the printer's hold-off)", lambda _machine: (aes_boot.ticked(addrs.PRINTER_RETRY_HOLDOFF_TICKS),))
-DEVICE_INSNS = 4_000_000                # a disk copied (measured 2,473,753), a file printed (1,513,290)
+DEVICE_INSNS = 4_000_000                # a file printed (measured 1,513,290)
+# THE TWO DEVICE CHAINS' OWN BUDGETS (R-P5c-2): since D4 P5c2 the floppy runs through the kit's FDC model, the ROM's own
+# Flopfmt / Flopwr / Floprd down to its lower driver, one run each — the step's whole cost measured, about a quarter above.
+FORMAT_INSNS = 3_000_000                # the disk formatted: measured 2,354,657 (+27%; 1,004,736 while answered)
+COPY_INSNS = 5_250_000                  # the disk copied: measured 4,204,938 (+25%; 2,473,754 while answered)
 
 
 def answered(text, budget=STEP_INSNS):
@@ -1026,7 +1030,7 @@ CHAINS.update({
     FORMAT_UP: Chain("drive A: selected", (*item("File", "Format..."), *answered("OK")),
                      (DO_FORMAT, addrs.AES_ROM_DESK_FORMAT, UTILITY_DIALOG_SET_UP, UTILITY_DIALOG_RUN)),
     "A: File > Format, OK, EXIT clicked": Chain(FORMAT_UP, answered("EXIT"), (addrs.AES_ROM_DESKMAIN,)),
-    FORMATTED: Chain(FORMAT_UP, pressed("FORMAT"), (FORMAT_LAID_OUT, FORMAT_ALERT_REDRAWN)),
+    FORMATTED: Chain(FORMAT_UP, pressed("FORMAT", FORMAT_INSNS), (FORMAT_LAID_OUT, FORMAT_ALERT_REDRAWN)),
     "A: formatted, the alert's OK, EXIT clicked": Chain(FORMATTED, (*answered("OK"), *answered("EXIT")),
                                                       (UTILITY_DIALOG_RUN, addrs.AES_ROM_DESKMAIN)),
     COPY_UP: Chain(INF_ICONS, (*dragged("drive A:'s icon", drive("A"), "drive B:", drive("B")), *answered("OK")),
@@ -1034,7 +1038,7 @@ CHAINS.update({
     "drive A: onto drive B:, OK, then Return (EXIT, the default)": Chain(COPY_UP, RETURN, (addrs.AES_ROM_DESKMAIN,)),
     COPIED: Chain(DISK_IN_B, (*dragged("drive A:'s icon", drive("A"), "drive B:", drive("B")), *answered("OK"),
                               Step("the dialog's 'COPY' clicked", _moved(lambda machine: button_point(machine, "COPY"), *A_CLICK),
-                                   None, DEVICE_INSNS)),
+                                   None, COPY_INSNS)),
                   (addrs.AES_ROM_DESK_COPY_DISK, COPY_TRACKS)),
     NOT_READY: Chain(PRINTER_ON_LINE, answered("Print"),
                      (addrs.AES_ROM_DESK_PRINT_FILE, PRINT_ENGINE, PRINT_READ, PRINT_PUT)),

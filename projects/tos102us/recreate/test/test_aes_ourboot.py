@@ -25,6 +25,7 @@ frames is not claimed); the `$2c` test's SKIP arm on a machine a boot makes — 
 loop's `bra` goes back past the test: held by the pin, and by a labelled craft here.
 """
 import functools
+import operator
 import struct
 import types
 
@@ -39,6 +40,7 @@ import aes_ourboot as ob
 import aes_stack
 import aes_switch
 import boot_late
+import boot_launch
 import case
 import isr
 import transcription
@@ -169,8 +171,8 @@ def test_labelled_staging_our_boot_makes_the_calls_of_the_disk_the_rom_s_boot_ma
 # ---- THE FIRST PASSES THROUGH THE FDC MODEL (D4 P5c1): a run from the pre-init stop answers no driver entry --------------
 # Each shore's first pass leaves of the floppy, BY VALUE, what the ROM's own boot to deskmain's entry leaves
 # (`aes_boot.booted`, D4 P5b's) — the same ledger, chip and port A. Its ledger's length, measured: the blank disk's boot
-# reads nothing before deskmain, DESKTOP.INF's (either resolution) its three sectors. A pass through the served door is
-# still answered at the driver's entries (`carry_of` None: P5c2).
+# reads nothing before deskmain, DESKTOP.INF's (either resolution) its three sectors. A pass through the served door runs
+# through the model too since D4 P5c2, from the carry its boot holds at deskmain's entry (`carry_of`).
 FDC_EVENTS_OF_A_FIRST_PASS = {BLANK: 0, INF: 48, INF_CHANGED: 48}
 assert FDC_EVENTS_OF_A_FIRST_PASS[BLANK] == 0 < FDC_EVENTS_OF_A_FIRST_PASS[INF], "a reading pass held"
 BETWEEN_TWO_READS = "ldaccs"            # a checkpoint of DESKTOP.INF's first pass where the chip is not the carry's
@@ -178,6 +180,39 @@ BETWEEN_TWO_READS = "ldaccs"            # a checkpoint of DESKTOP.INF's first pa
 # pinned too), and how many FDC ledger entries the pass makes after it (RP5c1's NIT-3)
 CARRY_BETWEEN_TWO_READS = boot_late.Carry(0x25, bytes.fromhex("c47b00008000a00013010201a00000010100010100000000"))
 FDC_EVENTS_AFTER_THE_STOP = 16
+
+
+THE_INF_TEARDOWN = ob.teardown_pass(INF)
+SAVE_AREA_BYTES_APART_AFTER_THE_INF_TEARDOWN = 2   # measured: the D3-D7 / A3-A6 two builds' AESes called the driver with
+
+
+def _last_kept_stops(a_pass):
+    both = ob.both_shores(a_pass, the_blob(SHIPPED))
+    return tuple(next(stop for stop in reversed(run.stops) if stop.ram is not None) for run in (both.the_rom_s, both.ours))
+
+
+def test_the_driver_s_save_area_is_a_class_of_a_checkpoint_only_where_both_runs_ran_on_and_commanded_the_fdc():
+    """RULING R-P5c2-3 "Named by-nature class", AT A CHECKPOINT — a run on's alone (review RP5c2's R1): the teardown
+    and second pass with a DESKTOP.INF on the disk RUNS ON through the served door and reads the disk on both shores —
+    the lower driver's save area is one of its last kept stop's DEAD classes, and the two machines differ there (each
+    AES's registers). NOT A CLASS: DESKTOP.INF's FIRST pass (a boot: both shores command the FDC, the span equal byte
+    for byte — measured at every kept stop), the blank teardown (it runs on and commands nothing). THE NEGATIVE, at
+    the INF teardown's stops: one shore said not to have commanded, or not to have run on — no class."""
+    lo, hi = aes_boot.FLOPPY_SAVE_SPAN
+    assert aes_boot.THE_DRIVER_S_SAVE_AREA in ob.DEAD_CLASSES
+    rom_s, ours = _last_kept_stops(THE_INF_TEARDOWN)
+    assert rom_s.ran_on and ours.ran_on and rom_s.fdc_commanded and ours.fdc_commanded
+    assert ob.classes_at(rom_s, ours, (0, 0))[aes_boot.THE_DRIVER_S_SAVE_AREA] == ((lo, hi),)
+    assert sum(map(operator.ne, rom_s.ram[lo:hi], ours.ram[lo:hi])) == SAVE_AREA_BYTES_APART_AFTER_THE_INF_TEARDOWN
+    for unsaid in ({"fdc_commanded": False}, {"ran_on": False}):
+        assert aes_boot.THE_DRIVER_S_SAVE_AREA not in ob.classes_at(rom_s, ours._replace(**unsaid), (0, 0))
+    booted_rom_s, booted_ours = _last_kept_stops(THE_FIRST_PASSES[INF])
+    assert booted_rom_s.fdc_commanded and booted_ours.fdc_commanded and not booted_rom_s.ran_on and not booted_ours.ran_on
+    assert aes_boot.THE_DRIVER_S_SAVE_AREA not in ob.classes_at(booted_rom_s, booted_ours, (0, 0))
+    assert booted_rom_s.ram[lo:hi] == booted_ours.ram[lo:hi]
+    quiet_rom_s, quiet_ours = _last_kept_stops(THE_TEARDOWN)
+    assert quiet_rom_s.ran_on and not quiet_rom_s.fdc_commanded
+    assert aes_boot.THE_DRIVER_S_SAVE_AREA not in ob.classes_at(quiet_rom_s, quiet_ours, (0, 0))
 
 
 @every_blob
@@ -190,15 +225,47 @@ def test_a_first_pass_reads_its_disk_through_the_fdc_model_as_the_rom_s_own_boot
     to_the_desk = aes_boot.booted(machine, image, until=aes_boot.deskmain_entry(None))
     assert aes_boot.floppy_left(both.the_rom_s) == aes_boot.floppy_left(to_the_desk) == aes_boot.floppy_left(both.ours)
     assert len(both.the_rom_s.fdc_events) == FDC_EVENTS_OF_A_FIRST_PASS[disk]
-    assert ob.carry_of(THE_FIRST_PASSES[disk]) == aes_boot._carry_into(image) and ob.carry_of(THE_TEARDOWN) is None
+    assert ob.carry_of(THE_FIRST_PASSES[disk]) == aes_boot._carry_into(image)
 
 
-def test_a_pass_through_the_served_door_is_still_answered_until_p5c2():
-    """THE HONEST INTERIM (review RP5c1's NIT-2): a pass begun at deskmain's entry through the served door still has its
-    floppy answered at the driver's entries — no FDC ledger, no carry at any stop. P5c2 flips this, a deliberate re-pin."""
+# ...THROUGH THE SERVED DOOR (D4 P5c2, the deliberate re-pin of P5c1's interim): the teardown and the second pass read
+# NOTHING off the blank disk — MEASURED: an empty FDC ledger on both shores. What the run carries is the carry it began
+# from, which is what the negative below sees.
+FDC_EVENTS_OF_THE_TEARDOWN = 0
+FDC_EVENTS_OF_THE_INF_TEARDOWN = 48     # ...and with a DESKTOP.INF on the disk the second pass reads it (measured)
+
+
+def test_a_pass_through_the_served_door_runs_through_the_fdc_model_from_the_carry_its_boot_holds_at_the_desk():
+    """A PASS BEGUN AT deskmain's ENTRY THROUGH THE SERVED DOOR (D4 P5c2; P5c1 pinned it still answered): no driver entry
+    answered — the ROM's own driver on both shores, from the carry each shore's boot holds there (`ob.carry_of`, the
+    first kept stop's), each run leaving the same FDC ledger (as many events as measured: none), chip and port A — the
+    carry it began from; every kept stop holds its carry. THE NEGATIVE: from the carry into the mid-boot instead
+    (`boot_launch.carry_at_the_mid_boot`: another chip), the run leaves that other carry — and (review RP5c2's NIT-5)
+    A SERVED PASS THAT READS THE DISK, the teardown with a DESKTOP.INF on it, begun from that other carry, reads as
+    many entries and leaves THE CARRY ITS READS LEAVE, the plain run's — not the one it began from: the carry out is
+    the model's, not the carry in passed through."""
     both = ob.both_shores(THE_TEARDOWN, the_blob(SHIPPED))
+    machine, image = ob.DISKS[THE_TEARDOWN.disk]()
+    at_the_desk = aes_boot.booted(machine, image, until=aes_boot.deskmain_entry(None))
+    carry = aes_boot.carry_of_the_machine(at_the_desk)
+    assert ob.carry_of(THE_TEARDOWN) == ob.carry_of(THE_TEARDOWN, the_blob(SHIPPED)) == carry
+    assert aes_boot.floppy_left(both.the_rom_s) == aes_boot.floppy_left(both.ours)
+    assert len(both.the_rom_s.fdc_events) == FDC_EVENTS_OF_THE_TEARDOWN
+    assert (both.the_rom_s.fdc_chip, both.the_rom_s.port_a) == (carry.chip, carry.port_a)
     for run in (both.the_rom_s, both.ours):
-        assert aes_boot.floppy_left(run) == (None, None, None) and {stop.carry for stop in run.stops} == {None}
+        assert run.stops[0].carry == carry and None not in {stop.carry for stop in run.stops if stop.ram is not None}
+    memory, registers, disk, io, _ours = ob.began_at(THE_TEARDOWN, None)
+    until = ob.until_of(THE_TEARDOWN, None)
+    mid_boot = boot_launch.carry_at_the_mid_boot()
+    assert mid_boot.chip != carry.chip
+    other = ob.watched_over(memory, registers, disk, io, None, {}, until, ob.the_rom_s_tally, carry=mid_boot)
+    assert (other.fdc_chip, other.port_a) == (mid_boot.chip, mid_boot.port_a), "another carry, the same carry left"
+    reading = ob.both_shores(THE_INF_TEARDOWN, the_blob(SHIPPED)).the_rom_s
+    memory, registers, disk, io, _ours = ob.began_at(THE_INF_TEARDOWN, None)
+    other = ob.watched_over(memory, registers, disk, io, None, {}, ob.until_of(THE_INF_TEARDOWN, None), ob.the_rom_s_tally,
+                            carry=mid_boot)
+    assert len(other.fdc_events) == len(reading.fdc_events) == FDC_EVENTS_OF_THE_INF_TEARDOWN
+    assert (other.fdc_chip, other.port_a) == (reading.fdc_chip, reading.port_a) != (mid_boot.chip, mid_boot.port_a)
 
 
 def _run_on_from(both, since, carry):
@@ -1144,7 +1211,7 @@ def test_a_wait_s_parameter_is_the_parked_class_only_where_both_shores_name_pd0_
     def stop(parameter):
         ram = bytearray(BASE_IMAGE[:addrs.ST_RAM_BYTES])
         ram[slot:slot + aes.LONG_BYTES] = struct.pack(">I", parameter)
-        return types.SimpleNamespace(what="a checkpoint", sp=(pd0_lo + pd0_top) // 2, registers={}, ram=bytes(ram))
+        return types.SimpleNamespace(what="a checkpoint", sp=(pd0_lo + pd0_top) // 2, registers={}, ram=bytes(ram), fdc_commanded=False, ran_on=False)
     assert (slot, slot + aes.LONG_BYTES) in ob.classes_at(stop(inside), stop(inside), blob_span)[ob.PD0_PARKED]
     for one_shore in ((stop(inside), stop(outside)), (stop(outside), stop(inside))):
         assert (slot, slot + aes.LONG_BYTES) not in ob.classes_at(*one_shore, blob_span).get(ob.PD0_PARKED, ())

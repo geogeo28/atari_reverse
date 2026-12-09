@@ -340,6 +340,30 @@ def _loaded(ran, at):
             _call(FCLOSE, ("w", handle))], basepage
 
 
+# ---- D4 P5c2: THE ROM'S RUN ON FROM A STOOD MACHINE RUNS THE FLOPPY THROUGH THE FDC MODEL ---------------------------------
+def test_a_run_on_from_a_stood_machine_reads_the_disk_from_its_carry_and_stands_with_the_carry_it_left():
+    """`ld.run_on`, no driver entry answered: the run from sndcli's first arrival to its second loads the first accessory
+    OFF THE DISK through the FDC model — from the carry its `Stood` holds (`aes_boot.carry_of_the_machine` of the boot
+    stopped there), to another (the chip the reads left), the disk lent writable and handed back unwritten. A run that
+    reads nothing leaves the carry it began from: `ld.returned` of cre_aproc (a descriptor allocated, no file read)."""
+    first, second = _arrived(FIRST), _arrived(SECOND)
+    boot = aes_boot.booted(aes_boot.accessory_preinit(), _disk(CAPTURE_S), until=getattr(addrs, SNDCLI))
+    assert first.stood.carry == aes_boot.carry_of_the_machine(boot)
+    assert second.stood.carry != first.stood.carry and second.stood.disk == first.stood.disk
+    quiet = _arrived(ITS_DESCRIPTOR)
+    assert _returned(ITS_DESCRIPTOR).stood.carry == quiet.stood.carry
+    assert not emu.fdc_armed()
+
+
+def test_a_stood_machine_holds_the_carry_its_boot_left_not_its_disk_s_capture():
+    """`ld.stood_at`: the carry is the BOOT'S (its chip and port A), never one made again from its disk — a boot that
+    left the chip elsewhere stands with that chip. (The boot to sndcli's first arrival leaves the capture's own carry:
+    no row's boot tells the two apart.)"""
+    boot = aes_boot.booted(aes_boot.accessory_preinit(), _disk(CAPTURE_S), until=getattr(addrs, SNDCLI))
+    moved = boot._replace(fdc_chip=bytes(len(boot.fdc_chip)), port_a=boot.port_a ^ 1)
+    assert ld.stood_at(moved).carry == aes_boot.carry_of_the_machine(moved) != aes_boot._carry_into(moved.disk)
+
+
 def test_the_first_accessory_is_loaded_into_the_spare_static_pd():
     """THE BOOT'S OWN FIRST CALL, count 0: the name copied to the shell's line and the file opened BY THE SHELL'S
     BUFFER POINTER; no descriptor allocated; the program loaded and shrunk; the file closed; the basepage kept in

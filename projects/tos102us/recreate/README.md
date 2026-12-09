@@ -203,16 +203,29 @@ cold, 11 ms served.
      `aes_boot.ThroughTheModel` (the vets-only `Floppy`, the seeds, `arm()`, `left()` refused by name,
      `where_it_stands()`: the carry and the FDC ledger's count at a stop; the caller disarms in its `finally`). A
      kept `aes_ourboot.Stop` holds THE CARRY there (`Stop.carry`), which `noise_proved` runs on from — refusing by
-     name a noised run whose FDC ledger between the two stops is not the plain run's. The served-door passes and
-     every `continued` run still answer the floppy at the driver's entries until P5c2. GEMDOS's Mediach and Rwabs run
+     name a noised run whose FDC ledger between the two stops is not the plain run's. SINCE D4 P5c2 NO RUN ANSWERS
+     THE FLOPPY AT THE DRIVER'S ENTRIES. This covers every run continued from a machine: `continued`, `served` (with
+     `watched_over`'s served-door passes), `aes_trapdoor`'s and `aes_loader`'s runs, and the test-local runs. Each one
+     arms the model through `aes_boot.continued_through_the_model`:
+     - It starts from THE CARRY THAT MACHINE HOLDS (`carry_of_the_machine`: its `port_a`, its `fdc_chip`).
+     - Its disks are lent WRITABLE as bays: drive A:'s, and drive B:'s where the machine holds one
+       (`with_a_disk_in_drive_b`). They are written back as the run left them (`ThroughTheModel.disks()`).
+     - It carries the FDC ledger, the chip and port A out.
+     - `Boot.floppy` is `()` for every run.
+     - The desk's Format and Copy each run as one run, under the two NAMED budgets `aes_desk.FORMAT_INSNS` /
+       `COPY_INSNS` (R-P5c-2).
+     - A disk in drive B: is labelled `DRIVE_B` on a run whose FDC ledger commands drive 1 (`commanded_drive_b`).
+     - THE_FORMATTER answers no run.
+
+     GEMDOS's Mediach and Rwabs run
      as the ROM's own upper driver, and the ROM's lower driver runs on BOTH shores (our driver's laid span
      `[$fcc400,$fcd3d2)` is VDI text in an AES run). THE CARRY into a capture is derived per disk
      (`boot_launch.carry_at_gem_entry`, R-P5-2: the ROM's B4 launch on that disk from the mid-boot capture with B6's
      carry), KEPT itself by the mid-boot machine's content and the disk's, and passed to the kept `_booted` as an
      argument: a boot already kept runs nothing. The records each boot reads are decoded from the DMA chip's stores
      and held in order (`aes_boot.records_read`, `fdc_register_stores`). `Boot.fdc_events` / `fdc_chip` / `port_a`
-     hold the ledger and the carry; `continued` carries the chip and port A (its floppy is answered by `Floppy` until
-     P5c2, its ledger empty). The FDC/DMA register stores join the boot's off-image stores, pinned by value (R-P5b-2).
+     hold the ledger and the carry; `continued` carries the ledger, the chip and port A. The FDC/DMA register stores
+     join the boot's off-image stores, pinned by value (R-P5b-2).
      The noise test's inside rule names ONE exception (R-P5b-3): after a disk read, drive A:'s last-access stamp
      `$9fc..$9ff` equals that run's own `_hz_200`.
 2. **The blitter probe's bus error.** XBIOS `Blitmode`'s probe (`$fc0f1a`) touches `$ffff8a00` behind a bus-error
@@ -230,7 +243,9 @@ cold, 11 ms served.
    handler. Every boot takes exactly one.
 6. **The devices of band 6 wave 4 (ruling W6-R9: DECLARED AT THE DRIVER'S ENTRIES, NOT POKED)** — each answers what
    no hardware here does, and every run it answered NAMES ITS CLASS in `Boot.devices` (`THE_FORMATTER`, `DRIVE_B`,
-   `THE_PRINTER`), never silently:
+   `THE_PRINTER`), never silently. SINCE D4 P5c2 THE FORMATTER and DRIVE B:'s answers are the FDC model's: no entry
+   is answered. `DRIVE_B` labels a run that commanded drive B:, and THE_FORMATTER is retired from every run. Its
+   answering methods are kept for P5c3.
    - **THE FORMATTER** (`Floppy.formatter`): XBIOS `Flopwr` and `Flopfmt`, two more entries read off the machine's own
      XBIOS table and served where `Floprd` is (`Floppy.served_at`: the four and these two). Flopfmt marks the drive
      CHANGED, formats one side of one track in the skew table's order and leaves the caller's buffer as the ROM's
@@ -248,6 +263,10 @@ cold, 11 ms served.
      (sent) handed back. Every GPIP read of such a run must be a BUSY poll before a byte, one a byte, or the run is
      refused by name (`devices_answered`: the ROM reads that byte at its RS232 handshake, its monitor detect and the
      FDC's done line too); on a machine with no printer the GPIP is declared by nothing and the kit refuses its read.
+     Through the FDC model (D4 P5c2, ruling R-P5c2-1 "A + value check"), every GPIP read is the model's: on a
+     printer machine the model's GPIP seed is the printer's port byte (bit 5 the model's), and `devices_answered`
+     counts as printer polls the ledger's polls that saw the FDC's line NOT asserted (`gpip_polls_unasserted`). Each
+     must read exactly the printer's byte (`gpip_bytes_unasserted`), or the run is refused by name.
      The BIOS driver's FIVE-SECOND HOLD-OFF (`$fc209a`: `_hz_200 - $e84 < 1000` answers "not ready" without polling,
      and stamps the time) is the ROM's and runs as such: TIME PASSES at an idle only by a reception,
      `aes_boot.ticked(n)` — n ticks of the system timer, each through Timer C's handler as a click's are.

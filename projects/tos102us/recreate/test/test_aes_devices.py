@@ -21,8 +21,11 @@ import aes
 import aes_boot
 import aes_desk as desk
 import aes_deskbind
+import aes_deskdisk as dd
 import aes_objects
+import boot_late
 import case
+import test_desk_disk as disk_cases
 from aes_boot import Refused
 
 WORD_BYTES, LONG_BYTES, BUS = aes.WORD_BYTES, aes.LONG_BYTES, aes_boot.BUS
@@ -242,19 +245,27 @@ BSR_S_TO_THE_BODY = 0x6104
 NOT_LAID = 0x77
 
 
+def _the_format_case():
+    """unit N's case of the desk's FORMAT — drive A: formatted single-sided, its alert answered, EXIT — read off its own
+    battery (`test_desk_disk.CASES`): the run in place whose BIOS calls are the format's own."""
+    return next(each for each in disk_cases.CASES if each.name == dd.FORMAT and each.wake == disk_cases.FORMAT_ALERT_EXIT
+                and not each.why and not each.laid)
+
+
 def test_a_verified_rwabs_write_leaves_the_driver_s_buffer_as_the_rom_s_verify_leaves_it():
     """THE ROM'S RWABS VERIFIES EACH WRITE WHERE `_fverify` IS SET (`$fc1426`) — Flopver of the sectors just written,
     into the driver's buffer `$16da`, whose body is Flopfmt's verify's (`$fc1afe`: each sector read into the buffer's
     second 512 bytes, the bad-sector list's zero at its head — pinned with Flopfmt's). The model lays what it leaves:
-    over FORMATTED's own three flag-3 writes (their counts and records read off the chain's ledger, `_fverify` set on
+    over the format's own three flag-3 writes (their counts and records read off the ROM's own run of it in place —
+    `aes_deskdisk.floppy_in_place`'s BIOS calls, since D4 P5c2 answers none at the driver's entries —, `_fverify` set on
     its machine), the zero word at `$16da` and THE LAST RECORD WRITTEN at `$18da`; with `_fverify` clear, nothing
     there. (No run of the ROM's verify itself can be made: it is the FDC's.)"""
     assert rom_words(aes_boot.RWABS_VERIFY_AT, len(RWABS_VERIFIES)) == RWABS_VERIFIES
     assert rom_words(FLOPVER_CALLS_ITS_BODY_AT, 1) == (BSR_S_TO_THE_BODY,)
     assert FLOPVER_CALLS_ITS_BODY_AT + WORD_BYTES + (BSR_S_TO_THE_BODY & aes.BYTE_MASK) == FLOPVER_S_BODY
     assert FLOPVER_S_BODY < VERIFY_ADDS_A_SECTOR_AT < VERIFY_ENDS_THE_LIST_AT
-    rwabs = [call.arguments for step in desk.walked(desk.FORMATTED).steps for call in step.boot.floppy if call.function == aes_boot.RWABS]
-    writes = [(count, record) for flag, _buffer, count, record, _device in rwabs
+    rwabs = [call.words[1:] for call in disk_cases.floppy_calls(_the_format_case()).bios if call.words[0] == dd.RWABS_FN]
+    writes = [(count, record) for flag, _buffer_high, _buffer_low, count, record, _device in rwabs
               if flag == aes_boot.RWABS_NO_MEDIA_CHECK + aes_boot.RWABS_WRITE]
     assert writes == [(7, 11), (5, 1), (5, 6)]
     verify = slice(aes_boot.RWABS_VERIFY_BUFFER, aes_boot.RWABS_VERIFY_BUFFER + 2 * SECTOR)
@@ -480,7 +491,11 @@ def test_a_file_printed_is_its_bytes_each_a_poll_of_busy_and_the_engine_s_cr_lf(
     assert rom_words(ENGINE_CR_AT, 2) == (MOVE_W_TO_D5, addrs.CON_CR) and rom_words(ENGINE_LF_AT, 2) == (MOVE_W_TO_D5, addrs.CON_LF)
     boot = desk.walked("file: File > Open, five seconds, Print clicked (printed)").steps[-1].boot
     assert boot.printed == aes_boot.default_inf() + b"\r\n"
-    assert boot.hardware_reads == ((addrs.MFP_GPIP, aes_boot.THE_PRINTER_S_PORT["hw_seed"][addrs.MFP_GPIP]),) * len(boot.printed)
+    # (D4 P5c2: through the FDC model every GPIP read is the model's — its ledger's polls; those that saw the FDC's line
+    # not asserted, one a byte, the printer's BUSY polls, each served the printer's GPIP)
+    assert boot.hardware_reads == () and aes_boot.gpip_polls_unasserted(boot.fdc_events) == len(boot.printed)
+    unasserted = {byte for kind, byte, _count in boot.fdc_events if kind == "poll" and byte & boot_late.GPIP_INTRQ}
+    assert unasserted == {aes_boot.THE_PRINTER_S_PORT["hw_seed"][addrs.MFP_GPIP]}
 
 
 PRINTER_DRIVER = 0xfc2090               # the BIOS's Bconout of the parallel port: `$fc209a` its hold-off
@@ -569,7 +584,9 @@ def test_five_seconds_are_the_hold_off_s_thousand_ticks_to_the_tick():
 
 
 # ---- THE LABELS, chain by chain -------------------------------------------------------------------------------------------------------
-LABELLED = {desk.FORMATTED: {aes_boot.THE_FORMATTER}, desk.COPIED: {aes_boot.DRIVE_B, aes_boot.THE_FORMATTER},
+# (D4 P5c2: THE_FORMATTER RETIRED — the ROM's own Flopfmt / Flopwr format and write through the FDC model — so the format
+# is labelled with nothing and the copy with drive B:'s staging alone)
+LABELLED = {desk.COPIED: {aes_boot.DRIVE_B},
             "file: File > Open, five seconds, Print clicked (printed)": {aes_boot.THE_PRINTER},
             "file: the printer not ready, five seconds, Retry (printed)": {aes_boot.THE_PRINTER},
             desk.NOT_THE_SAME_TYPE: {aes_boot.DRIVE_B}}     # (band 6 wave 4's G2 chain: its id is a key, held below)
@@ -588,8 +605,8 @@ def test_a_later_wave_s_device_chain_names_its_classes_too():
 @pytest.mark.parametrize("name", SLICE_H)
 def test_each_chain_names_the_classes_of_the_devices_that_answered_it_and_no_other(name):
     """EACH DEVICE IS LABELLED WHERE IT ANSWERED, never silently: the union of the chain's steps' `devices` is the
-    formatter's for the format, drive B:'s and the formatter's for the copy, the printer's where a byte was printed —
-    and nothing for the chains that only bring a dialog up, leave it, or meet the printer's hold-off."""
+    drive B:'s for the copy, the printer's where a byte was printed — and nothing for the format (since D4 P5c2) and the
+    chains that only bring a dialog up, leave it, or meet the printer's hold-off."""
     assert set().union(*(step.boot.devices for step in desk.walked(name).steps)) == LABELLED.get(name, set())
 
 
