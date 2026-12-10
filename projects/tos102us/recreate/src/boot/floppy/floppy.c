@@ -52,22 +52,6 @@ register volatile uint16_t *dma_mode __asm__("a5");
 
 #define LOW_BYTE 0xffu
 
-/* RAM AT ITS OWN ADDRESS, as `late.c` reaches it (target only: absolute addressing, as the ROM's `d16(a5)` with A5 0). */
-static inline uint8_t *ram8(uint32_t at)
-{
-    return (uint8_t *)at;
-}
-
-static inline uint16_t *ram16(uint32_t at)
-{
-    return (uint16_t *)at;
-}
-
-static inline uint32_t *ram32(uint32_t at)
-{
-    return (uint32_t *)at;
-}
-
 static inline uint16_t arg16(const uint8_t *args, uint32_t offset)
 {
     return *(const uint16_t *)(args + offset);

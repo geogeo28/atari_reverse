@@ -57,9 +57,10 @@ def cold_pair():
 # boot entries) — typed here once, as the pin: B2's and B3's entries, the display's two paths and its sync-wait jump; and
 # since D4 P4a our lower floppy driver's jumps laid at the ROM entries it ports (the probe; P4b Floprd, Flopver; P4c Flopwr,
 # Flopfmt),
-# each to its glue entry (R-P4-2).
+# each to its glue entry (R-P4-2); since D4 UD1 the upper driver's, hdv_init and hdv_boot, each to its C (R-UD-3).
 EVERY_JMP_INTO_THE_ROM = {"head": {}, "blob": {0xfc03b6: 1, 0xfc03e0: 1}, "display": {0xfc0452: 2, 0xfc0e1a: 1},
                           "late": {0xfc047a: 1}, "launch": {0xfc0030: 1}, "floppy": {},
+                          "floppy jump 0xfc0f44": {0xfcd3d4: 1}, "floppy jump 0xfc1560": {0xfcd43c: 1},
                           "floppy jump 0xfc173a": {0xfcc4b0: 1}, "floppy jump 0xfc1782": {0xfcc400: 1},
                           "floppy jump 0xfc1858": {0xfcc430: 1}, "floppy jump 0xfc1916": {0xfcc448: 1},
                           "floppy jump 0xfc1ae2": {0xfcc418: 1}}
@@ -359,7 +360,7 @@ def test_the_union_of_the_ported_spans_is_every_slice_s(cold_pair):
     """Every span the boot ports is in the union, and ours spends none of it in any step (the vet ran: measured 0)."""
     _rom, ours = cold_pair
     assert set(bc.PORTED_UNION) == {name for name in bc.spans() if name.startswith("the ROM's")} - {
-        "the ROM's window", "the ROM's trap leas", "the ROM's lower driver", "the ROM's lower driver ours still runs"}
+        "the ROM's window", "the ROM's trap leas", "the ROM's floppy driver", "the ROM's floppy driver ours still runs"}
     assert all(step.spent[name] == 0 for step in ours for name in bc.PORTED_UNION)
 
 
@@ -566,16 +567,17 @@ def test_a_foreign_xbios_vector_is_still_refused(what):
 # B6 runs OUR lower floppy driver: since P4b its probes AND hdv_boot's Floprd — ours +30,780 over D4's (the driver's three
 # calls, in place), the ROM's +31,152 (its own three: its whole driver, none of it run by ours, `bc.replaced_calls`). Since D4
 # P5a (R-P5-1) B4 runs our lower driver too — its two Floprds (the log-in's boot sector, the root): ours +24,652, the ROM's
-# +24,576 (its whole driver, `bc.replaced_calls`), in every chain.
+# +24,576 (its whole driver, `bc.replaced_calls`), in every chain. Since D4 UD1 B6 runs our hdv_init and hdv_boot too: ours
+# +17,044, the ROM's +25,536 (the two and the `sum_words` hdv_boot calls), in every chain.
 OWN = {
-    "boot chain, WARM": (2593640, 2619620),
-    "boot chain, COLD": (5511716, 5537696),
-    "boot chain, WARM, mono, ST low, blitter ABSENT": (2593700, 2619676),
-    "boot chain, WARM, colour, ST low, blitter PRESENT": (2593640, 2619620),
-    "boot chain, WARM, colour, ST medium, blitter ABSENT": (2593670, 2619646),
-    "boot chain, COLD, mono, ST low, blitter ABSENT": (5511776, 5537752),
-    "boot chain, COLD, colour, ST low, blitter PRESENT": (5511716, 5537696),
-    "boot chain, COLD, colour, ST medium, blitter ABSENT": (5511746, 5537722),
+    "boot chain, WARM": (2610684, 2645156),
+    "boot chain, COLD": (5528760, 5563232),
+    "boot chain, WARM, mono, ST low, blitter ABSENT": (2610744, 2645212),
+    "boot chain, WARM, colour, ST low, blitter PRESENT": (2610684, 2645156),
+    "boot chain, WARM, colour, ST medium, blitter ABSENT": (2610714, 2645182),
+    "boot chain, COLD, mono, ST low, blitter ABSENT": (5528820, 5563288),
+    "boot chain, COLD, colour, ST low, blitter PRESENT": (5528760, 5563232),
+    "boot chain, COLD, colour, ST medium, blitter ABSENT": (5528790, 5563258),
 }
 
 
@@ -649,8 +651,8 @@ def test_b3_in_the_chain_reads_the_carried_port_a_not_its_battery_s_seed(cold_pa
 
 
 def test_the_text_under_our_floppy_body_runs_on_no_step_but_our_b6_and_b4(pair):
-    """THE SPAN OUR LOWER DRIVER'S BODY IS LAID OVER IS FREE (D4 P4b, widened by R-P4c-1: the VDI's GDP text,
-    `[$fcc400, $fcd400)`): the ROM's
+    """THE SPAN OUR DRIVER'S BODY IS LAID OVER IS FREE (D4 P4b, widened by R-P4c-1 and by R-UD-2 for the upper driver:
+    the VDI's text `[$fcc400, $fcdc00)`, the product's extent): the ROM's
     own boot spends no cycle there in any step, and ours none but in B6 and B4 (since D4 P5a), where our driver lies there."""
     _chain, rom, ours = pair
     assert all(step.spent["our floppy"] == 0 for step in rom)

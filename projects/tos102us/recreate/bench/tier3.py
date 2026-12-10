@@ -1841,19 +1841,24 @@ def is_a_boot_chain(row):
 # shores from the ROM's own machine standing at the entry, run to the call's return through the kit's FDC/DMA model (D4),
 # ours reached by the 6-byte `jmp` laid at the entry (R-P4-2, its 12 cycles in our column); each shore its own (the
 # critical-error handler both run beside it), every observable surface held (`boot_floppy.differences`).
+# ...and (D4 UD1) THE UPPER DRIVER's: hdv_boot `$fc1560` and hdv_init `$fc0f44`, as B6's ROM run calls them and staged
+# (R-UD-7), each priced on the WHOLE call (R-UD-6: the lower driver's calls inside it, ours under ours, R-UD-3) and held
+# under the bar on the upper driver's own cycles too (`upper_own_within_bar`).
 BOOT_FLOPPY_CALL_FUNCTION = "FLOPPY lower driver (C)"
+BOOT_FLOPPY_UPPER_CALL_FUNCTION = "FLOPPY upper driver (C)"
 BOOT_FLOPPY_CALL_CASE = "A DRIVER CALL AT ITS ARRIVAL (R-P4-3): ${entry:x}, {name}"
 
 
 def _boot_floppy_call_row(name):
     entry = boot_floppy.entry_of(name)
-    return Row(BOOT_FLOPPY_CALL_FUNCTION, BOOT_FLOPPY_CALL_CASE.format(entry=entry, name=name), entry,
+    function = BOOT_FLOPPY_UPPER_CALL_FUNCTION if boot_floppy.is_upper(name) else BOOT_FLOPPY_CALL_FUNCTION
+    return Row(function, BOOT_FLOPPY_CALL_CASE.format(entry=entry, name=name), entry,
                boot_floppy.PORTED[entry], (), None, {}, None, None, RETURNS_NOTHING, False, entry, registered=name)
 
 
 def is_a_boot_floppy_call(row):
-    """Is `row` a lower floppy driver call at its arrival — both shores from the ROM's machine at the entry, whole calls?"""
-    return row.registered in boot_floppy.ARRIVALS
+    """Is `row` a floppy driver call at its arrival — both shores from the ROM's machine at the entry, whole calls?"""
+    return row.registered in boot_floppy.ALL_ARRIVALS
 
 
 ALL_CASES = tuple(test_boot_snapshot.VERIFIED_CASES) + EXTRA_CASES
@@ -1870,7 +1875,7 @@ ROWS = (tuple(row for row in (_row(case) for case in ALL_CASES) if row is not No
         + tuple(_boot_display_slice_row(name, arm) for name, arm in boot_display.SLICES.items())
         + tuple(_boot_late_slice_row(name, machine) for name, machine in boot_late.SLICES.items())
         + tuple(_boot_chain_row(name, chain) for name, chain in boot_chain.SLICES.items())
-        + tuple(_boot_floppy_call_row(name) for name in boot_floppy.ARRIVALS))
+        + tuple(_boot_floppy_call_row(name) for name in boot_floppy.ALL_ARRIVALS))
 # ...and the verified cases this file does NOT price, which `test_tier3.py` reds on. Recorded rather
 # than raised at import, so the gate names them all at once instead of the collection dying on the
 # first: a function reconstructed without a Tier 3 row is the state the numerator exists to end.
@@ -4368,15 +4373,24 @@ def boot_late_slice_on(name):
 
 
 def boot_floppy_call_on(name):
-    """A LOWER FLOPPY DRIVER CALL AT ITS ARRIVAL's `Measurement`: every held surface equal (`boot_floppy.priced`, refused by
-    name otherwise), each shore its own (ours our jump and body, the ROM's its driver); the critical-error handler the
-    single-drive alert calls, both run, beside it (`boot_rest`)."""
+    """A FLOPPY DRIVER CALL AT ITS ARRIVAL's `Measurement`: every held surface equal (`boot_floppy.priced`, refused by
+    name otherwise), each shore its own (ours our jump and body, the ROM's its driver text ours ports); the critical-error
+    handler the single-drive alert calls and hdv_boot's thunk, both run, beside it (`boot_rest`); an upper call's
+    upper-driver cycles alone (ours, the ROM's) in `upper_own` (R-UD-6)."""
     price = boot_floppy.priced(name)
     OUR_RUN.append(OurRun(boot_floppy.PORTED[boot_floppy.entry_of(name)], _cycles_in(AES_OWN_SPANS), False, 0))
     ours, the_rom_s = price.own
     measured = Measurement((price.the_rom_s.instructions, the_rom_s), (price.ours.instructions, ours), (0, 0))
     measured.boot_rest = price.rest
+    measured.upper_own = price.upper
     return measured
+
+
+def upper_own_within_bar(measured):
+    """R-UD-6's second column: an upper floppy driver call's UPPER cycles alone (outside the lower driver's) at or under
+    the bar — the lower driver's calls inside it would otherwise dilute a slow upper driver into the whole call's."""
+    upper = getattr(measured, "upper_own", None)
+    return upper is None or upper[0] / upper[1] <= TIER3_FUNCTION_BAR
 
 
 def boot_chain_on(name):
@@ -4398,6 +4412,13 @@ BOOT_FLOPPY_CALL_LINE = ("{indent}  a call of the lower floppy driver at its arr
                          "{rest} cycles, held equal, in neither column; through the kit's FDC/DMA model (D4), the polls "
                          "counted; held: every register, the megabyte and the stores above the chain's floor `$74ff`, every "
                          "ledger, the chip, the disks (`boot_floppy.differences`)")
+BOOT_FLOPPY_UPPER_CALL_LINE = ("{indent}  a call of the upper floppy driver at its arrival, the whole call each shore's own (ours: "
+                               "the jump laid at the ROM's entry and our body, the lower driver's calls inside it ours; the "
+                               "ROM's: its driver text ours ports); hdv_boot's thunk both run {rest} cycles, held equal, in "
+                               "neither column; the upper driver's own {upper_ours} / {upper_rom} cycles, under the bar too "
+                               "(R-UD-6); held: every register (no scratch named, R-UD-4), the megabyte and the stores "
+                               "above the chain's floor `$74ff`, every ledger, the chip, the disks, the lower driver's "
+                               "arrivals (`boot_floppy.differences`)")
 
 
 BOOT_LATE_SLICE_LINE = ("{indent}  a slice of the boot in C on its own cycles (the overlay's on ours, the ROM's slice and the five "
@@ -5630,10 +5651,14 @@ def verdict(row, measured, dispatch, measurement_of):
     which is `pinned_ratio`'s: what ships — or, for a pinned row that calls a rebound entry, its second count no
     longer the one `CALLER_PINS` holds. "OVER" — over the bar with nothing carrying it; AND A ROW WITH A TURN OF OUR
     SCREEN MANAGER INSIDE IT that is over the bar BY ITSELF (`turns_within_bar`), whatever its own two counts: no pin,
-    acceptance or mechanism carries a turn.
+    acceptance or mechanism carries a turn; AND AN UPPER FLOPPY DRIVER CALL over the bar on the upper driver's OWN cycles
+    (`upper_own_within_bar`, R-UD-6's second column), however far under it the whole call is: no pin, acceptance or
+    mechanism carries that either.
     """
     pin = pin_of(row)
     if not turns_within_bar(measured):  # ...a turn of our screen manager inside the row, over the bar BY ITSELF
+        return "OVER"
+    if not upper_own_within_bar(measured):  # ...an upper floppy driver call, over the bar on its upper cycles (R-UD-6)
         return "OVER"
     if pin and abs(pinned_ratio(row, measured) - pin[0]) > RATIO_TOLERANCE:
         return "DRIFTED"
@@ -6066,7 +6091,11 @@ def table(bench, jobs=SERIAL):
             lines.append(BOOT_LATE_SLICE_LINE.format(indent=" " * (name_width + ADDRESS_WIDTH), rest=m.boot_rest))
         if is_a_boot_chain(row):
             lines.append(BOOT_CHAIN_LINE.format(indent=" " * (name_width + ADDRESS_WIDTH), rest=m.boot_rest))
-        if is_a_boot_floppy_call(row):
+        if is_a_boot_floppy_call(row) and getattr(m, "upper_own", None):
+            upper_ours, upper_rom = m.upper_own
+            lines.append(BOOT_FLOPPY_UPPER_CALL_LINE.format(indent=" " * (name_width + ADDRESS_WIDTH), rest=m.boot_rest,
+                                                            upper_ours=upper_ours, upper_rom=upper_rom))
+        elif is_a_boot_floppy_call(row):
             lines.append(BOOT_FLOPPY_CALL_LINE.format(indent=" " * (name_width + ADDRESS_WIDTH), rest=m.boot_rest))
         if state in FAILED:
             failed.append((row, state))

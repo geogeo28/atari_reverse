@@ -14,8 +14,9 @@
  * WHERE IT IS LAID (rulings "ROM-window overlay" and "Own link rule", 2026-10-29; R-P4-2 "Jump at ROM entries",
  * 2026-11-02): the body over a COPY of the image's ROM bytes no run that lays it executes or reads — SINCE P4b the VDI's
  * GDP text `[$fcc400, $fcd400)` (rounded boxes, arcs, ellipses, wide lines, circles, the fill attributes and the arrows,
- * widened at P4c by R-P4c-1 "Widen to $fcd400": VDI code GEM's own init first opens a
- * workstation for, after gem_entry — every run that lays the driver, B6, the chain's B6, the driver's arrival and staged
+ * widened at P4c by R-P4c-1 "Widen to $fcd400", and to `$fcdc00` by R-UD-2 for the upper driver — which reaches past
+ * `$fcd400` over init_wk ($fcd402) and the workstation calls after it: VDI code GEM's own init first opens a workstation for,
+ * after gem_entry — every run that lays the driver, B6, the chain's B6, the driver's arrival and staged
  * rows, ends before; held by `test_boot_floppy.py`). P4a's 674 bytes fit Prtblk's text, P4b's 2.3 KB and P4c's 3.9 KB do not; and the span
  * stays in $fc0000..$fcffff ON PURPOSE: a return into our body that a dead frame keeps past gem_entry (R-P4-5's bytes)
  * holds the ROM's own high byte `$fc` there — over the desk's text ($fe....) the chain's gem_entry set grew a twelfth
@@ -27,8 +28,10 @@
 #define TOS102US_BOOT_FLOPPY_H
 
 #define FLOPPY_LAID_AT            0xfcc400   /* the body's first byte, over the VDI's GDP text (P4b: Prtblk's 1 KB too small) */
-#define FLOPPY_LAID_LIMIT         0xfcd400   /* ...4 KB of it (R-P4c-1 "Widen to $fcd400"): gdp_rbox's tail .. do_arrow, past
-                                              * the launch twin's [$fcc000, $fcc27e), ending before init_wk at $fcd402 */
+#define FLOPPY_LAID_LIMIT         0xfcdc00   /* ...6 KB of it: 4 KB by R-P4c-1 "Widen to $fcd400" (gdp_rbox's tail .. do_arrow,
+                                              * past the launch twin's [$fcc000, $fcc27e)), 2 KB more by R-UD-2 (the upper
+                                              * driver, one product): init_wk, v_opnvwk, v_clsvwk, vsf_udpat and v_gtext's
+                                              * head — VDI text GEM's init first runs, after gem_entry */
 
 /* ---- the ROM's entries ([$fc173a, $fc1f08): the lower driver) ------------------------------------------------------ */
 #define ROM_FLOPPY_PROBE          0xfc173a   /* hdv_init's per-drive probe: `jsr` at $fc0f82, 12(sp) the drive */
@@ -172,5 +175,58 @@
 #define TRACK_GAP_AFTER_ID        22
 #define TRACK_GAP_AFTER_DATA      40
 #define TRACK_GAP_LAST            1401       /* `move.w #1400,d1` */
+
+/* ==== THE UPPER DRIVER (D4 phase UD1: hdv_init and hdv_boot, `upper.c`) ============================================== */
+/* ---- the ROM's text: each ported routine to the next one (`boot/head.h` names the two entries: ROM_HDV_INIT,
+ * ROM_HDV_BOOT) ---------------------------------------------------------------------------------------------------------- */
+#define ROM_FLOPPY_DBMSG          0xfc0fc0   /* XBIOS 11: hdv_init's end */
+#define ROM_FLOPPY_PROTOBT        0xfc15f8   /* XBIOS 18: hdv_boot's end */
+#define ROM_FLOPPY_SUM_WORDS      0xfc16e4   /* the word sum hdv_boot calls (and the ROM's Protobt, which keeps it) ... */
+#define ROM_FLOPPY_GETIWORD       0xfc1714   /* ...ending at the little-endian word read */
+#define ROM_HDV_INIT_THUNK        0xfc0c2e   /* `move.l hdv_init,-(sp) / rts`: hdv_boot's way to hdv_init (kept the ROM's) */
+
+/* ---- its RAM ------------------------------------------------------------------------------------------------------------ */
+#define FLOPPY_MEDIA_DELAY        0x2a46     /* long: the ticks Mediach answers "unchanged" for after an access ... */
+#define FLOPPY_MEDIA_DELAY_TICKS  300        /* ...hdv_init's `move.l #300` */
+#define FLOPPY_PROBE_STATUS       0x8062     /* word per drive: the probe's answer, written by hdv_init alone */
+#define FLOPPY_DRIVES             2          /* `cmpi.w #2`: A: and B: */
+#define FLOPPY_DRVBITS_A_AND_B    3          /* `ori.l #3,_drvbits`: both letters, for ANY drive found (a ROM bug, kept) */
+
+/* ---- hdv_init's frame (`link a6,#-16`): the drive counted in its first local, the probe's arguments laid below ------ */
+#define HDV_INIT_LOCALS           16
+#define HDV_INIT_DRIVE_SLOT       (-2)       /* `-2(a6)`: the drive the loop is at */
+#define PROBE_ARGUMENT_BYTES      14         /* `adda.l #14,sp`: what hdv_init pushes past the `clr.w (sp)` of the side */
+
+/* ---- hdv_boot's frame (`link a6,#0 / movem.l d6-d7,-(sp)`): D6's slot (never restored) is each call's last argument --- */
+#define HDV_BOOT_COUNT_SLOT       (-8)       /* `(sp)` = `-8(a6)`: Floprd's count, then the sum's */
+#define FLOPRD_ARGUMENT_BYTES     16         /* `adda.l #16,sp` */
+
+/* ---- hdv_boot's answers (D0) -------------------------------------------------------------------------------------------- */
+#define HDV_BOOT_EXECUTABLE       0          /* the boot sector read sums to BOOT_EXECUTABLE_SUM */
+#define HDV_BOOT_NOT_TRIED        1          /* a drive counted, and `_bootdev` no floppy — or the read failed and drive A:'s
+                                              * latch is set (`tst.b $9f8` whatever the drive: a ROM bug, kept) */
+#define HDV_BOOT_NO_DRIVE         2          /* no drive counted */
+#define HDV_BOOT_UNREADABLE       3
+#define HDV_BOOT_NOT_EXECUTABLE   4
+
+#ifndef __ASSEMBLER__
+#include <stdint.h>
+
+/* RAM AT ITS OWN ADDRESS, as `late.c` reaches it (target only: absolute addressing, as the ROM's `d16(a5)` with A5 0). */
+static inline uint8_t *ram8(uint32_t at)
+{
+    return (uint8_t *)at;
+}
+
+static inline uint16_t *ram16(uint32_t at)
+{
+    return (uint16_t *)at;
+}
+
+static inline uint32_t *ram32(uint32_t at)
+{
+    return (uint32_t *)at;
+}
+#endif /* __ASSEMBLER__ */
 
 #endif /* TOS102US_BOOT_FLOPPY_H */

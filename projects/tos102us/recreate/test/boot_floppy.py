@@ -45,7 +45,9 @@ import transcription
 
 RECREATE = Path(__file__).resolve().parents[1]
 PRODUCT_DIRECTORY = RECREATE / "build" / "bootfloppy"
-CONSTANTS = layouts.parse_constants((RECREATE / "include" / "boot" / "floppy.h",))
+CONSTANTS = layouts.parse_constants(tuple(RECREATE / "include" / "boot" / f"{name}.h"
+                                           for name in ("floppy", "head", "sysvars", "launch")))
+SECTOR_BYTES = CONSTANTS["FLOPPY_SECTOR_BYTES"]
 JMP_ABSOLUTE_LONG = 0x4ef9
 JMP_CYCLES = 12                         # `jmp abs.l` on a 68000: the stub's price, a call (R-P4-2)
 ROM_PROBE_FRAME_BYTES = 20              # the ROM's probe stores this far under its entry SP (measured; ours the same)
@@ -58,12 +60,25 @@ FLOPWR, FLOPFMT = CONSTANTS["ROM_FLOPPY_FLOPWR"], CONSTANTS["ROM_FLOPPY_FLOPFMT"
 PROBE_SPAN = (PROBE, FLOPRD)
 # EACH PORTED ENTRY: the ROM's address, where our jump is laid, and the glue's symbol it jumps to (P4a the probe; P4b
 # Floprd and Flopver).
-PORTED = {PROBE: "floppy_probe_entry", FLOPRD: "floppy_floprd_entry", FLOPVER: "floppy_flopver_entry",
-          FLOPWR: "floppy_flopwr_entry", FLOPFMT: "floppy_flopfmt_entry"}
+LOWER_PORTED = {PROBE: "floppy_probe_entry", FLOPRD: "floppy_floprd_entry", FLOPVER: "floppy_flopver_entry",
+                FLOPWR: "floppy_flopwr_entry", FLOPFMT: "floppy_flopfmt_entry"}
+# ...AND THE UPPER DRIVER'S (D4 UD1): hdv_init and hdv_boot, each entered at the C function itself (`upper.c`: the ROM's own
+# `link` its first instruction, so no glue).
+HDV_INIT, HDV_BOOT = CONSTANTS["ROM_HDV_INIT"], CONSTANTS["ROM_HDV_BOOT"]
+UPPER_PORTED = {HDV_INIT: "floppy_hdv_init", HDV_BOOT: "floppy_hdv_boot"}
+PORTED = {**LOWER_PORTED, **UPPER_PORTED}
 # ...AND EACH ONE'S OWN TEXT in the ROM: the probe to Floprd; Floprd with its error decode to Flopwr; Flopver with its verify
-# core to the VBL service.
+# core to the VBL service; hdv_init to Dbmsg, hdv_boot to Protobt.
 PORTED_SPANS = {PROBE: PROBE_SPAN, FLOPRD: (FLOPRD, FLOPWR), FLOPWR: (FLOPWR, FLOPFMT), FLOPFMT: (FLOPFMT, FLOPVER),
-                FLOPVER: (FLOPVER, CONSTANTS["ROM_FLOPPY_VBL"])}
+                FLOPVER: (FLOPVER, CONSTANTS["ROM_FLOPPY_VBL"]),
+                HDV_INIT: (HDV_INIT, CONSTANTS["ROM_FLOPPY_DBMSG"]), HDV_BOOT: (HDV_BOOT, CONSTANTS["ROM_FLOPPY_PROTOBT"])}
+# THE ROM'S `sum_words`, which hdv_boot calls and ours ports inside it (R-UD-12): no jump laid there (the ROM's Protobt
+# still calls it), so it is ROM text ours could still run — priced as the ROM's own where it does (`ROM_TEXT_STILL_RUN`).
+SUM_WORDS = (CONSTANTS["ROM_FLOPPY_SUM_WORDS"], CONSTANTS["ROM_FLOPPY_GETIWORD"])
+UPPER_DRIVER_TEXT = (PORTED_SPANS[HDV_INIT], PORTED_SPANS[HDV_BOOT], SUM_WORDS)
+# THE ROM'S DRIVER TEXT OURS PORTS, all of it: what a price reads as the ROM's own (`the_rom_s`, `boot_late.priced`,
+# `boot_chain.replaced_calls`).
+ROM_DRIVER_TEXT = (LOWER_DRIVER, *UPPER_DRIVER_TEXT)
 PRIMITIVES = (CONSTANTS["ROM_FLOPPY_PRIMITIVES"], CONSTANTS["ROM_FLOPPY_LOWER_END"])
 STUB_BYTES = CONSTANTS["FLOPPY_ENTRY_JUMP_BYTES"]
 # THE ROM'S TEXT OUR SHORE MUST NEVER RUN: each ported routine's own text past the jump laid over its first instruction,
@@ -75,16 +90,16 @@ NEVER_RUN = (*(tuple((entry + STUB_BYTES, PORTED_SPANS[entry][1]) for entry in s
 # ours replaces (`boot_late.priced`, `boot_chain.priced`).
 def _without_the_jumps(span):
     lo, hi, kept = *span, []
-    for entry in sorted(PORTED):
+    for entry in sorted(entry for entry in PORTED if span[0] <= entry < span[1]):
         kept.append((lo, entry))
         lo = entry + STUB_BYTES
     return tuple((one, other) for one, other in (*kept, (lo, hi)) if one < other)
 
 
-ROM_TEXT_STILL_RUN = _without_the_jumps(LOWER_DRIVER)
+ROM_TEXT_STILL_RUN = (*_without_the_jumps(LOWER_DRIVER), SUM_WORDS)
 
-LABEL = ("THE FLOPPY'S LOWER DRIVER, OURS (R-P4-2 \"Jump at ROM entries\"): a 6-byte `jmp` laid at each ported ROM entry, "
-         "our body over the VDI's GDP text [$fcc400, $fcd000)")
+LABEL = ("THE FLOPPY DRIVER, OURS (R-P4-2 \"Jump at ROM entries\"; its upper half R-UD-3): a 6-byte `jmp` laid at each "
+         "ported ROM entry, our body over the VDI's text [$fcc400, $fcdc00)")
 STAGED_LABEL = ("A STAGED CALL — A LABELLED STAGING (ruling R-P4-1 \"Yes, staged calls\"): B6's machine at its Floprd "
                 "arrival, the call's arguments LAID on its stack and its entry the one named, a WRITABLE copy of the "
                 "capture's blank disk in each shore's drive A:")
@@ -104,7 +119,17 @@ def product():
     assert min(symbols[name] for name in PORTED.values()) >= base, f"{elf}: an entry lies below FLOPPY_LAID_AT"
     assert base + len(code) <= CONSTANTS["FLOPPY_LAID_LIMIT"], (
         f"{elf}: {len(code)} bytes from {base:#x} run past FLOPPY_LAID_LIMIT {CONSTANTS['FLOPPY_LAID_LIMIT']:#x}")
+    assert max(symbols[name] for name in LOWER_PORTED.values()) < min(symbols[name] for name in UPPER_PORTED.values()), (
+        f"{elf}: the upper driver is not linked after the lower one")
     return Product(base, code, symbols, elf)
+
+
+def upper_spans():
+    """Where OUR UPPER DRIVER runs: its text (linked last, from its first entry to the body's end) and the jump at each of
+    its entries — what its own column reads (R-UD-6)."""
+    body = product()
+    first = min(body.symbols[name] for name in UPPER_PORTED.values())
+    return ((first, body.base + len(body.code)), *((entry, entry + STUB_BYTES) for entry in sorted(UPPER_PORTED)))
 
 
 def stub(entry, symbols=None):
@@ -126,12 +151,14 @@ def our_spans(laid=None):
 
 
 # ---- THE ARRIVALS: B6's ROM run, stopped at each call of a ported entry ---------------------------------------------------
-Arrival = namedtuple("Arrival", "machine carry returns_to drive_arm gpip writable protected", defaults=(False, False))
+Arrival = namedtuple("Arrival", "machine carry returns_to drive_arm gpip writable protected boot_sector",
+                     defaults=(False, False, None))
 Arrival.__doc__ = """One call of a ported entry as the ROM's own B6 run makes it — or as a case stages it there (R-P4-1): the
 `machine` standing at the entry, the `carry` (port A, the chip) the run hands it, the address it `returns_to` (the long at
 its SP), the `drive_arm` and the `gpip` byte its run declares; `writable`: each shore lent its OWN WRITABLE COPY of the
 drives' disks (a staged call's; R-P4-1), else the capture's disk read-only; `protected`: drive A:'s disk declared
-write-protected (R-P4-1's WP arms)."""
+write-protected (R-P4-1's WP arms); `boot_sector`: the 512 bytes drive A:'s writable copy holds as its boot sector (R-UD-7's
+executable sector)."""
 
 
 def _bays(arrival):
@@ -141,6 +168,8 @@ def _bays(arrival):
         bays = tuple(bay._replace(image=bytearray(bay.image)) if bay.image is not None else bay for bay in bays)
     if arrival.protected:
         bays = (bays[0]._replace(write_protected=True), bays[1])
+    if arrival.boot_sector is not None:
+        bays[0].image[:SECTOR_BYTES] = arrival.boot_sector
     return bays
 
 
@@ -154,13 +183,14 @@ def _call(arrival, laid=None):
     return done, tuple(None if bay.image is None else bytes(bay.image) for bay in bays)
 
 
-def rom_calls(standing, until, drive_arm, carry, gpip):
+def rom_calls(standing, until, drive_arm, carry, gpip, entries=tuple(LOWER_PORTED)):
     """THE ROM'S RUN from `standing` to `until` through the FDC model on `drive_arm` (B6's answered entries answered),
-    STOPPED AT EACH PORTED ENTRY: `((Arrival, the ROM's call Slice), ...)` — every call the run makes, each run to its
-    return and the run gone on from there."""
+    STOPPED AT EACH OF `entries` (the lower driver's by default; hdv_init's arrival lies inside hdv_boot's call, the probe's
+    inside hdv_init's, so a run asks after one level at a time): `((Arrival, the ROM's call Slice), ...)` — every call the
+    run makes, each run to its return and the run gone on from there."""
     calls = []
     while True:
-        done = boot.run(standing, {until, *PORTED} | boot_late.ANSWERED, budget=boot_late.TIMEOUT_ARM_INSNS,
+        done = boot.run(standing, {until, *entries} | boot_late.ANSWERED, budget=boot_late.TIMEOUT_ARM_INSNS,
                         **boot_late.floppy_declared(boot_late.drives(drive_arm), carry, gpip))
         carry = boot_late.carried(done, carry)
         if done.stop == until:
@@ -177,10 +207,10 @@ def rom_calls(standing, until, drive_arm, carry, gpip):
 
 
 @functools.cache
-def b6_calls(machine, drive_arm=boot_late.CAPTURE_DRIVES):
-    """Every call of a ported entry B6's ROM run makes on `machine` (WARM / COLD) and `drive_arm`."""
+def b6_calls(machine, drive_arm=boot_late.CAPTURE_DRIVES, entries=tuple(LOWER_PORTED)):
+    """Every call of one of `entries` B6's ROM run makes on `machine` (WARM / COLD) and `drive_arm`."""
     return rom_calls(boot_late.start_of(machine), boot_late.SPAN[1], drive_arm, boot_late.entry_carry(machine),
-                     boot_late.gpip_of(machine))
+                     boot_late.gpip_of(machine), entries)
 
 
 # THE ROWS (R-P4-3, the new kind): each call B6 makes — both drives' probes and hdv_boot's Floprd of the boot sector (none
@@ -253,6 +283,51 @@ STAGED = {
 }
 ARRIVALS.update({f"STAGED (R-P4-1): {name}": staged for name, staged in STAGED.items()})
 FLOPFMT_MAGIC = CONSTANTS["FLOPFMT_MAGIC"]
+
+# ---- THE UPPER DRIVER'S ROWS (D4 UD1; R-UD-6 "price the arrival rows on the whole call", R-UD-7 the stagings) ------------
+# hdv_boot's call — and the hdv_init call inside it, through the ROM's thunk — as B6's ROM run makes them, on COLD with each
+# drive arm and on WARM with the capture's drives; each run whole through the lower driver (ours under ours, R-UD-3).
+UpperCall = namedtuple("UpperCall", "boot drive_arm entry")
+# ...AND hdv_boot STAGED (R-UD-7, the R-P4-1 kind) from B6's COLD machine at its hdv_boot arrival on the arm named: `_bootdev`
+# laid; drive A:'s writable copy holding an EXECUTABLE boot sector (the capture's, its last word made the one that sums the
+# sector to $1234 — what Protobt's `execflag` 1 lays); drive A:'s write-protect latch laid $ff. The negative drive (bug 4)
+# stays UNPINNED BY NAME (R-UD-7).
+StagedBoot = namedtuple("StagedBoot", "drive_arm bootdev executable latch", defaults=(None, False, False))
+StagedBoot.entry = HDV_BOOT
+STAGED_BOOT_LABEL = ("AN UPPER CALL STAGED — A LABELLED STAGING (rulings R-UD-7, R-UD-15): B6's COLD machine at its hdv_boot "
+                     "arrival, `_bootdev`, drive A:'s boot sector (a writable copy) or drive A:'s write-protect latch LAID")
+LATCH_SET = 0xff                        # the VBL's `sne`: drive A: seen write-protected
+BOOT_SECTOR_CHECKSUM_AT = SECTOR_BYTES - boot.WORD_BYTES
+
+
+def executable_boot_sector():
+    """THE CAPTURE'S BOOT SECTOR MADE EXECUTABLE: its last word the one that makes its 256 big-endian words sum to
+    BOOT_EXECUTABLE_SUM (as Protobt lays it); its first word (`bra.s`, the BPB's jump) left — no staged call runs it."""
+    sector = bytearray(boot_late.the_disk()[:SECTOR_BYTES])
+    words = struct.unpack(f">{SECTOR_BYTES // boot.WORD_BYTES}H", sector)
+    rest = sum(words[:-1])
+    struct.pack_into(">H", sector, BOOT_SECTOR_CHECKSUM_AT, (addrs.BOOT_EXECUTABLE_SUM - rest) & 0xffff)
+    return bytes(sector)
+
+
+UPPER_ARRIVALS = {
+    **{f"hdv_boot, {arm}, COLD": UpperCall(boot.COLD, arm, HDV_BOOT) for arm in boot_late.DRIVE_ARMS},
+    f"hdv_boot, {boot_late.CAPTURE_DRIVES}, WARM": UpperCall(boot.WARM, boot_late.CAPTURE_DRIVES, HDV_BOOT),
+    **{f"hdv_init, {arm}, COLD": UpperCall(boot.COLD, arm, HDV_INIT) for arm in boot_late.DRIVE_ARMS},
+    f"hdv_init, {boot_late.CAPTURE_DRIVES}, WARM": UpperCall(boot.WARM, boot_late.CAPTURE_DRIVES, HDV_INIT),
+    "STAGED (R-UD-7): hdv_boot, `_bootdev` 1 (drive B:, empty: the read fails)":
+        StagedBoot(boot_late.CAPTURE_DRIVES, bootdev=1),
+    "STAGED (R-UD-7): hdv_boot, `_bootdev` 2 (no floppy: no read)": StagedBoot(boot_late.CAPTURE_DRIVES, bootdev=2),
+    "STAGED (R-UD-7): hdv_boot, an executable boot sector": StagedBoot(boot_late.CAPTURE_DRIVES, executable=True),
+    "STAGED (R-UD-7): hdv_boot, drive A: empty and its latch set (1, not 3: the ROM bug kept)":
+        StagedBoot(boot_late.A_EMPTY, latch=True),
+    # R-UD-15 "Combined staging" (the user, 2026-12-09): BUG 10 HELD — booting B: (empty: the read fails) with drive A:'s
+    # latch laid, the ROM answers off A:'s latch (1), where a driver reading the booted drive's would answer 3.
+    "STAGED (R-UD-15): hdv_boot of drive B: (`_bootdev` 1, empty), drive A:'s latch set (1 off A:'s latch: bug 10 kept)":
+        StagedBoot(boot_late.CAPTURE_DRIVES, bootdev=1, latch=True),
+}
+# EVERY ROW, the lower driver's and the upper's: what the tier-3 table prices (`priced`).
+ALL_ARRIVALS = {**ARRIVALS, **UPPER_ARRIVALS}
 STAGED_ARGUMENTS = ">IIHHHHH"                # buffer, filler, drive, sector, track, side, count — past the return
 
 
@@ -273,39 +348,96 @@ def staged_arrival(staged):
     return floprd._replace(machine=machine, writable=True, protected=staged.protected)
 
 
+def staged_boot_arrival(staged):
+    """hdv_boot STAGED (R-UD-7): B6's COLD machine at its hdv_boot arrival on `staged.drive_arm`, `_bootdev` and drive A:'s
+    latch laid where `staged` names them; drive A:'s writable copy holding an executable boot sector where it says so."""
+    hdv_boot, _called = b6_calls(boot.COLD, staged.drive_arm, (HDV_BOOT,))[0]
+    ram = bytearray(hdv_boot.machine.ram)
+    if staged.bootdev is not None:
+        struct.pack_into(">H", ram, CONSTANTS["SYSVAR_BOOTDEV"], staged.bootdev)
+    if staged.latch:
+        ram[CONSTANTS["FLOPPY_WP_LATCH"]] = LATCH_SET
+    machine = hdv_boot.machine._replace(ram=bytes(ram), label=f"{hdv_boot.machine.label}; {STAGED_BOOT_LABEL}")
+    sector = executable_boot_sector() if staged.executable else None
+    return hdv_boot._replace(machine=machine, writable=staged.executable, boot_sector=sector)
+
+
 def entry_of(name):
     """The ROM entry `name`'s call enters — read off its row, running nothing (the tier-3 table names its rows by it)."""
-    spec = ARRIVALS[name]
-    if isinstance(spec, (Staged, StagedFormat)):
+    spec = ALL_ARRIVALS[name]
+    if isinstance(spec, (Staged, StagedFormat, UpperCall, StagedBoot)):
         return spec.entry
     return FLOPRD if spec[2] == B6_FLOPRD_INDEX else PROBE
+
+
+def is_upper(name):
+    return entry_of(name) in UPPER_PORTED
 
 
 @functools.cache
 def arrival_of(name):
     """`name`'s arrival: a call B6's run makes (`Arrival`), or a staged one."""
-    spec = ARRIVALS[name]
+    spec = ALL_ARRIVALS[name]
     if isinstance(spec, (Staged, StagedFormat)):
         return staged_arrival(spec)
+    if isinstance(spec, StagedBoot):
+        return staged_boot_arrival(spec)
+    if isinstance(spec, UpperCall):
+        return b6_calls(spec.boot, spec.drive_arm, (spec.entry,))[0][0]
     machine, drive_arm, index = spec
     return b6_calls(machine, drive_arm)[index][0]
 
 
-Shore = namedtuple("Shore", "slice own images")
+# ---- THE LOWER DRIVER'S ARRIVALS INSIDE AN UPPER CALL (R-UD-1's new held surface) ------------------------------------------
+LowerArrival = namedtuple("LowerArrival", "entry sp saved")
+LowerArrival.__doc__ = """One call of the lower driver an upper call makes: the `entry`, the SP it arrives with (where its
+frames land) and the caller's registers it SAVES at $a28 (`saved`: D3-D7 / A3-A6, as they stand at the entry)."""
+SAVED_REGISTERS = ("d3", "d4", "d5", "d6", "d7", "a3", "a4", "a5", "a6")
+
+
+def lower_arrivals(arrival, laid=None):
+    """EVERY LOWER DRIVER CALL `arrival`'s upper call makes, in order (`LowerArrival`s) — read off a run of its own, stopped
+    at each lower entry and run on through it (beside the priced run: a resumed stop counts its step-off again)."""
+    bays, carry, standing, found = _bays(arrival), arrival.carry, arrival.machine, []
+    while True:
+        done = boot.run(standing, {arrival.returns_to, *LOWER_PORTED}, budget=boot_late.TIMEOUT_ARM_INSNS, laid=laid,
+                        psg_seed={addrs.PSG_PORT_A: carry.port_a}, hw_seed={addrs.MFP_GPIP: arrival.gpip},
+                        fdc=boot.Fdc(*bays, carry.chip))
+        carry = boot_late.carried(done, carry)
+        if done.stop == arrival.returns_to:
+            return tuple(found)
+        registers = done.machine.registers
+        found.append(LowerArrival(done.stop, registers["isp"], tuple(registers[name] for name in SAVED_REGISTERS)))
+        returns_to = struct.unpack_from(">I", done.machine.ram, registers["isp"])[0] & boot.BUS
+        through = boot.run(done.machine, {returns_to}, budget=boot_late.TIMEOUT_ARM_INSNS, laid=laid,
+                           psg_seed={addrs.PSG_PORT_A: carry.port_a}, hw_seed={addrs.MFP_GPIP: arrival.gpip},
+                           fdc=boot.Fdc(*bays, carry.chip))
+        standing, carry = through.machine, boot_late.carried(through, carry)
+
+
+Shore = namedtuple("Shore", "slice own images upper lower", defaults=(None, None))
+Shore.__doc__ = """One shore's call: its `Slice`, its OWN cycles (the whole call's: R-UD-6), the disks it left; for an upper
+call, the cycles of the UPPER driver alone (`upper`, the column R-UD-6 bars) and the lower driver's arrivals (`lower`)."""
+
+
+def _cycles_in(spans):
+    return sum(emu.prof_cycles(lo, hi) for lo, hi in spans)
 
 
 def the_rom_s(name):
-    """The ROM's own call at `name`'s arrival: its own cycles every cycle in its lower driver (the critical-error handler the
-    single-drive alert calls — the OS both run — in neither column)."""
+    """The ROM's own call at `name`'s arrival: its own cycles every cycle in its driver text ours ports (the
+    critical-error handler the single-drive alert calls and hdv_boot's thunk — the OS both run — in neither column)."""
     arrival = arrival_of(name)          # (made before the profile opens: B6's run to it is no part of the call)
     emu.prof_enable(True)
     emu.prof_reset()
     try:
         called, images = _call(arrival)
-        own = emu.prof_cycles(*LOWER_DRIVER)
+        own, upper = _cycles_in(ROM_DRIVER_TEXT), _cycles_in(UPPER_DRIVER_TEXT)
     finally:
         emu.prof_enable(False)
-    return Shore(called, own, images)
+    if not is_upper(name):
+        return Shore(called, own, images)
+    return Shore(called, own, images, upper, lower_arrivals(arrival))
 
 
 def ours(name, code=None):
@@ -318,7 +450,10 @@ def ours(name, code=None):
            if emu.prof_cycles(lo, hi)]
     if ran:
         raise boot.Refused(f"{name}: our call executed the ROM's driver text {'; '.join(ran)}")
-    return Shore(called, sum(emu.prof_cycles(lo, hi) for lo, hi in our_spans(laid)), images)
+    own, upper = _cycles_in(our_spans(laid)), _cycles_in(upper_spans())
+    if not is_upper(name):
+        return Shore(called, own, images)
+    return Shore(called, own, images, upper, lower_arrivals(arrival, boot.overlays(*laid)))
 
 
 # ---- WHAT IS HELD -------------------------------------------------------------------------------------------------------------
@@ -364,10 +499,15 @@ def differences(name, rom, mine):
         found.append("fdc_chip: the FDC/DMA chip the two shores left differs")
     if rom.images != mine.images:
         found.append("images: the disks the two shores left differ")
+    if rom.lower != mine.lower:
+        found.append(f"lower arrivals: the ROM's {rom.lower}, ours {mine.lower}")
     return found
 
 
-Priced = namedtuple("Priced", "the_rom_s ours own rest")
+Priced = namedtuple("Priced", "the_rom_s ours own rest upper", defaults=(None,))
+Priced.__doc__ = """A call priced: the two `Slice`s, `own` (ours, the ROM's: the whole call, R-UD-6), the `rest` both run, and
+for an upper call `upper` (ours, the ROM's): the UPPER DRIVER's own cycles, outside the lower driver's — the column the bar
+holds too (R-UD-6)."""
 
 
 def priced(name):
@@ -381,4 +521,5 @@ def priced(name):
     assert not found, f"{name}: ours differs from the ROM's — {'; '.join(found)}"
     rest = (mine.slice.cycles - mine.own, rom.slice.cycles - rom.own)
     assert rest[0] == rest[1], f"{name}: beside its own, ours spent {rest[0]} cycles, the ROM's {rest[1]}"
-    return Priced(rom.slice, mine.slice, (mine.own, rom.own), rest[0])
+    upper = (mine.upper, rom.upper) if is_upper(name) else None
+    return Priced(rom.slice, mine.slice, (mine.own, rom.own), rest[0], upper)

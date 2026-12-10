@@ -2337,6 +2337,18 @@ exception to R-P4-2). No boot run takes a VBL (D3), and `isr.S`'s VBL calls ours
 
 **The whole lower driver `[$fc173a, $fc1f08)` now has a shipped implementation of ours.**
 
+**The upper driver (D4 UD1).** hdv_init (`$fc0f44`) and hdv_boot (`$fc1560`) are C in `src/boot/floppy/upper.c`,
+linked LAST into the floppy product (the lower driver's addresses do not move) and reached by the same 6-byte `jmp`
+laid at each ROM entry (R-UD-3). THE FORM (R-UD-14, "Accept the form": a C function is itself the ROM entry, with
+inline link/unlk/movem/exit asm reproducing the ROM's frame and `-Wframe-larger-than=0` as the guard — for UD1 and
+the later slices): no `.S` glue; `upper.c` is its own object under its own flags — D1-D7 / A1-A6 fixed, no spill
+allowed (the C never moves SP). The form holds at -O2 only: -Os outlines the exit and spills, and the guard refuses
+it. hdv_boot carries `sum_words` inline (R-UD-12); the thunk `$fc0c2e` stays the ROM's. Each call is held at its
+arrival (`test/test_boot_floppy_upper.py`) on every register (no scratch named), the lower driver's arrivals (SP and
+the `$a28` registers) and the R-UD-7 / R-UD-15 stagings (bug 10 pinned by a held surface), and priced twice — the
+whole call and the upper driver's own cycles, each under 1.10 (R-UD-6, tier3's `upper_own_within_bar`). The laid
+span is `[$fcc400, $fcdc00)` (R-UD-2).
+
 ## Writing a case
 
 ```python

@@ -15,7 +15,8 @@ B: connected and empty (the capture's), or one of three arms (`DRIVE_ARMS`); PSG
 the ROM's own runs, leg to leg (R-D4-2); GPIP's other bits B5's arm's, its bit 5 the model's; the model's ORDERED LEDGER
 and the chip it leaves held exactly between the shores (R-D4-3). The orchestrator's standing calls: GEMDOS's init and its
 Dsetdrv stay the ROM's on both shores (OS both run); so do the cartridge's hooks (D2: the port reads 0) and the floppy
-driver's hdv_boot / hdv_init (the F-upper driver, unported) and its lower driver, each called in place.
+driver — its hdv_boot / hdv_init and its lower driver, each called in place — but where `our_side(..., floppy=True)` lays
+ours (D4 P4, UD1).
 
 THE ANSWERS, AT TWO ENTRIES, ON BOTH SHORES ALIKE (`answered`), each value pinned to the ROM's text or to the capture
 (the ROM's own run on Hatari), each counted in the run's ANSWER LEDGER with what it was asked:
@@ -515,15 +516,15 @@ slice's and its ported callees') and `rest` (each run's other cycles: the ROM's 
 
 def priced(machine, floppy=False):
     """`machine`'s slice PRICED: both shores run, every held surface equal (refused by name otherwise). With `floppy`
-    (R-P4-3: our lower floppy driver laid too) the ROM's own takes the driver's text it runs BEYOND what ours still runs
-    of it (none since P4b: the probes and Floprd are ours; Flopwr's and Flopfmt's until P4c), read off each plain run's
-    profile — the calls ours replaces.
+    (R-P4-3: our floppy driver laid too) the ROM's own takes the driver's text it runs BEYOND what ours still runs
+    of it (none since P4b: the probes and Floprd are ours; since UD1 hdv_boot and hdv_init too, with the `sum_words` hdv_boot
+    calls), read off each plain run's profile — the calls ours replaces.
     WHAT IT DEPENDS ON (review RP4a's N6): our C never runs the ROM's driver text on its own behalf — such cycles would
     leave our column for the ROM's discount unseen. Every ported entry has arrival rows holding the WHOLE call in our
     spans (`boot_floppy.priced`: own == the call's cycles)."""
     import boot_floppy                  # (it imports this module)
     if floppy:
-        rom = _run(start_of(machine), SPAN[1], None, (*THE_ROM_S_SPANS, boot_floppy.LOWER_DRIVER), (), drives(),
+        rom = _run(start_of(machine), SPAN[1], None, (*THE_ROM_S_SPANS, *boot_floppy.ROM_DRIVER_TEXT), (), drives(),
                    entry_carry(machine), gpip_of(machine))[0]
         ours = our_side(machine, floppy=True, also=boot_floppy.ROM_TEXT_STILL_RUN)      # ONE run: both sums
         rom = rom._replace(own=rom.own - ours.also)

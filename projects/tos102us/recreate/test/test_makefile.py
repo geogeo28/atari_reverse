@@ -475,6 +475,10 @@ def test_the_table_and_the_suites_have_the_floppy_driver_and_its_rule_makes_the_
     assert fixed and fixed.group(1).split() == ["d1", "d2", "d6", "d7", "a1", "a2", "a5", "a6"]
     assert used and used.group(1).split() == ["d3", "d4", "d5", "a3", "a4"]
     assert "-fno-function-cse" in flags and "--param=min-pagesize=0" in flags
+    upper = variables["BOOTFLOPPY_UPPER_CFLAGS"]      # (D4 UD1: every register the ROM's upper driver keeps fixed; no spill)
+    fixed = re.search(r"\$\(foreach register,([a-z0-9 ]+),-ffixed-\$\(register\)\)", upper)
+    assert fixed and fixed.group(1).split() == ["d1", "d2", "d3", "d4", "d5", "d6", "d7", "a1", "a2", "a3", "a4", "a5", "a6"]
+    assert "-Wframe-larger-than=0" in upper and "src/boot/floppy/upper.c" in variables["BOOTFLOPPY_UPPER_SRC"]
     line = "$(BOOTLATE_BIN) $(BOOTFLOPPY_BIN)"
     assert makefile.count(line) == 1
     assert BOOTFLOPPY not in rules_of([makefile.replace(line, "$(BOOTLATE_BIN)"), kit])[TABLE][0]

@@ -62,6 +62,11 @@ PROBE_NAMES = tuple(name for name in NAMES if name.startswith("the probe"))
 READ_NAMES = tuple(name for name in NAMES if name not in PROBE_NAMES)
 
 
+LINK_A6 = 0x4e56
+HDV_INIT_LOCALS_NEGATED = -C["HDV_INIT_LOCALS"] & 0xffff
+MOVEM_L_D6_D7_PREDECREMENT = 0x48e70300
+
+
 def _rom_word(at):
     return struct.unpack_from(">H", BASE_IMAGE, at)[0]
 
@@ -122,7 +127,7 @@ def test_the_glue_s_tail_is_the_rom_s_exit_but_for_the_a5_operands():
 
 # ---- THE PRODUCT AND ITS STAGING ---------------------------------------------------------------------------------------------
 def test_the_body_lies_in_the_vdi_s_gdp_text_past_the_launch_twin_and_in_the_rom_s_fc_page():
-    """Past the launch twin's laid span, inside `[$fcc400, $fcd400)` (R-P4c-1), and in $fc0000..$fcffff — the high byte a return into our
+    """Past the launch twin's laid span, inside `[$fcc400, $fcdc00)` (R-P4c-1, R-UD-2), and in $fc0000..$fcffff — the high byte a return into our
     body leaves in a dead frame is then the ROM's own `$fc` (R-P4-5's eleven bytes hold no more)."""
     product = bf.product()
     twin = boot_launch.product(boot_launch.TWIN)
@@ -135,16 +140,24 @@ def test_the_jump_at_each_ported_entry_is_a_jmp_to_its_glue():
     for entry, symbol in bf.PORTED.items():
         assert bf.stub(entry) == struct.pack(">HI", bf.JMP_ABSOLUTE_LONG, bf.product().symbols[symbol])
         assert len(bf.stub(entry)) == bf.STUB_BYTES
-    assert bf.NEVER_RUN == ((bf.PROBE + bf.STUB_BYTES, C["ROM_FLOPPY_FLOPRD"]),
+    assert bf.NEVER_RUN == ((bf.HDV_INIT + bf.STUB_BYTES, C["ROM_FLOPPY_DBMSG"]),
+                            (bf.HDV_BOOT + bf.STUB_BYTES, C["ROM_FLOPPY_PROTOBT"]),
+                            (bf.PROBE + bf.STUB_BYTES, C["ROM_FLOPPY_FLOPRD"]),
                             (bf.FLOPRD + bf.STUB_BYTES, C["ROM_FLOPPY_FLOPWR"]),
                             (bf.FLOPWR + bf.STUB_BYTES, C["ROM_FLOPPY_FLOPFMT"]),
                             (bf.FLOPFMT + bf.STUB_BYTES, C["ROM_FLOPPY_FLOPVER"]),
                             (bf.FLOPVER + bf.STUB_BYTES, C["ROM_FLOPPY_VBL"]),
                             (C["ROM_FLOPPY_PRIMITIVES"], C["ROM_FLOPPY_LOWER_END"]))
     entries = (bf.PROBE, bf.FLOPRD, bf.FLOPWR, bf.FLOPFMT, bf.FLOPVER, C["ROM_FLOPPY_LOWER_END"])
-    assert bf.ROM_TEXT_STILL_RUN == tuple((one + bf.STUB_BYTES, other) for one, other in zip(entries, entries[1:]))
-    for entry in bf.PORTED:         # each jump replaces the ROM's first instructions: the probe's `lea`; the readers' and
-        if entry == bf.PROBE:       # Flopwr's `bsr.w $fc1ebe / moveq #err,d0`; Flopfmt's first six bytes of its `cmpi.l`
+    assert bf.ROM_TEXT_STILL_RUN == (*((one + bf.STUB_BYTES, other) for one, other in zip(entries, entries[1:])),
+                                     bf.SUM_WORDS)     # (`sum_words` $fc16e4..$fc1714: Protobt still calls it)
+    assert bf.SUM_WORDS == (C["ROM_FLOPPY_SUM_WORDS"], C["ROM_FLOPPY_GETIWORD"])
+    for entry in bf.PORTED:         # each jump replaces the ROM's first instructions: the upper's `link a6` (hdv_boot's
+        if entry == bf.HDV_INIT:    # and the first word of its `movem.l d6-d7,-(sp)`: no ROM branch reaches `$fc1564`);
+            assert _rom_long(entry) == LINK_A6 << 16 | HDV_INIT_LOCALS_NEGATED       # the probe's `lea`; the readers' and
+        elif entry == bf.HDV_BOOT:  # Flopwr's `bsr.w $fc1ebe / moveq #err,d0`; Flopfmt's first six bytes of its `cmpi.l`
+            assert _rom_long(entry) == LINK_A6 << 16 and _rom_long(entry + 4) == MOVEM_L_D6_D7_PREDECREMENT
+        elif entry == bf.PROBE:
             assert _rom_word(entry) == LEA_ABSOLUTE_LONG_A1
         elif entry == bf.FLOPFMT:   # ...(8 bytes: the jump splits it — no ROM branch reaches past $fc1916, the closed scan)
             assert _rom_word(entry) == CMPI_L_D16_SP and _rom_long(entry + 2) == C["FLOPFMT_MAGIC"]
@@ -385,7 +398,7 @@ def test_every_call_is_priced_and_pinned():
 def test_the_table_prices_every_call_on_each_shore_s_whole_call_under_the_bar():
     """R-P4-3's new row kind in the table: one row a call, its costs the call's, the verdict ok."""
     tier3 = harness.bench_tier3()
-    rows = [row for row in tier3.ROWS if tier3.is_a_boot_floppy_call(row)]
+    rows = [row for row in tier3.ROWS if tier3.is_a_boot_floppy_call(row) and not bf.is_upper(row.registered)]
     assert [row.registered for row in rows] == list(bf.ARRIVALS) == list(OWN)
     bench = tier3.RomBench()
     for row in rows:

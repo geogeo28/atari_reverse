@@ -99,6 +99,9 @@ ROM_ADDRESSES_AS_DATA = {
     # The lower floppy driver's glue (D4 P4b, `src/boot/floppy/floppy_entry.S`): the single-drive alert calls the
     # critical-error handler through the BIOS's own `move.l etv_critic,-(sp) / rts` ($fc07e8), in place.
     "floppy_entry.S": {"ROM_FLOPPY_CRITICAL_CALL": CODE},
+    # The upper floppy driver (D4 UD1, `src/boot/floppy/upper.c`): the lower driver's entries it calls (R-UD-3: ours
+    # under the jumps laid there) and hdv_boot's thunk to hdv_init through `hdv_init` (R-UD-12), in place.
+    "upper.c": {"ROM_FLOPPY_PROBE": CODE, "ROM_FLOPPY_FLOPRD": CODE, "ROM_HDV_INIT_THUNK": CODE},
 }
 
 
@@ -131,4 +134,4 @@ def test_the_scope_is_the_boot_s_sources_and_headers():
     assert sorted(BOOT_LAUNCH.scanned()) == [*headers, "launch.S", "launch.c", "launch_entry.S"]
     assert sorted(BOOT_DISPLAY.scanned()) == [*headers, "display.c"]
     assert sorted(BOOT_LATE.scanned()) == [*headers, "late.c"]
-    assert sorted(BOOT_FLOPPY.scanned()) == [*headers, "floppy.c", "floppy_entry.S"]
+    assert sorted(BOOT_FLOPPY.scanned()) == [*headers, "floppy.c", "floppy_entry.S", "upper.c"]

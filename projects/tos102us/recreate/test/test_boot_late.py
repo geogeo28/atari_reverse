@@ -623,7 +623,7 @@ def test_with_our_driver_every_drive_arm_is_held_equal(floppy_arm_pair):
 @pytest.mark.parametrize("machine", bl.MACHINES)
 def test_with_our_driver_the_slice_is_priced_on_each_shore_s_own_cycles(machine):
     """THE PRICE IN PLACE: ours the late slice's and our driver's every cycle; the ROM's its slice's and five routines', and
-    its whole lower driver LESS what ours still runs of it (Floprd, the ROM's on both) — each read off its plain run (a
+    the driver text ours ports (since UD1 hdv_init and hdv_boot too) LESS what ours still runs of it — each read off its plain run (a
     call priced alone at its arrival measures 40 cycles more than in place, on both shores alike: the resumed arrival's
     step-off). The rest beside them held equal (`bl.priced`)."""
     priced = bl.priced(machine, floppy=True)
@@ -631,8 +631,8 @@ def test_with_our_driver_the_slice_is_priced_on_each_shore_s_own_cycles(machine)
 
 
 # ours, the ROM's: OWN_CYCLES + the driver's calls in place — the two probes and, since P4b, hdv_boot's Floprd (ours
-# 30,780, the ROM's 31,152).
-OWN_CYCLES_WITH_OUR_DRIVER = (146_702, 167_698)
+# 30,780, the ROM's 31,152); since UD1 hdv_boot and hdv_init's own (ours 17,044, the ROM's 25,536 with its `sum_words`).
+OWN_CYCLES_WITH_OUR_DRIVER = (163_746, 193_234)
 
 
 def test_with_our_driver_the_end_surface_is_still_the_capture_but_d1():
@@ -643,7 +643,7 @@ def test_with_our_driver_the_end_surface_is_still_the_capture_but_d1():
 
 def test_with_our_driver_a_run_that_enters_the_rom_s_ported_driver_text_is_refused_by_name():
     import boot_floppy
-    lo, hi = boot_floppy.NEVER_RUN[0]
+    lo, hi = next(span for span in boot_floppy.NEVER_RUN if span[0] == boot_floppy.PROBE + boot_floppy.STUB_BYTES)
     jump_in = struct.pack(">HIHI", JSR_ABSOLUTE_LONG, lo, JMP_ABSOLUTE_LONG, bl.SPAN[1])
     with pytest.raises(boot.Refused, match=rf"the run executed \[{lo:#x}, {hi:#x}\)"):
         bl.our_side(boot.COLD, code=jump_in, floppy=True)

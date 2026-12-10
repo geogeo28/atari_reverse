@@ -524,10 +524,25 @@ BOOTFLOPPY_LAID_AT := $(call laid_at,FLOPPY_LAID_AT,include/boot/floppy.h)
 ifeq ($(BOOTFLOPPY_LAID_AT),)
 $(error include/boot/floppy.h defines no FLOPPY_LAID_AT — the floppy driver's link address is read from there and nowhere else)
 endif
+# ...AND THE UPPER DRIVER (D4 UD1, `upper.c`), its own object under its own flags, LINKED LAST (the lower driver's every
+# address stays where R-P4-5's and R-P5a-1's dead frames hold its returns): D1-D7 / A1-A6 FIXED — D2 / A2 flow through,
+# D1 and A1 too (the lower driver's leftovers, which the ROM's upper never writes: an executable boot sector's code is
+# entered with D1, and B6's end holds A1), D3-D5 / A3-A5 stay the caller's at every lower call, D6 / D7 / A6 are the
+# ROM's frame's — so GCC saves no register, and
+# `-Wframe-larger-than=0` refuses a spill: the C never moves SP, which its ENTER idiom sets to the ROM's (`upper.c`).
+BOOTFLOPPY_UPPER_SRC    := src/boot/floppy/upper.c
+BOOTFLOPPY_UPPER_OBJ    := $(BOOTFLOPPY_DIR)/upper.o
+BOOTFLOPPY_UPPER_CFLAGS := $(BENCH_CFLAGS) $(foreach register,d1 d2 d3 d4 d5 d6 d7 a1 a2 a3 a4 a5 a6,-ffixed-$(register)) \
+                           -Wframe-larger-than=0 --param=min-pagesize=0
 
-$(BOOTFLOPPY_ELF): $(BOOTFLOPPY_SRC) $(PROJECT_HEADERS) atari/target.mk $(PROJECT_MAKEFILE)
+$(BOOTFLOPPY_UPPER_OBJ): $(BOOTFLOPPY_UPPER_SRC) $(PROJECT_HEADERS) atari/target.mk $(PROJECT_MAKEFILE)
 	@mkdir -p $(BOOTFLOPPY_DIR)
-	m68k-elf-gcc $(BOOTFLOPPY_CFLAGS) -Wl,--build-id=none -Wl,-e0 -Wl,-Ttext=$(BOOTFLOPPY_LAID_AT) $(BOOTFLOPPY_SRC) -o $@
+	m68k-elf-gcc $(BOOTFLOPPY_UPPER_CFLAGS) -c $(BOOTFLOPPY_UPPER_SRC) -o $@
+
+$(BOOTFLOPPY_ELF): $(BOOTFLOPPY_SRC) $(BOOTFLOPPY_UPPER_OBJ) $(PROJECT_HEADERS) atari/target.mk $(PROJECT_MAKEFILE)
+	@mkdir -p $(BOOTFLOPPY_DIR)
+	m68k-elf-gcc $(BOOTFLOPPY_CFLAGS) -Wl,--build-id=none -Wl,-e0 -Wl,-Ttext=$(BOOTFLOPPY_LAID_AT) $(BOOTFLOPPY_SRC) \
+	    $(BOOTFLOPPY_UPPER_OBJ) -o $@
 
 $(BOOTFLOPPY_BIN): $(BOOTFLOPPY_ELF)
 	m68k-elf-objcopy -O binary $(BOOTFLOPPY_ELF) $(BOOTFLOPPY_BIN)

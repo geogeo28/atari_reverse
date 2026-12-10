@@ -270,12 +270,13 @@ def spans():
         "the ROM's B5": (boot_display.SPAN,),
         "the ROM's B6": boot_late.THE_ROM_S_SPANS,
         "the ROM's B4": boot_launch.THE_ROM_S_SPANS,
-        # THE LOWER FLOPPY DRIVER (D4 P4): the ROM's text of each routine ours ports, past the jump laid over its first
-        # instruction (no run of ours may spend a cycle there); the ROM's whole driver, and the text of it ours still
-        # runs (Floprd's, the ROM's on both shores) — B6's price takes the difference of the two as the ROM's own.
+        # THE FLOPPY DRIVER (D4 P4, UD1): the ROM's text of each routine ours ports, past the jump laid over its first
+        # instruction (no run of ours may spend a cycle there); the ROM's driver text ours ports (the lower driver whole,
+        # hdv_init, hdv_boot and its `sum_words`), and the text of it ours still runs (none in a boot: `sum_words`'
+        # other caller, Protobt, is no boot's) — B6's and B4's price takes the difference of the two as the ROM's own.
         "the ROM's ported floppy text": boot_floppy.NEVER_RUN,
-        "the ROM's lower driver": (boot_floppy.LOWER_DRIVER,),
-        "the ROM's lower driver ours still runs": boot_floppy.ROM_TEXT_STILL_RUN,
+        "the ROM's floppy driver": boot_floppy.ROM_DRIVER_TEXT,
+        "the ROM's floppy driver ours still runs": boot_floppy.ROM_TEXT_STILL_RUN,
         # THE LINKED HANDLERS AND THEIR ROM COUNTERPARTS: the trap dispatcher (ours `trap.S`, the ROM's up to its table)
         # and the HBL (`isr.S`'s, byte for byte the ROM's, which the VBL's entry follows).
         "our trap.S": ((trap_lo, trap_hi),),
@@ -528,14 +529,14 @@ FLOPPY_STEPS = (B6, B4)                 # the steps that run our lower floppy dr
 
 
 def replaced_calls(rom_step, our_step):
-    """THE ROM'S OWN CYCLES IN THE DRIVER CALLS OURS REPLACES (B6's and B4's; 0 in any other step): the ROM's whole lower
-    driver on its shore less the driver text ours still runs (none since P4d: no boot run takes the VBL) — read off each
-    plain run.
+    """THE ROM'S OWN CYCLES IN THE DRIVER CALLS OURS REPLACES (B6's and B4's; 0 in any other step): the ROM's driver text
+    ours ports (its whole lower driver; since UD1 hdv_init, hdv_boot and its `sum_words`) on its shore less the driver
+    text ours still runs (none since P4d: no boot run takes the VBL) — read off each plain run.
     It depends on our driver never running the ROM's driver text on its own behalf: every ported entry's arrival rows hold
     the whole call in our spans (`boot_floppy.priced`, review RP4a's N6)."""
     if rom_step.name not in FLOPPY_STEPS:
         return 0
-    return rom_step.spent["the ROM's lower driver"] - our_step.spent["the ROM's lower driver ours still runs"]
+    return rom_step.spent["the ROM's floppy driver"] - our_step.spent["the ROM's floppy driver ours still runs"]
 
 
 # EVERY ROM SPAN THE BOOT PORTS, whichever step's: the head, B2 (with `$fc0eba`), B3's stretch and `$fc2408`, B5, B6 (with
