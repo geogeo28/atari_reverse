@@ -209,6 +209,42 @@
 #define HDV_BOOT_UNREADABLE       3
 #define HDV_BOOT_NOT_EXECUTABLE   4
 
+/* ==== ...AND (D4 UD2) GETBPB, MEDIACH AND THE LITTLE-ENDIAN WORD READ (`upper.c`) ===================================== */
+/* ---- the ROM's text: Getbpb to Mediach, Mediach to checkmedia; getiword to the probe (`ROM_HDV_BPB`, `ROM_HDV_MEDIACH`:
+ * `boot/head.h`) --------------------------------------------------------------------------------------------------------- */
+#define ROM_FLOPPY_CHECKMEDIA     0xfc11e4   /* Mediach's end: checkmedia, still the ROM's (it `bsr`s Mediach) */
+
+/* ---- the drives' BPB records ($7570 + 32 * drive): GEMDOS's BPB (`gemdos/fs.h`'s BPB_*: words 0..14, BPB_BFLAGS never
+ * written) and the driver's own geometry after it ------------------------------------------------------------------------ */
+#define DRIVE_BPB_RECORDS         0x7570
+#define DRIVE_BPB_SHIFT           5          /* `asl.w #5`: 32 bytes a record */
+#define DRIVE_BPB_TRACKS          18         /* word: the tracks, nsects / (sides x spt) (`divs.w 22(a5)`) */
+#define DRIVE_BPB_SIDES           20         /* word */
+#define DRIVE_BPB_CYLINDER        22         /* word: sides * sectors a track (`muls.w`) */
+#define DRIVE_BPB_SPT             24         /* word: sectors a track */
+#define DRIVE_BPB_HIDDEN          26         /* word */
+#define DRIVE_BPB_SERIAL          28         /* 3 bytes: the boot sector's serial (`BOOT_SERIAL_AT`) */
+
+/* ---- the boot sector's BPB fields Getbpb reads (offsets in it, little-endian words but the one byte) ------------------ */
+#define BOOT_BPS_AT               11         /* bytes a sector */
+#define BOOT_SPC_AT               13         /* byte: sectors a cluster */
+#define BOOT_NDIRS_AT             17         /* root directory entries */
+#define BOOT_NSECTS_AT            19         /* sectors on the disk */
+#define BOOT_SPF_AT               22         /* sectors a FAT */
+#define BOOT_SPT_AT               24         /* sectors a track */
+#define BOOT_NSIDES_AT            26
+#define BOOT_NHID_AT              28
+#define DIRENT_SHIFT              5          /* `asl.w #5`: 32 bytes a directory entry */
+#define BPB_FAT_COPY_AFTER        1          /* fatrec = fsiz + 1: ONE reserved sector, TWO FATs assumed (a ROM bug, kept) */
+
+/* ---- Getbpb's frame (`link a6,#-12 / movem.l d5-d7/a4-a5,-(sp)`): D5's slot (never restored) each call's last argument */
+#define GETBPB_LOCALS             12
+#define GETBPB_ANSWER_SLOT        (-12)      /* long: Floprd's answer, then the critical handler's */
+#define ROM_ARGUMENT              8          /* `8(a6)`: an entry's first argument (the drive), its `link`'s return above */
+#define CRITICAL_RETRY            0x10000    /* the critical handler's "retry" (`cmp.l #$10000,d0`) */
+#define GETIWORD_LOCALS           4          /* getiword's `link a6,#-4` */
+#define MEDIACH_UNKNOWN_DRIVE     (-15)      /* `moveq #-15,d0`: E_UNDEV */
+
 #ifndef __ASSEMBLER__
 #include <stdint.h>
 

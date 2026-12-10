@@ -55,20 +55,33 @@ OUR_OWN_COST = {
               "boot AUTO runner B4, PEXEC FAILS": (53, 1962)},
 }
 ONE_PROGRAM_ROWS = tuple(name for name, each in bl.SLICES.items() if each.disk == bl.ONE_PROGRAM)
-# THE LOWER FLOPPY DRIVER'S CYCLES IN EACH ROW (D4 P5a): `(ours, the ROM's)` — our body and its jumps against the ROM's
-# whole driver text, on either product of the launch (the driver is the same pieces beside both). Priced in no column of
-# the row (ruling R-P5-4: the natural calls are no rows of their own; their cost shows in the chain rows), so PINNED here,
-# exactly: two, three, five or four one-sector Floprds a row (the boot sector's log-in, the FAT, the root, a program).
-FLOPRDS = {2: (24652, 24576), 3: (36978, 36864), 4: (49304, 49152), 5: (61630, 61440)}
+# THE FLOPPY DRIVER'S CYCLES IN EACH ROW (D4 P5a; UD2): `(ours, the ROM's)` — our body and its jumps against the ROM's
+# driver text ours ports (its lower driver whole; since UD2 its Getbpb, its Mediach and the `getiword` its floppy read
+# still calls), on either product of the launch (the driver is the same pieces beside both). Priced in no column of the
+# row (ruling R-P5-4: the natural calls are no rows of their own; their cost shows in the chain rows), so PINNED here,
+# exactly (measured): two, three, five or four one-sector Floprds a row (the boot sector's log-in, the FAT, the root, a
+# program), the log-in's Getbpb and each Mediach the rows' reads ask. Literal pairs, not `FLOPRDS[n]` + Getbpb + Mediach x
+# count (review RUD2a's NIT-5): past the Floprds and the log-in's Getbpb, what is left is no multiple of one Mediach's price
+# (BLANK's (592, 652) against Mediach's (362, 386)) — the rows' Mediach calls take different arms (the delay, the latch copy).
 FLOPRDS_OF = {"boot launch B4, BLANK": 2, "boot launch B4, DESKTOP.INF": 2, "boot launch B4, FILES": 3,
               "boot launch B4, ONE PROGRAM": 5, "boot launch B4, PEXEC FAILS": 4, "boot AUTO runner B4, BLANK": 2,
               "boot AUTO runner B4, NO PROGRAM": 3, "boot AUTO runner B4, ONE PROGRAM": 5,
               "boot AUTO runner B4, PEXEC FAILS": 4}
-OUR_DRIVER = {name: FLOPRDS[count] for name, count in FLOPRDS_OF.items()}
+OUR_DRIVER = {"boot launch B4, BLANK": (28340, 28550), "boot launch B4, DESKTOP.INF": (28662, 28896),
+              "boot launch B4, FILES": (41954, 42222), "boot launch B4, ONE PROGRAM": (70792, 71296),
+              "boot launch B4, PEXEC FAILS": (56534, 56932), "boot AUTO runner B4, BLANK": (28340, 28550),
+              "boot AUTO runner B4, NO PROGRAM": (41954, 42222), "boot AUTO runner B4, ONE PROGRAM": (70792, 71296),
+              "boot AUTO runner B4, PEXEC FAILS": (56534, 56932)}
 FLOPRD_COMMANDS = (0x17, 0x80, 0x13)    # each one-sector Floprd's: seek-verify, read sector, the exit's seek
 MOTOR_OFF_STATUS = (0xff8604, 0x04)    # the FDC status register read with the motor off (MR's chip)
 MOTOR_ON_STATUS = (0xff8604, 0xa4)     # ...and with B6's carried chip: the motor on, spun up (and the track-0 bit)
 OUR_FLOPRD_EXTRA_INSNS = 21             # ...and the instructions our driver's one-sector Floprd takes beyond the ROM's (measured)
+# ...and our Getbpb's and Mediach's instructions beyond the ROM's in each row (UD2; measured: fewer — the ROM's re-reads
+# of its answer slot and its `clr.w` / `move.b` pairs)
+OUR_UPPER_EXTRA_INSNS = {"boot launch B4, BLANK": -18, "boot launch B4, DESKTOP.INF": -17, "boot launch B4, FILES": -14,
+                         "boot launch B4, ONE PROGRAM": -1, "boot launch B4, PEXEC FAILS": -7,
+                         "boot AUTO runner B4, BLANK": -18, "boot AUTO runner B4, NO PROGRAM": -14,
+                         "boot AUTO runner B4, ONE PROGRAM": -1, "boot AUTO runner B4, PEXEC FAILS": -7}
 
 
 @functools.cache
@@ -271,7 +284,7 @@ def test_ours_is_the_rom_s_on_every_held_surface(name, which):
 @pytest.mark.parametrize("which", WHICH)
 @pytest.mark.parametrize("name", tuple(bl.SLICES))
 def test_our_lower_driver_s_cycles_are_pinned_exactly_and_its_calls_are_the_one_sector_floprds(name, which):
-    """D4 P5a: every row runs OUR lower floppy driver on our shore (the ROM's on its own) — its cycles pinned, and its
+    """D4 P5a, UD2: every row runs OUR floppy driver on our shore (the ROM's on its own) — its cycles pinned, and its
     calls, off the FDC model's ledger, each a one-sector Floprd (the commands `FLOPRD_COMMANDS`), as many as the pin says."""
     the_rom_s, ours = pair(name, which)
     assert (ours.driver, the_rom_s.driver) == OUR_DRIVER[name]
@@ -283,7 +296,8 @@ def test_our_lower_driver_s_cycles_are_pinned_exactly_and_its_calls_are_the_one_
 @pytest.mark.parametrize("name", tuple(bl.SLICES))
 def test_our_own_cost_is_pinned_exactly(name, which):
     the_rom_s, ours = pair(name, which)
-    beyond = ours.instructions - the_rom_s.instructions - OUR_FLOPRD_EXTRA_INSNS * FLOPRDS_OF[name]     # (D4 P5a: the driver's)
+    driver_s = OUR_FLOPRD_EXTRA_INSNS * FLOPRDS_OF[name] + OUR_UPPER_EXTRA_INSNS[name]           # (D4 P5a, UD2: the driver's)
+    beyond = ours.instructions - the_rom_s.instructions - driver_s
     assert (beyond, ours.own) == OUR_OWN_COST[which][name]
 
 

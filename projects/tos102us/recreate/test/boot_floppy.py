@@ -40,7 +40,9 @@ from harness import addrs, emu
 
 import boot
 import boot_late
+import boot_launch
 import layouts
+import staging
 import transcription
 
 RECREATE = Path(__file__).resolve().parents[1]
@@ -62,20 +64,25 @@ PROBE_SPAN = (PROBE, FLOPRD)
 # Floprd and Flopver).
 LOWER_PORTED = {PROBE: "floppy_probe_entry", FLOPRD: "floppy_floprd_entry", FLOPVER: "floppy_flopver_entry",
                 FLOPWR: "floppy_flopwr_entry", FLOPFMT: "floppy_flopfmt_entry"}
-# ...AND THE UPPER DRIVER'S (D4 UD1): hdv_init and hdv_boot, each entered at the C function itself (`upper.c`: the ROM's own
-# `link` its first instruction, so no glue).
+# ...AND THE UPPER DRIVER'S (D4 UD1, UD2): hdv_init, hdv_boot, Getbpb and Mediach, each entered at the C function itself
+# (`upper.c`: the ROM's own `link` its first instruction, so no glue).
 HDV_INIT, HDV_BOOT = CONSTANTS["ROM_HDV_INIT"], CONSTANTS["ROM_HDV_BOOT"]
-UPPER_PORTED = {HDV_INIT: "floppy_hdv_init", HDV_BOOT: "floppy_hdv_boot"}
+GETBPB, MEDIACH = CONSTANTS["ROM_HDV_BPB"], CONSTANTS["ROM_HDV_MEDIACH"]
+UPPER_PORTED = {HDV_INIT: "floppy_hdv_init", HDV_BOOT: "floppy_hdv_boot", GETBPB: "floppy_getbpb", MEDIACH: "floppy_mediach"}
 PORTED = {**LOWER_PORTED, **UPPER_PORTED}
 # ...AND EACH ONE'S OWN TEXT in the ROM: the probe to Floprd; Floprd with its error decode to Flopwr; Flopver with its verify
-# core to the VBL service; hdv_init to Dbmsg, hdv_boot to Protobt.
+# core to the VBL service; hdv_init to Dbmsg, hdv_boot to Protobt; Getbpb to Mediach, Mediach to checkmedia.
 PORTED_SPANS = {PROBE: PROBE_SPAN, FLOPRD: (FLOPRD, FLOPWR), FLOPWR: (FLOPWR, FLOPFMT), FLOPFMT: (FLOPFMT, FLOPVER),
                 FLOPVER: (FLOPVER, CONSTANTS["ROM_FLOPPY_VBL"]),
-                HDV_INIT: (HDV_INIT, CONSTANTS["ROM_FLOPPY_DBMSG"]), HDV_BOOT: (HDV_BOOT, CONSTANTS["ROM_FLOPPY_PROTOBT"])}
-# THE ROM'S `sum_words`, which hdv_boot calls and ours ports inside it (R-UD-12): no jump laid there (the ROM's Protobt
-# still calls it), so it is ROM text ours could still run — priced as the ROM's own where it does (`ROM_TEXT_STILL_RUN`).
+                HDV_INIT: (HDV_INIT, CONSTANTS["ROM_FLOPPY_DBMSG"]), HDV_BOOT: (HDV_BOOT, CONSTANTS["ROM_FLOPPY_PROTOBT"]),
+                GETBPB: (GETBPB, MEDIACH), MEDIACH: (MEDIACH, CONSTANTS["ROM_FLOPPY_CHECKMEDIA"])}
+# THE ROM'S `sum_words`, which hdv_boot calls and ours ports inside it (R-UD-12), and its `getiword`, which Getbpb calls
+# and ours ports as its own routine (UD2): no jump laid at either (the ROM's Protobt still calls the one, the ROM's floppy
+# read the other until UD3), so they are ROM text ours could still run — priced as the ROM's own where it does
+# (`ROM_TEXT_STILL_RUN`).
 SUM_WORDS = (CONSTANTS["ROM_FLOPPY_SUM_WORDS"], CONSTANTS["ROM_FLOPPY_GETIWORD"])
-UPPER_DRIVER_TEXT = (PORTED_SPANS[HDV_INIT], PORTED_SPANS[HDV_BOOT], SUM_WORDS)
+GETIWORD = (CONSTANTS["ROM_FLOPPY_GETIWORD"], PROBE)
+UPPER_DRIVER_TEXT = (*(PORTED_SPANS[entry] for entry in UPPER_PORTED), SUM_WORDS, GETIWORD)
 # THE ROM'S DRIVER TEXT OURS PORTS, all of it: what a price reads as the ROM's own (`the_rom_s`, `boot_late.priced`,
 # `boot_chain.replaced_calls`).
 ROM_DRIVER_TEXT = (LOWER_DRIVER, *UPPER_DRIVER_TEXT)
@@ -96,7 +103,7 @@ def _without_the_jumps(span):
     return tuple((one, other) for one, other in (*kept, (lo, hi)) if one < other)
 
 
-ROM_TEXT_STILL_RUN = (*_without_the_jumps(LOWER_DRIVER), SUM_WORDS)
+ROM_TEXT_STILL_RUN = (*_without_the_jumps(LOWER_DRIVER), SUM_WORDS, GETIWORD)
 
 LABEL = ("THE FLOPPY DRIVER, OURS (R-P4-2 \"Jump at ROM entries\"; its upper half R-UD-3): a 6-byte `jmp` laid at each "
          "ported ROM entry, our body over the VDI's text [$fcc400, $fcdc00)")
@@ -151,19 +158,23 @@ def our_spans(laid=None):
 
 
 # ---- THE ARRIVALS: B6's ROM run, stopped at each call of a ported entry ---------------------------------------------------
-Arrival = namedtuple("Arrival", "machine carry returns_to drive_arm gpip writable protected boot_sector",
-                     defaults=(False, False, None))
+Arrival = namedtuple("Arrival", "machine carry returns_to drive_arm gpip writable protected boot_sector disk",
+                     defaults=(False, False, None, None))
 Arrival.__doc__ = """One call of a ported entry as the ROM's own B6 run makes it — or as a case stages it there (R-P4-1): the
 `machine` standing at the entry, the `carry` (port A, the chip) the run hands it, the address it `returns_to` (the long at
 its SP), the `drive_arm` and the `gpip` byte its run declares; `writable`: each shore lent its OWN WRITABLE COPY of the
 drives' disks (a staged call's; R-P4-1), else the capture's disk read-only; `protected`: drive A:'s disk declared
 write-protected (R-P4-1's WP arms); `boot_sector`: the 512 bytes drive A:'s writable copy holds as its boot sector (R-UD-7's
-executable sector)."""
+executable sector, UD2's crafted ones); `disk`: B4's disk in drive A: (a B4 call's: drive B: the capture's), where
+`drive_arm` is None."""
 
 
 def _bays(arrival):
-    drives = boot_late.drives(arrival.drive_arm)
-    bays = (drives.drive_a, drives.drive_b)
+    if arrival.disk is None:
+        drives = boot_late.drives(arrival.drive_arm)
+        bays = (drives.drive_a, drives.drive_b)
+    else:
+        bays = boot_launch.bays(arrival.disk)
     if arrival.writable:
         bays = tuple(bay._replace(image=bytearray(bay.image)) if bay.image is not None else bay for bay in bays)
     if arrival.protected:
@@ -326,6 +337,108 @@ UPPER_ARRIVALS = {
     "STAGED (R-UD-15): hdv_boot of drive B: (`_bootdev` 1, empty), drive A:'s latch set (1 off A:'s latch: bug 10 kept)":
         StagedBoot(boot_late.CAPTURE_DRIVES, bootdev=1, latch=True),
 }
+
+# ---- THE UPPER DRIVER'S ROWS FROM B4 (D4 UD2: Getbpb and Mediach; R-UD-6, R-UD-7) -----------------------------------------
+# B6 calls neither: GEMDOS does, in B4's launch. GEMDOS's log-in Getbpb on each disk a pre-init capture booted with, and the
+# first Mediach (checkmedia's, under GEMDOS's first read of the blank disk: no FDC at all), as the ROM's own B4 launch makes
+# them — its machine at the entry, the disk in drive A: (lent read-only), drive B: the capture's (present, empty), the carry
+# the launch hands the call.
+B4Call = namedtuple("B4Call", "disk entry")
+B4_LOGIN = "Getbpb, the log-in, B4 {disk}"
+B4_MEDIACH = f"Mediach, checkmedia's first, B4 {boot_launch.BLANK}"
+# ...AND STAGED THERE (R-UD-7, the R-P4-1 kind), each LABELLED: Getbpb from its log-in arrival on the blank disk — the
+# boot sector a writable copy with the fields named laid (`{offset: value}`, little-endian words; the cluster size a
+# byte), the drive argument, drive A:'s write-protect latch, and a critical handler (`critical_handler`, `etv_critic`
+# pointed at it) laid where named; `trap`: the run stops at the zero-divide's handler, not at the return. Mediach from its
+# first arrival — the drive's mode byte, its latch copy, `_hz_200` (`clock`: so many ticks past the drive's stamp,
+# negative behind it) or the drive argument laid. The negative drive (bug 4) stays UNPINNED BY NAME (R-UD-7).
+StagedGetbpb = namedtuple("StagedGetbpb", "fields drive latch handler trap", defaults=((), None, False, None, False))
+StagedGetbpb.entry = GETBPB
+StagedMediach = namedtuple("StagedMediach", "mode seen clock drive", defaults=(None, False, None, None))
+StagedMediach.entry = MEDIACH
+STAGED_B4_LABEL = ("AN UPPER CALL STAGED — A LABELLED STAGING (ruling R-UD-7): B4's machine at the call's arrival, the "
+                   "boot sector's fields (a writable copy), the drive argument, a write-protect latch, a critical "
+                   "handler, the media mode, its latch copy or the clock LAID")
+ZERO_DIVIDE_VECTOR = 5 * boot.LONG_BYTES
+# ...laid in a band of the free RAM above the oracle's stack band, CLAIMED (zero at B4's arrivals: the tests) — not in the
+# Tier-3 blob's room `[$30000, $75000)`, which the ROM's shore must never read (`test_room_poison.py`).
+CRITICAL_HANDLER_BYTES = 0x28
+CRITICAL_HANDLER_AT = staging.HIGH_BANDS.claim(0xE4000, CRITICAL_HANDLER_BYTES, "test/boot_floppy.py: Getbpb's staged critical handler")
+# THE STAGED CRITICAL HANDLER (assembled and linked at CRITICAL_HANDLER_AT offline, `m68k-elf-as -m68000`): it keeps the
+# long its caller hands it (`args`: the error WORD and the drive under it — bug 12 on a held surface), answers RETRY the
+# first time it is called, then `second`, its other answer; the count it keeps after its code:
+#         move.l  4(sp),args         | 23ef 0004 <args>
+#         tst.w   count              | 4a79 <count>
+#         bne.s   second             | 660e
+#         addq.w  #1,count           | 5279 <count>
+#         move.l  #$10000,d0         | 203c 0001 0000   (CRITICAL_RETRY)
+#         rts                        | 4e75
+# second: moveq   #<answer>,d0       | 70 <answer>
+#         rts                        | 4e75
+# count:  dc.w    0
+# args:   dc.l    0
+CRITICAL_ANSWERS = {"IGNORE": 0, "an error": -1}
+CRITICAL_HANDLER_COUNT = 0x22           # the count's offset in it
+CRITICAL_HANDLER_ARGS = 0x24            # ...and the long it was handed
+
+
+def critical_handler(second):
+    """The staged critical handler's bytes: RETRY, then `CRITICAL_ANSWERS[second]`."""
+    count, args = CRITICAL_HANDLER_AT + CRITICAL_HANDLER_COUNT, CRITICAL_HANDLER_AT + CRITICAL_HANDLER_ARGS
+    return struct.pack(">HHIHIHHIHIHBbHHI", 0x23ef, boot.LONG_BYTES, args, 0x4a79, count, 0x660e, 0x5279, count, 0x203c,
+                       CONSTANTS["CRITICAL_RETRY"], 0x4e75, 0x70, CRITICAL_ANSWERS[second], 0x4e75, 0, 0)
+
+
+SPC_AT = CONSTANTS["BOOT_SPC_AT"]
+RESERVED_AT, FATS_AT = 14, 16           # the boot sector's reserved-sector count (a word) and FAT count (a byte): unread
+BYTE_FIELDS = (SPC_AT, FATS_AT)
+ONE_SIDE = 1
+# (review RUD2a's RQ-1) crafted fields the ROM's SIGNED word arithmetic reads as negative — a test of them unsigned answers
+# otherwise on a held surface — and the one `divs.w` overflow a boot sector can reach (bug 3's second half):
+NEGATIVE_BPS = 0xffff                   # bytes a sector -1: the `ble` answers 0
+SHORT_NSECTS = 1                        # fewer sectors than the data start: the cluster count's dividend negative
+NEGATIVE_NSECTS = 0x9000                # a sector count with its sign bit set: both later dividends negative
+OVERFLOWING_NSECTS = 0x8000             # -32768 sectors ...
+MINUS_ONE_SPT = 0xffff                  # ...over a cylinder of 1 side x -1: the quotient overflows, D0 left as it was
+MEDIA_CLOCK_PAST = 0x12345              # ticks past the stamp: over the delay, and a high word (1) bug 11 shows
+MEDIA_CLOCK_BEHIND = -0x10              # ...behind it: the elapsed time negative, its high word $ffff
+LOGIN_BLANK = B4_LOGIN.format(disk=boot_launch.BLANK)
+B4_ARRIVALS = {
+    **{B4_LOGIN.format(disk=disk): B4Call(disk, GETBPB) for disk in boot_launch.CAPTURED},
+    B4_MEDIACH: B4Call(boot_launch.BLANK, MEDIACH),
+    "STAGED (R-UD-7): Getbpb, 0 bytes a sector": StagedGetbpb({CONSTANTS["BOOT_BPS_AT"]: 0}),
+    "STAGED (R-UD-7): Getbpb, 0 sectors a cluster": StagedGetbpb({SPC_AT: 0}),
+    "STAGED (R-UD-7): Getbpb, 0 sectors a track (the zero divide, bug 3 kept)":
+        StagedGetbpb({CONSTANTS["BOOT_SPT_AT"]: 0}, trap=True),
+    "STAGED (R-UD-7): Getbpb, single-sided": StagedGetbpb({CONSTANTS["BOOT_NSIDES_AT"]: ONE_SIDE}),
+    "STAGED (R-UD-7): Getbpb, $ffff bytes a sector (negative: answered 0)": StagedGetbpb({CONSTANTS["BOOT_BPS_AT"]: NEGATIVE_BPS}),
+    "STAGED (R-UD-7): Getbpb, 1 sector (a negative cluster count)": StagedGetbpb({CONSTANTS["BOOT_NSECTS_AT"]: SHORT_NSECTS}),
+    "STAGED (R-UD-7): Getbpb, $9000 sectors (a negative sector count)":
+        StagedGetbpb({CONSTANTS["BOOT_NSECTS_AT"]: NEGATIVE_NSECTS}),
+    "STAGED (R-UD-7): Getbpb, $8000 sectors over a cylinder of -1 (the divs overflow, bug 3 kept)":
+        StagedGetbpb({CONSTANTS["BOOT_NSECTS_AT"]: OVERFLOWING_NSECTS, CONSTANTS["BOOT_NSIDES_AT"]: ONE_SIDE,
+                      CONSTANTS["BOOT_SPT_AT"]: MINUS_ONE_SPT}),
+    "STAGED (R-UD-7): Getbpb, 2 reserved sectors and 1 FAT (unread: bug 2 kept)": StagedGetbpb({RESERVED_AT: 2, FATS_AT: 1}),
+    "STAGED (R-UD-7): Getbpb, drive A:'s latch set": StagedGetbpb(latch=True),
+    "STAGED (R-UD-7): Getbpb of drive B: (empty), RETRY then IGNORE (bug 5 kept)": StagedGetbpb(drive=1, handler="IGNORE"),
+    "STAGED (R-UD-7): Getbpb of drive B: (empty), RETRY then an error": StagedGetbpb(drive=1, handler="an error"),
+    "STAGED (R-UD-7): Mediach, mode 2 (changed)": StagedMediach(mode=addrs.MEDIACH_CHANGED),
+    "STAGED (R-UD-7): Mediach, the latch copy set": StagedMediach(seen=True),
+    "STAGED (R-UD-7): Mediach, the clock behind the stamp (bug 11 kept)": StagedMediach(clock=MEDIA_CLOCK_BEHIND),
+    "STAGED (R-UD-7): Mediach, mode 1, the clock behind the stamp (the high word, not the mode)":
+        StagedMediach(mode=CONSTANTS["FLOPPY_MEDIA_MAYBE"], clock=MEDIA_CLOCK_BEHIND),
+    "STAGED (R-UD-7): Mediach of drive 1, B:'s latch copy alone set": StagedMediach(drive=1, seen=True),
+    **{f"STAGED (R-UD-7): Mediach, mode {mode}, the clock past the delay": StagedMediach(mode=mode, clock=MEDIA_CLOCK_PAST)
+       for mode in (0, 1, 3)},
+    "STAGED (R-UD-7): Mediach, mode $ff, the clock past the delay (sign-extended: bug 9's answer kept)":
+        StagedMediach(mode=0xff, clock=MEDIA_CLOCK_PAST),
+    "STAGED (R-UD-7): Mediach, the latch copy set, the clock past the delay": StagedMediach(seen=True, clock=MEDIA_CLOCK_PAST),
+    "STAGED (R-UD-7): Mediach of drive 2 (no such drive)": StagedMediach(drive=2),
+    "STAGED (R-UD-7): Getbpb of drive 2 (no such drive)": StagedGetbpb(drive=2),
+    "STAGED (R-UD-7): Mediach, mode 1, the clock exactly the delay past the stamp (the mode answered)":
+        StagedMediach(mode=CONSTANTS["FLOPPY_MEDIA_MAYBE"], clock=CONSTANTS["FLOPPY_MEDIA_DELAY_TICKS"]),
+}
+UPPER_ARRIVALS.update(B4_ARRIVALS)
 # EVERY ROW, the lower driver's and the upper's: what the tier-3 table prices (`priced`).
 ALL_ARRIVALS = {**ARRIVALS, **UPPER_ARRIVALS}
 STAGED_ARGUMENTS = ">IIHHHHH"                # buffer, filler, drive, sector, track, side, count — past the return
@@ -362,10 +475,72 @@ def staged_boot_arrival(staged):
     return hdv_boot._replace(machine=machine, writable=staged.executable, boot_sector=sector)
 
 
+@functools.cache
+def b4_arrival(disk, entry):
+    """THE ROM'S B4 LAUNCH on `disk`, stopped at its first arrival at `entry`: the `Arrival` — B4's machine there, the carry
+    the launch hands it, GPIP's other bits the mid-boot's, `disk` in drive A:."""
+    start = boot_launch.start_of(boot_launch.SliceOf(boot_launch.LAUNCH, disk))
+    image = boot_launch.disk(disk).image
+    launch, _elsewhere = boot_launch.run(start, image, entry, ())
+    machine = boot_launch.machine_of(launch, start)
+    returns_to = struct.unpack_from(">I", machine.ram, machine.registers["isp"])[0] & boot.BUS
+    return Arrival(machine, boot_launch.carry_of(launch), returns_to, None, boot_launch.gpip_at_the_mid_boot(),
+                   disk=bytes(image))
+
+
+def _laid_boot_sector(fields):
+    sector = bytearray(boot_launch.disk(boot_launch.BLANK).image[:SECTOR_BYTES])
+    for at, value in fields.items():
+        if at in BYTE_FIELDS:
+            sector[at] = value
+        else:
+            struct.pack_into("<H", sector, at, value)
+    return bytes(sector)
+
+
+def _staged_b4(base, ram):
+    return base.machine._replace(ram=bytes(ram), label=f"{base.machine.label}; {STAGED_B4_LABEL}")
+
+
+def staged_getbpb_arrival(staged):
+    """Getbpb STAGED (R-UD-7): its B4 log-in arrival on the blank disk, what `staged` names laid."""
+    base = b4_arrival(boot_launch.BLANK, GETBPB)
+    ram = bytearray(base.machine.ram)
+    if staged.drive is not None:
+        struct.pack_into(">H", ram, base.machine.registers["isp"] + boot.LONG_BYTES, staged.drive)
+    if staged.latch:
+        ram[CONSTANTS["FLOPPY_WP_LATCH"]] = LATCH_SET
+    if staged.handler is not None:
+        handler = critical_handler(staged.handler)
+        ram[CRITICAL_HANDLER_AT:CRITICAL_HANDLER_AT + len(handler)] = handler
+        struct.pack_into(">I", ram, CONSTANTS["SYSVAR_ETV_CRITIC"], CRITICAL_HANDLER_AT)
+    returns_to = struct.unpack_from(">I", ram, ZERO_DIVIDE_VECTOR)[0] & boot.BUS if staged.trap else base.returns_to
+    sector = _laid_boot_sector(staged.fields) if staged.fields else None
+    return base._replace(machine=_staged_b4(base, ram), returns_to=returns_to, writable=sector is not None,
+                         boot_sector=sector)
+
+
+def staged_mediach_arrival(staged):
+    """Mediach STAGED (R-UD-7): its first B4 arrival, what `staged` names laid for the drive it asks about."""
+    base = b4_arrival(boot_launch.BLANK, MEDIACH)
+    ram, sp = bytearray(base.machine.ram), base.machine.registers["isp"]
+    if staged.drive is not None:
+        struct.pack_into(">H", ram, sp + boot.LONG_BYTES, staged.drive)
+    drive = struct.unpack_from(">h", ram, sp + boot.LONG_BYTES)[0]
+    if staged.mode is not None:
+        ram[CONSTANTS["FLOPPY_MEDIA_MODE"] + drive] = staged.mode
+    if staged.seen:
+        ram[CONSTANTS["FLOPPY_WP_SEEN"] + drive] = LATCH_SET
+    if staged.clock is not None:
+        stamp = struct.unpack_from(">I", ram, CONSTANTS["FLOPPY_LAST_ACCESS"] + drive * boot.LONG_BYTES)[0]
+        struct.pack_into(">I", ram, addrs.SYSVAR_HZ_200, (stamp + staged.clock) & 0xffffffff)
+    return base._replace(machine=_staged_b4(base, ram))
+
+
 def entry_of(name):
     """The ROM entry `name`'s call enters — read off its row, running nothing (the tier-3 table names its rows by it)."""
     spec = ALL_ARRIVALS[name]
-    if isinstance(spec, (Staged, StagedFormat, UpperCall, StagedBoot)):
+    if isinstance(spec, (Staged, StagedFormat, UpperCall, StagedBoot, B4Call, StagedGetbpb, StagedMediach)):
         return spec.entry
     return FLOPRD if spec[2] == B6_FLOPRD_INDEX else PROBE
 
@@ -382,6 +557,12 @@ def arrival_of(name):
         return staged_arrival(spec)
     if isinstance(spec, StagedBoot):
         return staged_boot_arrival(spec)
+    if isinstance(spec, B4Call):
+        return b4_arrival(spec.disk, spec.entry)
+    if isinstance(spec, StagedGetbpb):
+        return staged_getbpb_arrival(spec)
+    if isinstance(spec, StagedMediach):
+        return staged_mediach_arrival(spec)
     if isinstance(spec, UpperCall):
         return b6_calls(spec.boot, spec.drive_arm, (spec.entry,))[0][0]
     machine, drive_arm, index = spec
@@ -457,27 +638,54 @@ def ours(name, code=None):
 
 
 # ---- WHAT IS HELD -------------------------------------------------------------------------------------------------------------
-def frames(entry_sp):
-    """The call's own dead frames: from the chain's floor (`boot_chain.FRAMES_APART_FROM`) to the SP it was entered at."""
+# A B4 call's own frames on GEMDOS's stack: how far under its entry SP each entry's reach (measured, every row's depth pinned
+# exactly by `test_boot_floppy_upper.py`): Getbpb through Floprd — ours 4 under the ROM's on a read (the lower driver's deeper
+# store, R-P5a-1), both as deep where a wait times out — and Mediach its own frame alone (review RUD2a's RQ-3).
+B4_CALL_FRAMES = {GETBPB: 0x50, MEDIACH: 0x10}
+TRAP_FRAME_PC = boot.WORD_BYTES         # a 68000 trap's frame: the SR, then the PC it was taken at
+
+
+def frames(entry_sp, entry=None):
+    """The call's own dead frames: from the chain's floor (`boot_chain.FRAMES_APART_FROM`) to the SP it was entered at — a
+    B6 call's; a B4 call's (`entry` named), on GEMDOS's stack under the floor, `B4_CALL_FRAMES[entry]` under its SP."""
     import boot_chain                   # (it imports this module)
+    if entry_sp < boot_chain.FRAMES_APART_FROM:
+        return entry_sp - B4_CALL_FRAMES[entry], entry_sp
     return boot_chain.FRAMES_APART_FROM, entry_sp
 
 
-def _outside(ram, span):
-    lo, hi = span
-    return ram[:lo] + bytes(hi - lo) + ram[hi:]
+def stops_at_a_trap(name):
+    spec = ALL_ARRIVALS[name]
+    return isinstance(spec, StagedGetbpb) and spec.trap
 
 
-def _stored_outside(runs, span):
-    lo, hi = span
-    return {at for start, length in runs for at in range(start, start + length) if not lo <= at < hi}
+def dead_spans(name, stop_sp):
+    """What `differences` does not hold of the megabyte: the call's own dead frames — and, for a row that STOPS AT A TRAP,
+    only those under the SP it stopped at, the frames above it live (review RUD2a's RQ-2), but the stacked PC: each
+    shore's own code address (pinned by the tests)."""
+    entry_sp = arrival_of(name).machine.registers["isp"]
+    lo, hi = frames(entry_sp, entry_of(name))
+    if not stops_at_a_trap(name):
+        return ((lo, hi),)
+    pc = stop_sp + TRAP_FRAME_PC
+    return (lo, stop_sp), (pc, pc + boot.LONG_BYTES)
+
+
+def _outside(ram, spans):
+    for lo, hi in spans:
+        ram = ram[:lo] + bytes(hi - lo) + ram[hi:]
+    return ram
+
+
+def _stored_outside(runs, spans):
+    return {at for start, length in runs for at in range(start, start + length) if not any(lo <= at < hi for lo, hi in spans)}
 
 
 def differences(name, rom, mine):
     """Every surface our call `mine` differs from the ROM's `rom` on, by name (none: held equal)."""
     found = []
     one, other = rom.slice, mine.slice
-    span = frames(arrival_of(name).machine.registers["isp"])
+    span = dead_spans(name, one.machine.registers["isp"])
     if other.stop != one.stop:
         found.append(f"stop: the ROM's {one.stop:#x}, ours {other.stop:#x}")
     theirs, yours = one.machine.registers, other.machine.registers

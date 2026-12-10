@@ -1,6 +1,7 @@
-/* THE FLOPPY'S UPPER DRIVER in C (D4 phase UD1: hdv_init and hdv_boot) — the ROM's [$fc0f44, $fc0fc0) and
- * [$fc1560, $fc15f8), each reached through a 6-byte `jmp` laid at its ROM entry (R-P4-2), so the vectors the head
- * installs ($46a, $47a) and the ROM's own thunk reach ours unchanged.
+/* THE FLOPPY'S UPPER DRIVER in C (D4 phases UD1: hdv_init and hdv_boot; UD2: Getbpb, Mediach and getiword) — the
+ * ROM's [$fc0f44, $fc0fc0), [$fc1560, $fc15f8), [$fc0fca, $fc11e4) and [$fc1714, $fc173a), each entry reached through a
+ * 6-byte `jmp` laid at its ROM entry (R-P4-2), so the vectors the head installs ($46a, $472, $47a, $47e) and the ROM's own
+ * thunk reach ours unchanged. getiword has no jump (UD2): ours is called by our Getbpb; the ROM's floprw keeps the ROM's.
  *
  *   $fc0f44  hdv_init: Mediach's delay 300 ticks, no drive counted, the one-drive letter A:; for drives 0 and 1 the
  *            media-change mode cleared, the drive PROBED (the lower driver, `$fc173a`), its answer kept at $8062[d];
@@ -46,12 +47,14 @@
  */
 /* TARGET ONLY (as `floppy.c`): off target the file is empty — the host's sweeps compile every source. */
 #ifndef RECREATE_HOST_DIFFERENTIAL
+#include <limits.h>
 #include <stdint.h>
 
 #include "addrs.h"
 #include "boot/sysvars.h"
 #include "boot/launch.h"
 #include "boot/floppy.h"
+#include "gemdos/fs.h"
 
 /* What a call into the ROM's text may leave changed that the compiler could hold: the scratch registers, the flags, memory
  * (D2's low byte too — port A's, the lower driver's select — but D2 is fixed: the compiler holds nothing there). */
@@ -211,6 +214,242 @@ uint32_t floppy_hdv_boot(void)
     if (boot_sector_sum() != BOOT_EXECUTABLE_SUM)
         return leave_hdv_boot(HDV_BOOT_NOT_EXECUTABLE);
     return leave_hdv_boot(HDV_BOOT_EXECUTABLE);
+}
+
+/* ==== D4 UD2: GETBPB, MEDIACH AND getiword ==============================================================================
+ * THE ROM'S REGISTER LOCALS, AS GLOBAL REGISTER VARIABLES. Alcyon keeps Getbpb's record in A5 (and A4), its sector and
+ * cluster sizes in D7 / D6, Mediach's mode byte in A5 — each saved by the routine's own `movem` and given back by its
+ * exit — and leaves A0 / A1 / A2 / D1 as their last values. Every one of those is HELD: D6 / D7 / A4 / A5 at the
+ * zero-divide's stop (R-UD-11 bug 3) and at Floprd's arrival ($a28), A0 / A1 / A2 / D1 at each return. All but A0 are
+ * FIXED here (the C never saves one), so GCC has D0 and A0 alone, and a local bound to a fixed register is not kept there
+ * (measured, UD2 `cg/t2.c`: "unable to find a register to spill"). A global register variable IS the register. */
+register volatile uint8_t *drive_s_entry __asm__("a5");   /* Getbpb's record; Mediach's mode byte */
+register volatile uint8_t *record_again __asm__("a4");    /* Getbpb's second copy of its record (`movea.l a5,a4`) */
+register uintptr_t table_entry __asm__("a1");             /* the last per-drive table address: the latch, the mode, the stamp;
+                                                           * getiword's word */
+register intptr_t drive_index __asm__("a2");              /* Getbpb's `movea.w 8(a6),a2`: the drive, sign-extended */
+register uint32_t leftover __asm__("d1");                 /* getiword's low byte (its low word); Mediach's stamp */
+register int16_t sector_bytes __asm__("d7");              /* Getbpb's bytes a sector; then its serial's index */
+register uint16_t cluster_sectors __asm__("d6");          /* Getbpb's sectors a cluster */
+
+/* A VALUE HELD IN THE REGISTER IT WAS GIVEN. An assignment to a global register variable leaves GCC free to keep the value
+ * in another register as well and to read THAT copy — a spill where none is free (measured, `cg/t4.c`, `cg/t5.c`) — or to
+ * fold a constant base into an addressing mode and never load the register the ROM leaves it in (A0 = $9fa: `cg/t2.c`). An
+ * empty asm that may change the value makes the register the only copy. No instruction. */
+#define IN_ITS_REGISTER(variable) __asm__ ("" : "+r"(variable))
+#define LOW_WORD_CLEARED 0xffff0000u    /* a `.w` write leaves the high word: the part that is kept */
+
+static inline int16_t drive_argument(void)
+{
+    return *(volatile int16_t *)(rom_frame + ROM_ARGUMENT);
+}
+
+/* $fc1714 — getiword: the little-endian word at the address in its argument slot. A0 and A1 that address, D1's LOW WORD its
+ * first byte (its high word left: the ROM's `ext.w` / `and.w`), D0 the word (its high word cleared — the ROM's keeps it;
+ * every caller of ours writes D0 whole before a return: unobservable), X clear (`lsl.l #8` of a byte). Entered by our
+ * Getbpb's `jsr` with the argument in the caller's slot, as the ROM's `bsr` — no jump laid at $fc1714: the ROM's floprw,
+ * the ROM's until UD3, keeps calling the ROM's own (the `sum_words` precedent, R-UD-12). Its byte reads are byte 0, byte 1,
+ * byte 0 again where the ROM's are byte 1, byte 0 (review RUD2a's NIT-1): RAM keeps no read ledger, so nothing sees it. */
+uint32_t floppy_getiword(void)
+{
+    __asm__ volatile ("link %%a6,#-%c0" : : "i"(GETIWORD_LOCALS) : "memory");                 /* ENTER */
+    register const volatile uint8_t *word __asm__("a0") = *(const volatile uint8_t *const *)(rom_frame + ROM_ARGUMENT);
+    IN_ITS_REGISTER(word);
+    table_entry = (uintptr_t)word;
+    leftover = (leftover & LOW_WORD_CLEARED) | word[0];
+    register uint32_t value __asm__("d0") = (uint32_t)word[1] << CHAR_BIT | word[0];
+    __asm__ volatile ("unlk %%a6" : "+d"(value) : : "memory");                                /* LEAVE */
+    return value;
+}
+
+/* `$fc104e` and the eight after it: getiword of the boot sector's field at `at` — the argument laid in D5's slot (where SP
+ * stands: the slot the exit's `tst.l (sp)+` reads), the `jsr`. */
+static inline uint16_t boot_field(uint32_t at)
+{
+    register uint32_t value __asm__("d0");
+
+    __asm__ volatile ("move.l %1,(%%sp)\n\t"
+                      "jsr floppy_getiword"
+                      : "=d"(value) : "i"(BOOT_DISK_BUFFER + at) : ROM_CALL_CLOBBERS);
+    return value;
+}
+
+/* `divs.w <field>,d0`: the divisor read from the record where it lies — `m68k_divs_w`'s divisor is a data register, and
+ * with D0 the only one free that spills (measured, `cg/ud2.c` v1). After the stores before it ("memory": a zero divisor
+ * traps with the record as the ROM's leaves it, R-UD-11 bug 3). */
+static inline uint32_t divided_by_field(uint32_t dividend, const volatile int16_t *divisor)
+{
+    __asm__ volatile ("divs.w %1,%0" : "+d"(dividend) : "m"(*divisor) : "cc", "memory");
+    return dividend;
+}
+
+#define RECORD_FIELD(offset) (*(volatile int16_t *)(drive_s_entry + (offset)))
+
+/* `$fc0ff2..$fc1010`: Floprd of the drive's boot sector into $16da — count 1 in D5's slot where SP stands, side and track
+ * 0, sector 1, the drive, the unread long, the buffer. A4 and A5 the record, D5-D7 the caller's ($a28). D0 its answer. */
+static inline uint32_t read_the_drive_s_boot_sector(void)
+{
+    register uint32_t answer __asm__("d0");
+
+    __asm__ volatile ("move.w #1,(%%sp)\n\t"
+                      "clr.w -(%%sp)\n\t"
+                      "clr.w -(%%sp)\n\t"
+                      "move.w #1,-(%%sp)\n\t"
+                      "move.w %c1(%%a6),-(%%sp)\n\t"
+                      "clr.l -(%%sp)\n\t"
+                      "move.l #%c2,-(%%sp)\n\t"
+                      "jsr (%c3).l\n\t"
+                      "adda.l #%c4,%%sp"
+                      : "=d"(answer)
+                      : "i"(ROM_ARGUMENT), "i"(BOOT_DISK_BUFFER), "i"(ROM_FLOPPY_FLOPRD), "i"(FLOPRD_ARGUMENT_BYTES)
+                      : ROM_CALL_CLOBBERS);
+    return answer;
+}
+
+/* `$fc1020..$fc1030`: the critical handler ($fc07e8: `etv_critic`'s) of the error — the drive in D5's slot, the error a WORD
+ * pushed under it (R-UD-11 bug 12), the `jsr`, the word dropped. D0 its answer. */
+static inline uint32_t critical_answer(uint32_t error)
+{
+    register uint32_t answer __asm__("d0") = error;
+
+    __asm__ volatile ("move.w %c1(%%a6),(%%sp)\n\t"
+                      "move.w %0,-(%%sp)\n\t"
+                      "jsr (%c2).l\n\t"
+                      "addq.l #2,%%sp"
+                      : "+d"(answer) : "i"(ROM_ARGUMENT), "i"(ROM_FLOPPY_CRITICAL_CALL) : ROM_CALL_CLOBBERS);
+    return answer;
+}
+
+/* `$fc1170`: Getbpb's exit — D5's slot tested and dropped (the flags it returns: the drive's caller's D5, the critical
+ * call's drive, or getiword's last argument), D6 / D7 / A4 / A5 the caller's, the frame gone. */
+static inline uint32_t leave_getbpb(uint32_t answer)
+{
+    register uint32_t answer_in_d0 __asm__("d0") = answer;
+
+    __asm__ volatile ("tst.l (%%sp)+\n\t"
+                      "movem.l (%%sp)+,%%d6-%%d7/%%a4-%%a5\n\t"
+                      "unlk %%a6" : "+d"(answer_in_d0) : : "cc", "memory");
+    return answer_in_d0;
+}
+
+/* `$fc111e..$fc116c`: the serial's three bytes copied (the index in D7, as the ROM's — its last `addq` the X Getbpb
+ * returns), then the drive's write-protect latch COPIED to $9fa[d] and the mode set off THE BYTE COPIED (never re-read:
+ * §2.3), A0 / A1 / A2 the ROM's at the return. */
+static inline void take_the_serial_and_the_latch(void)
+{
+    for (sector_bytes = 0; sector_bytes < BOOT_SERIAL_BYTES; ++sector_bytes)
+        drive_s_entry[DRIVE_BPB_SERIAL + sector_bytes] = ((volatile uint8_t *)BOOT_DISK_BUFFER)[BOOT_SERIAL_AT + sector_bytes];
+    drive_index = drive_argument();
+    IN_ITS_REGISTER(drive_index);
+    volatile uint8_t *latch_copy = (volatile uint8_t *)FLOPPY_WP_SEEN + drive_index;
+    IN_ITS_REGISTER(latch_copy);
+    table_entry = FLOPPY_WP_LATCH + drive_index;
+    IN_ITS_REGISTER(table_entry);
+    uint8_t latch = *(volatile uint8_t *)table_entry;
+    *latch_copy = latch;
+    table_entry = FLOPPY_MEDIA_MODE + drive_index;
+    IN_ITS_REGISTER(table_entry);
+    if (latch)          /* (two stores, as the ROM's two arms: a `sne / neg.b` would set X) */
+        *(volatile uint8_t *)table_entry = FLOPPY_MEDIA_MAYBE;
+    else
+        *(volatile uint8_t *)table_entry = MEDIACH_UNCHANGED;
+}
+
+/* $fc0fca — Getbpb (`hdv_bpb`). The record's fields in the ROM's order (the zero divide's stop holds the ones before it). */
+uint32_t floppy_getbpb(void)
+{
+    __asm__ volatile ("link %%a6,#-%c0\n\t"                                                   /* ENTER */
+                      "movem.l %%d5-%%d7/%%a4-%%a5,-(%%sp)" : : "i"(GETBPB_LOCALS) : "memory");
+    volatile int32_t *answer = (volatile int32_t *)(rom_frame + GETBPB_ANSWER_SLOT);
+
+    if (drive_argument() >= FLOPPY_DRIVES)              /* (signed: R-UD-11 bug 4) */
+        return leave_getbpb(0);
+    drive_s_entry = (volatile uint8_t *)DRIVE_BPB_RECORDS + (int16_t)(drive_argument() << DRIVE_BPB_SHIFT);
+    IN_ITS_REGISTER(drive_s_entry);
+    record_again = drive_s_entry;
+    do {                /* a failed read asks the critical handler: RETRY reads again, IGNORE (>= 0) goes on (bug 5) */
+        *answer = read_the_drive_s_boot_sector();
+        if (*answer < 0)
+            *answer = critical_answer(*answer);
+    } while (*answer == CRITICAL_RETRY);
+    if (*answer < 0)
+        return leave_getbpb(0);
+    sector_bytes = boot_field(BOOT_BPS_AT);
+    IN_ITS_REGISTER(sector_bytes);
+    if (sector_bytes <= 0)
+        return leave_getbpb(0);
+    cluster_sectors = *(volatile uint8_t *)(BOOT_DISK_BUFFER + BOOT_SPC_AT);
+    IN_ITS_REGISTER(cluster_sectors);
+    if (!cluster_sectors)
+        return leave_getbpb(0);
+    RECORD_FIELD(BPB_RECSIZ) = sector_bytes;
+    RECORD_FIELD(BPB_CLSIZ) = cluster_sectors;
+    RECORD_FIELD(BPB_FSIZ) = boot_field(BOOT_SPF_AT);
+    RECORD_FIELD(BPB_FATREC) = RECORD_FIELD(BPB_FSIZ) + BPB_FAT_COPY_AFTER;      /* (bug 2: one reserved sector, two FATs) */
+    RECORD_FIELD(BPB_CLSIZB) = RECORD_FIELD(BPB_RECSIZ) * RECORD_FIELD(BPB_CLSIZ);
+    RECORD_FIELD(BPB_RDLEN) = divided_by_field((int16_t)(boot_field(BOOT_NDIRS_AT) << DIRENT_SHIFT), &RECORD_FIELD(BPB_RECSIZ));
+    /* (the three reads in another order than the ROM's +10 +6 +8: unobservable — RAM of the drive's own record, which
+     * Getbpb alone writes, no read ledger, and the registers it leaves overwritten by the next getiword call) */
+    RECORD_FIELD(BPB_DATREC) = RECORD_FIELD(BPB_FATREC) + RECORD_FIELD(BPB_RDLEN) + RECORD_FIELD(BPB_FSIZ);
+    RECORD_FIELD(BPB_NUMCL) = divided_by_field((int16_t)(boot_field(BOOT_NSECTS_AT) - RECORD_FIELD(BPB_DATREC)),
+                                               &RECORD_FIELD(BPB_CLSIZ));
+    RECORD_FIELD(DRIVE_BPB_SIDES) = boot_field(BOOT_NSIDES_AT);
+    RECORD_FIELD(DRIVE_BPB_SPT) = boot_field(BOOT_SPT_AT);
+    RECORD_FIELD(DRIVE_BPB_CYLINDER) = RECORD_FIELD(DRIVE_BPB_SIDES) * RECORD_FIELD(DRIVE_BPB_SPT);
+    RECORD_FIELD(DRIVE_BPB_HIDDEN) = boot_field(BOOT_NHID_AT);
+    RECORD_FIELD(DRIVE_BPB_TRACKS) = divided_by_field((int16_t)boot_field(BOOT_NSECTS_AT),          /* (bug 3: unguarded) */
+                                                      &RECORD_FIELD(DRIVE_BPB_CYLINDER));
+    take_the_serial_and_the_latch();
+    return leave_getbpb((uint32_t)(uintptr_t)drive_s_entry);
+}
+
+/* `$fc11da`: Mediach's exit — D6's slot tested and dropped (the caller's D6: the flags it returns), D7 / A5 the caller's. */
+static inline uint32_t leave_mediach(uint32_t answer)
+{
+    register uint32_t answer_in_d0 __asm__("d0") = answer;
+
+    __asm__ volatile ("tst.l (%%sp)+\n\t"
+                      "movem.l (%%sp)+,%%d7/%%a5\n\t"
+                      "unlk %%a6" : "+d"(answer_in_d0) : : "cc", "memory");
+    return answer_in_d0;
+}
+
+/* $fc117a — Mediach (`hdv_mediach`; the ROM's checkmedia `bsr`s it through our jump). Its reads in the ROM's order and
+ * widths (§2.2, unpinned until D3): the mode byte, the latch copy, `_hz_200`, the stamp, the delay — `_hz_200` read before
+ * the stamp held by a compiler barrier (without it GCC reads the stamp first: `cg/t8.c`). D0's high word the elapsed time's
+ * on both word answers (R-UD-11 bug 11); the mode byte answered sign-extended (bug 9's). */
+uint32_t floppy_mediach(void)
+{
+    __asm__ volatile ("link %%a6,#0\n\t"                                                      /* ENTER */
+                      "movem.l %%d6-%%d7/%%a5,-(%%sp)" : : : "memory");
+    int16_t drive = drive_argument();
+
+    if (drive >= FLOPPY_DRIVES)                         /* (signed: bug 4) */
+        return leave_mediach(MEDIACH_UNKNOWN_DRIVE);
+    drive_s_entry = (volatile uint8_t *)(intptr_t)drive;  /* (in A5 itself: A0 is the caller's on the CHANGED arm) */
+    IN_ITS_REGISTER(drive_s_entry);
+    drive_s_entry += FLOPPY_MEDIA_MODE;
+    IN_ITS_REGISTER(drive_s_entry);
+    if (*drive_s_entry == MEDIACH_CHANGED)
+        return leave_mediach(MEDIACH_CHANGED);
+    const volatile uint8_t *seen = (const volatile uint8_t *)FLOPPY_WP_SEEN;
+    /* (the ROM's `movea.l #$9fa,a0 / tst.b (a0,d7.w)`: without the barrier GCC reads `$9fa(a0)` off the drive and loads
+     * A0 = $9fa only before the return — the same held surfaces, another instruction stream: `cg/noseen.c`, RUD2a NIT-6) */
+    IN_ITS_REGISTER(seen);
+    if (seen[drive])
+        *drive_s_entry = MEDIACH_MAYBE;
+    table_entry = (uintptr_t)((const uint32_t *)FLOPPY_LAST_ACCESS + drive);
+    uint32_t elapsed = *(volatile uint32_t *)SYSVAR_HZ_200;
+    __asm__ volatile ("" : : : "memory");
+    leftover = *(const uint32_t *)table_entry;
+    elapsed -= leftover;                                /* (`sub.l d1,d0`: the X Mediach returns) */
+    __asm__ ("" : : "a"(seen));                         /* (A0 the latch copy's table at the return, as the ROM's) */
+    if ((int32_t)elapsed < *(volatile int32_t *)FLOPPY_MEDIA_DELAY)
+        return leave_mediach(elapsed & LOW_WORD_CLEARED);
+    /* the mode byte, sign-extended, into D0's LOW WORD alone: C needs a second register for it, and D0 is the only one */
+    __asm__ ("move.b %1,%0\n\t"
+             "ext.w %0" : "+d"(elapsed) : "m"(*drive_s_entry));
+    return leave_mediach(elapsed);
 }
 
 #endif /* RECREATE_HOST_DIFFERENTIAL */

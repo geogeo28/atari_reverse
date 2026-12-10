@@ -61,6 +61,7 @@ def cold_pair():
 EVERY_JMP_INTO_THE_ROM = {"head": {}, "blob": {0xfc03b6: 1, 0xfc03e0: 1}, "display": {0xfc0452: 2, 0xfc0e1a: 1},
                           "late": {0xfc047a: 1}, "launch": {0xfc0030: 1}, "floppy": {},
                           "floppy jump 0xfc0f44": {0xfcd3d4: 1}, "floppy jump 0xfc1560": {0xfcd43c: 1},
+                          "floppy jump 0xfc0fca": {0xfcd52a: 1}, "floppy jump 0xfc117a": {0xfcd6cc: 1},
                           "floppy jump 0xfc173a": {0xfcc4b0: 1}, "floppy jump 0xfc1782": {0xfcc400: 1},
                           "floppy jump 0xfc1858": {0xfcc430: 1}, "floppy jump 0xfc1916": {0xfcc448: 1},
                           "floppy jump 0xfc1ae2": {0xfcc418: 1}}
@@ -568,16 +569,17 @@ def test_a_foreign_xbios_vector_is_still_refused(what):
 # calls, in place), the ROM's +31,152 (its own three: its whole driver, none of it run by ours, `bc.replaced_calls`). Since D4
 # P5a (R-P5-1) B4 runs our lower driver too — its two Floprds (the log-in's boot sector, the root): ours +24,652, the ROM's
 # +24,576 (its whole driver, `bc.replaced_calls`), in every chain. Since D4 UD1 B6 runs our hdv_init and hdv_boot too: ours
-# +17,044, the ROM's +25,536 (the two and the `sum_words` hdv_boot calls), in every chain.
+# +17,044, the ROM's +25,536 (the two and the `sum_words` hdv_boot calls), in every chain. Since D4 UD2 B4 runs our Getbpb
+# and Mediach too: ours +3,688, the ROM's +3,974 (the log-in's Getbpb and the reads' Mediach calls), in every chain.
 OWN = {
-    "boot chain, WARM": (2610684, 2645156),
-    "boot chain, COLD": (5528760, 5563232),
-    "boot chain, WARM, mono, ST low, blitter ABSENT": (2610744, 2645212),
-    "boot chain, WARM, colour, ST low, blitter PRESENT": (2610684, 2645156),
-    "boot chain, WARM, colour, ST medium, blitter ABSENT": (2610714, 2645182),
-    "boot chain, COLD, mono, ST low, blitter ABSENT": (5528820, 5563288),
-    "boot chain, COLD, colour, ST low, blitter PRESENT": (5528760, 5563232),
-    "boot chain, COLD, colour, ST medium, blitter ABSENT": (5528790, 5563258),
+    "boot chain, WARM": (2614372, 2649130),
+    "boot chain, COLD": (5532448, 5567206),
+    "boot chain, WARM, mono, ST low, blitter ABSENT": (2614432, 2649186),
+    "boot chain, WARM, colour, ST low, blitter PRESENT": (2614372, 2649130),
+    "boot chain, WARM, colour, ST medium, blitter ABSENT": (2614402, 2649156),
+    "boot chain, COLD, mono, ST low, blitter ABSENT": (5532508, 5567262),
+    "boot chain, COLD, colour, ST low, blitter PRESENT": (5532448, 5567206),
+    "boot chain, COLD, colour, ST medium, blitter ABSENT": (5532478, 5567232),
 }
 
 

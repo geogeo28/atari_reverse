@@ -65,6 +65,9 @@ READ_NAMES = tuple(name for name in NAMES if name not in PROBE_NAMES)
 LINK_A6 = 0x4e56
 HDV_INIT_LOCALS_NEGATED = -C["HDV_INIT_LOCALS"] & 0xffff
 MOVEM_L_D6_D7_PREDECREMENT = 0x48e70300
+MOVEM_L_PREDECREMENT = 0x48e7
+# (D4 UD2) each entry's `link a6,#-n` displacement and its `movem.l -(sp)` mask: Getbpb's d5-d7/a4-a5, Mediach's d6-d7/a5
+UPPER_FRAMES = {bf.GETBPB: (-C["GETBPB_LOCALS"] & 0xffff, 0x070c), bf.MEDIACH: (0, 0x0304)}
 
 
 def _rom_word(at):
@@ -141,6 +144,8 @@ def test_the_jump_at_each_ported_entry_is_a_jmp_to_its_glue():
         assert bf.stub(entry) == struct.pack(">HI", bf.JMP_ABSOLUTE_LONG, bf.product().symbols[symbol])
         assert len(bf.stub(entry)) == bf.STUB_BYTES
     assert bf.NEVER_RUN == ((bf.HDV_INIT + bf.STUB_BYTES, C["ROM_FLOPPY_DBMSG"]),
+                            (bf.GETBPB + bf.STUB_BYTES, bf.MEDIACH),
+                            (bf.MEDIACH + bf.STUB_BYTES, C["ROM_FLOPPY_CHECKMEDIA"]),
                             (bf.HDV_BOOT + bf.STUB_BYTES, C["ROM_FLOPPY_PROTOBT"]),
                             (bf.PROBE + bf.STUB_BYTES, C["ROM_FLOPPY_FLOPRD"]),
                             (bf.FLOPRD + bf.STUB_BYTES, C["ROM_FLOPPY_FLOPWR"]),
@@ -150,11 +155,15 @@ def test_the_jump_at_each_ported_entry_is_a_jmp_to_its_glue():
                             (C["ROM_FLOPPY_PRIMITIVES"], C["ROM_FLOPPY_LOWER_END"]))
     entries = (bf.PROBE, bf.FLOPRD, bf.FLOPWR, bf.FLOPFMT, bf.FLOPVER, C["ROM_FLOPPY_LOWER_END"])
     assert bf.ROM_TEXT_STILL_RUN == (*((one + bf.STUB_BYTES, other) for one, other in zip(entries, entries[1:])),
-                                     bf.SUM_WORDS)     # (`sum_words` $fc16e4..$fc1714: Protobt still calls it)
-    assert bf.SUM_WORDS == (C["ROM_FLOPPY_SUM_WORDS"], C["ROM_FLOPPY_GETIWORD"])
+                                     bf.SUM_WORDS, bf.GETIWORD)   # (`sum_words`: Protobt still calls it; `getiword`:
+    assert bf.SUM_WORDS == (C["ROM_FLOPPY_SUM_WORDS"], C["ROM_FLOPPY_GETIWORD"])     # the ROM's floprw until UD3)
+    assert bf.GETIWORD == (C["ROM_FLOPPY_GETIWORD"], bf.PROBE)
     for entry in bf.PORTED:         # each jump replaces the ROM's first instructions: the upper's `link a6` (hdv_boot's
         if entry == bf.HDV_INIT:    # and the first word of its `movem.l d6-d7,-(sp)`: no ROM branch reaches `$fc1564`);
             assert _rom_long(entry) == LINK_A6 << 16 | HDV_INIT_LOCALS_NEGATED       # the probe's `lea`; the readers' and
+        elif entry in UPPER_FRAMES:  # (UD2: Getbpb's and Mediach's `link a6` and their `movem.l`'s first two words)
+            assert _rom_long(entry) == LINK_A6 << 16 | UPPER_FRAMES[entry][0]
+            assert _rom_long(entry + 4) == MOVEM_L_PREDECREMENT << 16 | UPPER_FRAMES[entry][1]
         elif entry == bf.HDV_BOOT:  # Flopwr's `bsr.w $fc1ebe / moveq #err,d0`; Flopfmt's first six bytes of its `cmpi.l`
             assert _rom_long(entry) == LINK_A6 << 16 and _rom_long(entry + 4) == MOVEM_L_D6_D7_PREDECREMENT
         elif entry == bf.PROBE:

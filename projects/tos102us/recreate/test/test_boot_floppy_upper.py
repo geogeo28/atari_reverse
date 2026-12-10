@@ -1,4 +1,5 @@
-"""THE FLOPPY'S UPPER DRIVER HELD (D4 UD1, `test/boot_floppy.py`): our hdv_init `$fc0f44` and hdv_boot `$fc1560` in C,
+"""THE FLOPPY'S UPPER DRIVER HELD (D4 UD1, UD2, `test/boot_floppy.py`): our hdv_init `$fc0f44`, hdv_boot `$fc1560`, Getbpb
+`$fc0fca` and Mediach `$fc117a` in C (B6 calls the first two, B4's GEMDOS the other two),
 against the ROM's own, each call priced on the WHOLE call at its arrival (R-UD-6: the lower driver's calls inside it ours
 under ours, R-UD-3) and on the upper driver's own cycles, both under the bar. Held here: every arrival on every surface —
 EVERY register (no scratch named: R-UD-4's mask is empty), the stack above the chain's floor, every ledger, the chip,
@@ -15,6 +16,7 @@ import harness
 import boot
 import boot_floppy as bf
 import boot_late
+import layouts
 
 BAR = 1.10
 C = bf.CONSTANTS
@@ -24,6 +26,12 @@ HDV_BOOT_ARRIVAL_SP = 0x7552            # B6's `jsr (a0)` through `hdv_boot` ($f
 HDV_INIT_ARRIVAL_SP = HDV_BOOT_ARRIVAL_SP - 16   # ...hdv_boot's frame (12) and the thunk's return below it
 PROBE_ARRIVAL_SP = 0x751c               # each probe's arrival: hdv_init's frame and pushes (`B6_LAST_PROBE_FRAMES`)
 FLOPRD_ARRIVAL_SP = 0x7532              # Floprd's arrival: hdv_boot's pushes
+GETBPB_ARRIVAL_SP = 0x15de              # (UD2) GEMDOS's log-in Getbpb, through the BIOS dispatcher: on GEMDOS's stack
+MEDIACH_ARRIVAL_SP = 0x14e8             # ...and checkmedia's Mediach under its first read
+B4_FLOPRD_ARRIVAL_SP = GETBPB_ARRIVAL_SP - 56      # Getbpb's Floprd: its return (4), link (4 + 12), five saved (20), pushes (16)
+OUR_LOWER_DRIVER_DEEPER = 4             # our Floprd's path stores this much deeper than the ROM's (R-P5a-1)
+WORD_SIGN = 0x8000                      # a word's sign bit: an error word is negative
+CRITICAL_CALL_CYCLES = 278              # `$fc07e8`'s `move.l etv_critic,-(sp) / rts` and the staged handler, twice: both run
 HDV_BOOT_THUNK_CYCLES = 44              # `$fc0c2e`'s `move.l hdv_init,-(sp) / rts` arm both run (R-UD-12), in neither column
 
 STAGED_BOOTDEV_1 = "STAGED (R-UD-7): hdv_boot, `_bootdev` 1 (drive B:, empty: the read fails)"
@@ -57,6 +65,63 @@ PINS = {
     STAGED_LATCH: ((66392590, 66394240), (1114, 1246), 0xffff0001, READ),
     STAGED_B_WITH_A_S_LATCH: ((48290842, 48292154), (1160, 1300), 0xffff0001, READ),
 }
+# (UD2) Getbpb's and Mediach's rows, B4's: the log-in on each captured disk, checkmedia's first Mediach, and the stagings.
+LOGIN = bf.LOGIN_BLANK
+MEDIACH_FIRST = bf.B4_MEDIACH
+ZERO_BPS = "STAGED (R-UD-7): Getbpb, 0 bytes a sector"
+ZERO_SPC = "STAGED (R-UD-7): Getbpb, 0 sectors a cluster"
+ZERO_SPT = "STAGED (R-UD-7): Getbpb, 0 sectors a track (the zero divide, bug 3 kept)"
+SINGLE_SIDED = "STAGED (R-UD-7): Getbpb, single-sided"
+RESERVED_AND_FATS = "STAGED (R-UD-7): Getbpb, 2 reserved sectors and 1 FAT (unread: bug 2 kept)"
+GETBPB_LATCH = "STAGED (R-UD-7): Getbpb, drive A:'s latch set"
+RETRY_IGNORE = "STAGED (R-UD-7): Getbpb of drive B: (empty), RETRY then IGNORE (bug 5 kept)"
+RETRY_ERROR = "STAGED (R-UD-7): Getbpb of drive B: (empty), RETRY then an error"
+MODE_CHANGED = "STAGED (R-UD-7): Mediach, mode 2 (changed)"
+SEEN = "STAGED (R-UD-7): Mediach, the latch copy set"
+CLOCK_BEHIND = "STAGED (R-UD-7): Mediach, the clock behind the stamp (bug 11 kept)"
+MODE_PAST = "STAGED (R-UD-7): Mediach, mode {mode}, the clock past the delay"
+MODE_FF_PAST = "STAGED (R-UD-7): Mediach, mode $ff, the clock past the delay (sign-extended: bug 9's answer kept)"
+SEEN_PAST = "STAGED (R-UD-7): Mediach, the latch copy set, the clock past the delay"
+NO_SUCH_DRIVE = "STAGED (R-UD-7): Mediach of drive 2 (no such drive)"
+GETBPB_NO_SUCH_DRIVE = "STAGED (R-UD-7): Getbpb of drive 2 (no such drive)"
+CLOCK_AT_THE_DELAY = "STAGED (R-UD-7): Mediach, mode 1, the clock exactly the delay past the stamp (the mode answered)"
+NEGATIVE_BPS = "STAGED (R-UD-7): Getbpb, $ffff bytes a sector (negative: answered 0)"
+SHORT_NSECTS = "STAGED (R-UD-7): Getbpb, 1 sector (a negative cluster count)"
+NEGATIVE_NSECTS = "STAGED (R-UD-7): Getbpb, $9000 sectors (a negative sector count)"
+DIVS_OVERFLOW = "STAGED (R-UD-7): Getbpb, $8000 sectors over a cylinder of -1 (the divs overflow, bug 3 kept)"
+MODE_BEHIND = "STAGED (R-UD-7): Mediach, mode 1, the clock behind the stamp (the high word, not the mode)"
+DRIVE_1_SEEN = "STAGED (R-UD-7): Mediach of drive 1, B:'s latch copy alone set"
+LOGGED_IN = ((15410, 15610), (3084, 3322), bf.CONSTANTS["DRIVE_BPB_RECORDS"], (bf.FLOPRD,))
+CLOCK_PAST_HIGH_WORD = 0x10000          # `MEDIA_CLOCK_PAST`'s high word, kept in D0 (bug 11)
+PINS.update({
+    **{bf.B4_LOGIN.format(disk=disk): LOGGED_IN for disk in bf.boot_launch.CAPTURED},
+    MEDIACH_FIRST: ((362, 386), (362, 386), 0x0, ()),
+    ZERO_BPS: ((13034, 13028), (708, 740), 0x0, (bf.FLOPRD,)),
+    ZERO_SPC: ((13060, 13064), (734, 776), 0x0, (bf.FLOPRD,)),
+    ZERO_SPT: ((14918, 14994), (2592, 2706), 0x5a0, (bf.FLOPRD,)),   # (D0 at the trap: the dividend, 1440 sectors)
+    SINGLE_SIDED: LOGGED_IN,
+    NEGATIVE_BPS: ((13034, 13028), (708, 740), 0x0, (bf.FLOPRD,)),
+    SHORT_NSECTS: LOGGED_IN,
+    NEGATIVE_NSECTS: LOGGED_IN,
+    DIVS_OVERFLOW: ((15406, 15606), (3080, 3318), bf.CONSTANTS["DRIVE_BPB_RECORDS"], (bf.FLOPRD,)),
+    RESERVED_AND_FATS: LOGGED_IN,
+    GETBPB_LATCH: ((15398, 15618), (3072, 3330), bf.CONSTANTS["DRIVE_BPB_RECORDS"], (bf.FLOPRD,)),
+    RETRY_IGNORE: ((96545946, 96547694), (3490, 3714), 0x7590, (bf.FLOPRD, bf.FLOPRD)),   # (B:'s record: built anyway)
+    RETRY_ERROR: ((96543378, 96544908), (922, 928), 0x0, (bf.FLOPRD, bf.FLOPRD)),
+    MODE_CHANGED: ((234, 248), (234, 248), 0x2, ()),
+    SEEN: ((372, 396), (372, 396), 0x0, ()),
+    CLOCK_BEHIND: ((362, 386), (362, 386), 0xffff0000, ()),
+    MODE_BEHIND: ((362, 386), (362, 386), 0xffff0000, ()),
+    DRIVE_1_SEEN: ((372, 396), (372, 396), 0x0, ()),
+    **{MODE_PAST.format(mode=mode): ((368, 386), (368, 386), CLOCK_PAST_HIGH_WORD | mode, ()) for mode in (0, 1, 3)},
+    MODE_FF_PAST: ((368, 386), (368, 386), CLOCK_PAST_HIGH_WORD | 0xffff, ()),
+    SEEN_PAST: ((378, 396), (378, 396), CLOCK_PAST_HIGH_WORD | 1, ()),
+    NO_SUCH_DRIVE: ((202, 194), (202, 194), 0xfffffff1, ()),
+    GETBPB_NO_SUCH_DRIVE: ((230, 228), (230, 228), 0x0, ()),
+    CLOCK_AT_THE_DELAY: ((368, 386), (368, 386), C["FLOPPY_MEDIA_MAYBE"], ()),
+})
+B4_NAMES = tuple(bf.B4_ARRIVALS)
+CRITICAL_ROWS = (RETRY_IGNORE, RETRY_ERROR)
 
 
 @pytest.fixture(scope="module", params=NAMES)
@@ -84,15 +149,73 @@ def test_the_lower_driver_s_calls_arrive_at_the_rom_s_depth_with_the_caller_s_re
     name, rom, mine = a_call
     assert mine.lower == rom.lower
     assert tuple(arrival.entry for arrival in rom.lower) == PINS[name][3]
-    depths = {bf.PROBE: PROBE_ARRIVAL_SP, bf.FLOPRD: FLOPRD_ARRIVAL_SP}
+    depths = {bf.PROBE: PROBE_ARRIVAL_SP, bf.FLOPRD: B4_FLOPRD_ARRIVAL_SP if name in B4_NAMES else FLOPRD_ARRIVAL_SP}
     assert all(arrival.sp == depths[arrival.entry] for arrival in rom.lower)
 
 
-@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("name", tuple(name for name in NAMES if name not in B4_NAMES))
 def test_the_upper_call_arrives_at_the_rom_s_depth_above_the_chain_s_floor(name):
     sp = bf.arrival_of(name).machine.registers["isp"]
     assert sp == (HDV_INIT_ARRIVAL_SP if bf.entry_of(name) == bf.HDV_INIT else HDV_BOOT_ARRIVAL_SP)
     assert bf.frames(sp) == (CHAIN_FLOOR, sp)
+
+
+@pytest.mark.parametrize("name", B4_NAMES)
+def test_a_b4_call_arrives_on_gemdos_s_stack_its_frames_bound_under_its_sp(name):
+    """(UD2) Getbpb's and Mediach's calls stand on GEMDOS's stack, under the chain's floor: their own dead frames are the
+    `B4_CALL_FRAMES[entry]` under the entry SP (the rest of the megabyte held byte for byte)."""
+    arrival = bf.arrival_of(name)
+    sp = arrival.machine.registers["isp"]
+    assert sp == (GETBPB_ARRIVAL_SP if bf.entry_of(name) == bf.GETBPB else MEDIACH_ARRIVAL_SP)
+    entry = bf.entry_of(name)
+    assert bf.frames(sp, entry) == (sp - bf.B4_CALL_FRAMES[entry], sp) and sp < CHAIN_FLOOR
+    spec = bf.B4_ARRIVALS[name]
+    disk = spec.disk if isinstance(spec, bf.B4Call) else bf.boot_launch.BLANK
+    assert arrival.drive_arm is None and arrival.disk == bytes(bf.boot_launch.disk(disk).image)
+
+
+STACK_WINDOW = 0x400                    # how far under the entry SP a store is read as the stack's (GEMDOS's own variables
+#                                         lie far below it: `$43e`, ...)
+
+
+def _deepest_store_under(shore, sp):
+    return min(at for start, length in shore.slice.stored for at in range(start, start + length) if sp - STACK_WINDOW <= at < sp)
+
+
+# `(the ROM's, ours)`: how far under its entry SP each shore of a B4 row stores (measured, RUD2a's frames.txt), by kind:
+GETBPB_READ_DEPTHS = (0x4c, 0x50)       # Getbpb through Floprd: ours OUR_LOWER_DRIVER_DEEPER under the ROM's (R-P5a-1)
+GETBPB_TIMEOUT_DEPTHS = (0x50, 0x50)    # ...where the wait times out (the RETRY rows): the ROM's force-interrupt as deep
+GETBPB_NO_SUCH_DRIVE_DEPTHS = (0x24, 0x24)      # Getbpb of drive 2: its own frame and saves, no Floprd
+MEDIACH_DEPTHS = (0x10, 0x10)           # Mediach: its own frame and saves
+
+
+def _depth(name):
+    if bf.entry_of(name) == bf.MEDIACH:
+        return MEDIACH_DEPTHS
+    if name in CRITICAL_ROWS:
+        return GETBPB_TIMEOUT_DEPTHS
+    if name == GETBPB_NO_SUCH_DRIVE:
+        return GETBPB_NO_SUCH_DRIVE_DEPTHS
+    return GETBPB_READ_DEPTHS
+
+
+def test_each_b4_entry_s_bound_is_its_deepest_row_s_depth():
+    """RQ-3 (review RUD2a): one bound an entry, each the deepest any of its rows reaches — Getbpb's through Floprd,
+    Mediach's its own frame — not one bound over both (the depths measured literals, the bounds `boot_floppy`'s)."""
+    assert GETBPB_READ_DEPTHS[1] - GETBPB_READ_DEPTHS[0] == OUR_LOWER_DRIVER_DEEPER
+    for entry in (bf.GETBPB, bf.MEDIACH):
+        assert max(max(_depth(name)) for name in B4_NAMES if bf.entry_of(name) == entry) == bf.B4_CALL_FRAMES[entry]
+
+
+def test_each_b4_row_stores_exactly_its_pinned_depth_under_its_sp(a_call):
+    """Every B4 row's deepest store under its entry SP, each shore, EQUAL to its pin — our Getbpb -> Floprd four under
+    the ROM's on a read (our lower driver's deeper store, R-P5a-1: the upper's frames are the ROM's), both as deep where a
+    wait times out (the ROM's force-interrupt one call deeper, `ROM_TIMEOUT_FRAME_BYTES`)."""
+    name, rom, mine = a_call
+    if name not in B4_NAMES:
+        return                          # (B6's rows: the chain's floor bounds them, `frames`)
+    sp = bf.arrival_of(name).machine.registers["isp"]
+    assert (sp - _deepest_store_under(rom, sp), sp - _deepest_store_under(mine, sp)) == _depth(name)
 
 
 def test_every_call_is_priced_whole_and_upper_own_under_the_bar():
@@ -103,7 +226,8 @@ def test_every_call_is_priced_whole_and_upper_own_under_the_bar():
         own, upper = PINS[name][:2]
         assert (priced.own, priced.upper) == (own, upper), name
         assert own[0] / own[1] <= BAR and upper[0] / upper[1] <= BAR, name
-        assert priced.rest == (HDV_BOOT_THUNK_CYCLES if bf.entry_of(name) == bf.HDV_BOOT else 0), name
+        rest = HDV_BOOT_THUNK_CYCLES if bf.entry_of(name) == bf.HDV_BOOT else CRITICAL_CALL_CYCLES if name in CRITICAL_ROWS else 0
+        assert priced.rest == rest, name
 
 
 def test_the_table_prices_every_upper_call_on_both_columns():
@@ -172,6 +296,263 @@ def test_booting_b_the_answer_is_read_off_drive_a_s_latch_bug_10_kept():
         assert machine.ram[C["FLOPPY_WP_LATCH"] + 1] == 0      # drive B:'s own latch clear on both: only A:'s differs
 
 
+# ---- (UD2) GETBPB'S AND MEDIACH'S STAGINGS (R-UD-7) AND THE ROM'S BUGS THEY SHOW (R-UD-11) -----------------------------------
+RECORD_BYTES = 1 << C["DRIVE_BPB_SHIFT"]
+B_S_RECORD = C["DRIVE_BPB_RECORDS"] + RECORD_BYTES
+
+
+def _record(ram, drive=0):
+    at = C["DRIVE_BPB_RECORDS"] + drive * RECORD_BYTES
+    return ram[at:at + RECORD_BYTES]
+
+
+def _word(record, offset):
+    return struct.unpack_from(">h", record, offset)[0]
+
+
+def _left(name):
+    return bf.the_rom_s(name).slice.machine.ram
+
+
+def _apart(one, other):
+    return {at for at, (a, b) in enumerate(zip(one, other)) if a != b}
+
+
+def test_each_getbpb_staging_lays_only_what_it_names_and_is_labelled():
+    base = bf.arrival_of(LOGIN)
+    sp = base.machine.registers["isp"]
+    assert len(bf.critical_handler("IGNORE")) == bf.CRITICAL_HANDLER_BYTES
+    handler = set(range(bf.CRITICAL_HANDLER_AT, bf.CRITICAL_HANDLER_AT + bf.CRITICAL_HANDLER_BYTES))
+    assert not any(base.machine.ram[min(handler):max(handler) + 1])        # free RAM where the handler is laid
+    etv_critic = set(range(C["SYSVAR_ETV_CRITIC"], C["SYSVAR_ETV_CRITIC"] + boot.LONG_BYTES))
+    for name, spec in bf.B4_ARRIVALS.items():
+        if not isinstance(spec, bf.StagedGetbpb):
+            continue
+        arrival = bf.arrival_of(name)
+        assert bf.STAGED_B4_LABEL in arrival.machine.label and arrival.machine.registers == base.machine.registers
+        laid = (({sp + boot.LONG_BYTES + 1} if spec.drive is not None else set())
+                | ({C["FLOPPY_WP_LATCH"]} if spec.latch else set())
+                | (handler | etv_critic if spec.handler else set()))
+        assert _apart(arrival.machine.ram, base.machine.ram) <= laid and (laid == set()) == (arrival.machine.ram == base.machine.ram)
+        sector = bf.boot_launch.disk(bf.boot_launch.BLANK).image[:bf.SECTOR_BYTES]
+        assert (arrival.boot_sector is None) == (not spec.fields) == (not arrival.writable)
+        if spec.fields:
+            assert _apart(arrival.boot_sector, sector) <= {at + step for at in spec.fields for step in (0, 1)}
+
+
+def test_each_mediach_staging_lays_only_what_it_names_for_the_drive_asked():
+    base = bf.arrival_of(MEDIACH_FIRST)
+    sp, drive = base.machine.registers["isp"], 0
+    assert struct.unpack_from(">h", base.machine.ram, sp + boot.LONG_BYTES)[0] == drive
+    for name, spec in bf.B4_ARRIVALS.items():
+        if not isinstance(spec, bf.StagedMediach):
+            continue
+        arrival = bf.arrival_of(name)
+        assert bf.STAGED_B4_LABEL in arrival.machine.label and arrival.machine.registers == base.machine.registers
+        asked = drive if spec.drive is None else spec.drive
+        laid = (({sp + boot.LONG_BYTES + 1} if spec.drive is not None else set())
+                | ({C["FLOPPY_MEDIA_MODE"] + asked} if spec.mode is not None else set())
+                | ({C["FLOPPY_WP_SEEN"] + asked} if spec.seen else set())
+                | (set(range(harness.addrs.SYSVAR_HZ_200, harness.addrs.SYSVAR_HZ_200 + 4)) if spec.clock is not None else set()))
+        assert _apart(arrival.machine.ram, base.machine.ram) <= laid
+
+
+def test_the_log_in_builds_the_record_and_copies_the_latch():
+    record, sector = _record(_left(LOGIN)), bf.boot_launch.disk(bf.boot_launch.BLANK).image
+    assert _word(record, 0) == struct.unpack_from("<h", sector, C["BOOT_BPS_AT"])[0]
+    assert _word(record, C["DRIVE_BPB_SPT"]) == struct.unpack_from("<h", sector, C["BOOT_SPT_AT"])[0]
+    serial = slice(harness.addrs.BOOT_SERIAL_AT, harness.addrs.BOOT_SERIAL_AT + harness.addrs.BOOT_SERIAL_BYTES)
+    assert record[C["DRIVE_BPB_SERIAL"]:C["DRIVE_BPB_SERIAL"] + harness.addrs.BOOT_SERIAL_BYTES] == sector[serial]
+    for name, copied, mode in ((LOGIN, 0, 0), (GETBPB_LATCH, bf.LATCH_SET, C["FLOPPY_MEDIA_MAYBE"])):
+        ram = _left(name)
+        assert (ram[C["FLOPPY_WP_SEEN"]], ram[C["FLOPPY_MEDIA_MODE"]]) == (copied, mode), name
+
+
+def test_single_sided_the_cylinder_is_one_track():
+    record = _record(_left(SINGLE_SIDED))
+    assert _word(record, C["DRIVE_BPB_SIDES"]) == bf.ONE_SIDE
+    assert _word(record, C["DRIVE_BPB_CYLINDER"]) == _word(record, C["DRIVE_BPB_SPT"])
+    assert _record(_left(SINGLE_SIDED)) != _record(_left(LOGIN))
+
+
+def test_the_reserved_and_fat_counts_are_unread_bug_2_kept():
+    """BUG 2: a boot sector naming 2 reserved sectors and 1 FAT builds the SAME record as the capture's (1 and 2)."""
+    assert _record(_left(RESERVED_AND_FATS)) == _record(_left(LOGIN))
+    assert bf.arrival_of(RESERVED_AND_FATS).boot_sector != bf.boot_launch.disk(bf.boot_launch.BLANK).image[:bf.SECTOR_BYTES]
+
+
+def test_0_or_negative_bytes_a_sector_or_0_sectors_a_cluster_answers_0_with_no_record():
+    """`ble` / `bgt`: a bytes-a-sector word read SIGNED ($ffff is -1: answered 0, as 0 is)."""
+    for name in (ZERO_BPS, NEGATIVE_BPS, ZERO_SPC):
+        assert not any(_record(_left(name))), name
+
+
+def test_0_sectors_a_track_takes_the_zero_divide_after_the_geometry_stores_bug_3_kept():
+    """BUG 3: the last `divs.w` by sides x spt (0) is unguarded — the run stops at vector 5's handler, the record's
+    fields before it stored (the geometry among them) and the track count after it not."""
+    arrival, rom = bf.arrival_of(ZERO_SPT), bf.the_rom_s(ZERO_SPT).slice
+    assert rom.stop == arrival.returns_to == struct.unpack_from(">I", arrival.machine.ram, bf.ZERO_DIVIDE_VECTOR)[0] & boot.BUS
+    record, logged_in = _record(rom.machine.ram), _record(_left(LOGIN))
+    assert record[:C["DRIVE_BPB_TRACKS"]] == logged_in[:C["DRIVE_BPB_TRACKS"]]
+    assert _word(record, C["DRIVE_BPB_TRACKS"]) == 0 != _word(logged_in, C["DRIVE_BPB_TRACKS"])
+    assert (_word(record, C["DRIVE_BPB_SPT"]), _word(record, C["DRIVE_BPB_CYLINDER"])) == (0, 0)
+    assert _word(record, C["DRIVE_BPB_HIDDEN"]) == _word(logged_in, C["DRIVE_BPB_HIDDEN"])
+    assert not any(record[C["DRIVE_BPB_SERIAL"]:])
+
+
+FS = layouts.parse_constants((bf.RECREATE / "include" / "gemdos" / "fs.h",))
+
+
+def test_the_sector_count_is_divided_signed():
+    """RQ-1 (review RUD2a): the cluster count's dividend `nsects - datrec` and the track count's `nsects`, each a word
+    sign-extended (`ext.l / divs.w`): fewer sectors than the data start leave a NEGATIVE cluster count; $9000 sectors a
+    negative track count too."""
+    short, negative = _record(_left(SHORT_NSECTS)), _record(_left(NEGATIVE_NSECTS))
+    assert _word(short, FS["BPB_NUMCL"]) < 0 <= _word(short, C["DRIVE_BPB_TRACKS"])
+    assert _word(negative, FS["BPB_NUMCL"]) < 0 and _word(negative, C["DRIVE_BPB_TRACKS"]) < 0
+
+
+def test_an_overflowing_divide_leaves_its_dividend_bug_3_kept():
+    """BUG 3's second half: -32768 sectors over a cylinder of 1 x -1 overflows `divs.w` — D0 left as it was, the track
+    count stored its low word, -32768."""
+    record = _record(_left(DIVS_OVERFLOW))
+    assert _word(record, C["DRIVE_BPB_CYLINDER"]) == -1
+    assert _word(record, C["DRIVE_BPB_TRACKS"]) == struct.unpack(">h", struct.pack(">H", bf.OVERFLOWING_NSECTS))[0]
+
+
+ROM_AFTER_THE_TRACKS_DIVIDE = 0xfc111a  # past the ROM's `divs.w 22(a5),d0` ($fc1116): the PC its zero divide stacks
+DIVS_W, DIVS_W_MASK = 0x81c0, 0xf1c0    # `divs.w <ea>,dN`
+EA_MODE_SHIFT, EA_MODE_MASK = 3, 7
+DIVS_LENGTH = {2: boot.WORD_BYTES, 5: 2 * boot.WORD_BYTES}      # by its effective address's mode: (An), (d16,An)
+
+
+def _after_our_last_divs():
+    """The address after the last `divs.w` of our Getbpb (the track count's), read off the product."""
+    product = bf.product()
+    start = product.symbols[bf.UPPER_PORTED[bf.GETBPB]] - product.base
+    end = product.symbols[bf.UPPER_PORTED[bf.MEDIACH]] - product.base
+    at = max(at for at in range(start, end, boot.WORD_BYTES)
+             if struct.unpack_from(">H", product.code, at)[0] & DIVS_W_MASK == DIVS_W)
+    mode = struct.unpack_from(">H", product.code, at)[0] >> EA_MODE_SHIFT & EA_MODE_MASK
+    return product.base + at + DIVS_LENGTH[mode]
+
+
+def _stacked(shore, stop):
+    return struct.unpack_from(">HI", shore.slice.machine.ram, stop)
+
+
+def test_the_zero_divide_s_live_frames_are_held_but_each_shore_s_stacked_pc():
+    """RQ-2 (review RUD2a): stopped at the trap, the frames over the stop SP are LIVE — the exception frame and Getbpb's
+    own — held byte for byte; only the stacked PC is each shore's code: the ROM's past its `divs.w`, ours past ours."""
+    rom, mine = bf.the_rom_s(ZERO_SPT), bf.ours(ZERO_SPT)
+    stop, entry_sp = rom.slice.machine.registers["isp"], bf.arrival_of(ZERO_SPT).machine.registers["isp"]
+    lo, _hi = bf.frames(entry_sp, bf.GETBPB)
+    pc = stop + bf.TRAP_FRAME_PC
+    assert lo < stop < entry_sp and bf.dead_spans(ZERO_SPT, stop) == ((lo, stop), (pc, pc + boot.LONG_BYTES))
+    assert _stacked(rom, stop)[1] == ROM_AFTER_THE_TRACKS_DIVIDE and _stacked(mine, stop)[1] == _after_our_last_divs()
+    assert _stacked(rom, stop)[0] == _stacked(mine, stop)[0]
+    assert bf.differences(ZERO_SPT, rom, mine) == []
+    for at in (stop, entry_sp - 1):     # the stacked SR, the top of Getbpb's frame: each named
+        found = bf.differences(ZERO_SPT, rom, _with_ram(mine, at))
+        assert found == [f"ram, first at {at:#x}"]
+
+
+def _handed(name):
+    ram = _left(name)
+    count = struct.unpack_from(">H", ram, bf.CRITICAL_HANDLER_AT + bf.CRITICAL_HANDLER_COUNT)[0]
+    return count, struct.unpack_from(">I", ram, bf.CRITICAL_HANDLER_AT + bf.CRITICAL_HANDLER_ARGS)[0]
+
+
+def test_retry_reads_again_and_ignore_counts_as_success_bug_5_kept():
+    """BUG 5: RETRY reads B: again (two Floprds, the handler asked twice: its count 1 after its first answer), then
+    IGNORE (0) is taken for a read — B:'s record built from the stale buffer, its address answered; an error answers 0."""
+    assert PINS[RETRY_IGNORE][2] == B_S_RECORD and any(_record(_left(RETRY_IGNORE), 1))
+    assert PINS[RETRY_ERROR][2] == 0 and not any(_record(_left(RETRY_ERROR), 1))
+    for name in CRITICAL_ROWS:
+        assert _handed(name)[0] == 1 and PINS[name][3] == (bf.FLOPRD, bf.FLOPRD)
+
+
+def test_the_critical_handler_is_handed_the_error_as_a_word_bug_12_kept():
+    """BUG 12: the error is pushed as a WORD, the drive's word right under it — the long the handler is handed is
+    (Floprd's error) << 16 | the drive (a long push would leave the error's own low word there)."""
+    for name in CRITICAL_ROWS:
+        _count, handed = _handed(name)
+        assert handed & 0xffff == 1 and handed >> 16 & WORD_SIGN, (name, hex(handed))
+
+
+def test_mediach_answers_its_word_with_the_elapsed_time_s_high_word_and_the_mode_sign_extended_bugs_11_and_9_kept():
+    assert PINS[CLOCK_BEHIND][2] == 0xffff0000          # `clr.w d0` of a negative elapsed time (bug 11)
+    assert PINS[MODE_PAST.format(mode=0)][2] == CLOCK_PAST_HIGH_WORD        # ...and of one past the delay
+    assert PINS[MODE_FF_PAST][2] & 0xffff == 0xffff     # `ext.w` of the mode byte $ff (bug 9's answer)
+    assert PINS[MODE_CHANGED][2] == harness.addrs.MEDIACH_CHANGED and PINS[NO_SUCH_DRIVE][2] == C["MEDIACH_UNKNOWN_DRIVE"] & 0xffffffff
+
+
+def test_the_delay_is_reached_at_exactly_its_ticks():
+    """`cmp.l $2a46,d0 / bge`: an elapsed time EQUAL to the delay answers the mode (1 laid) with no high word, where
+    `clr.w d0` would answer 0 — the clock laid is the delay hdv_init set."""
+    arrival = bf.arrival_of(CLOCK_AT_THE_DELAY)
+    assert struct.unpack_from(">I", arrival.machine.ram, C["FLOPPY_MEDIA_DELAY"])[0] == C["FLOPPY_MEDIA_DELAY_TICKS"]
+    assert PINS[CLOCK_AT_THE_DELAY][2] == C["FLOPPY_MEDIA_MAYBE"]
+
+
+def test_the_latch_copy_marks_the_mode_maybe():
+    for name in (SEEN, SEEN_PAST):
+        assert _left(name)[C["FLOPPY_MEDIA_MODE"]] == C["FLOPPY_MEDIA_MAYBE"], name
+    assert _left(MEDIACH_FIRST)[C["FLOPPY_MEDIA_MODE"]] == 0
+
+
+def test_mediach_reads_the_asked_drive_s_latch_copy_and_marks_its_mode():
+    """RQ-1 (review RUD2a): drive 1 asked, B:'s latch copy alone set — B:'s mode MAYBE, A:'s left."""
+    before, ram = bf.arrival_of(DRIVE_1_SEEN).machine.ram, _left(DRIVE_1_SEEN)
+    assert before[C["FLOPPY_WP_SEEN"]] == 0 and before[C["FLOPPY_WP_SEEN"] + 1] == bf.LATCH_SET
+    assert ram[C["FLOPPY_MEDIA_MODE"] + 1] == C["FLOPPY_MEDIA_MAYBE"]
+    assert ram[C["FLOPPY_MEDIA_MODE"]] == before[C["FLOPPY_MEDIA_MODE"]]
+
+
+def test_behind_the_stamp_the_elapsed_time_is_compared_signed_the_mode_unread():
+    """RQ-1 (review RUD2a): the clock behind the stamp is a NEGATIVE elapsed time, under the delay (`cmp.l / bge`): the
+    `clr.w` arm answers $ffff0000, not the mode laid (1)."""
+    assert bf.arrival_of(MODE_BEHIND).machine.ram[C["FLOPPY_MEDIA_MODE"]] == C["FLOPPY_MEDIA_MAYBE"]
+    assert PINS[MODE_BEHIND][2] == 0xffff0000
+
+
+@pytest.fixture(scope="module")
+def login_call():
+    return LOGIN, bf.the_rom_s(LOGIN), bf.ours(LOGIN)
+
+
+def _with_ram(shore, at):
+    machine = shore.slice.machine
+    ram = bytearray(machine.ram)
+    ram[at] ^= 1
+    return shore._replace(slice=shore.slice._replace(machine=machine._replace(ram=bytes(ram))))
+
+
+@pytest.mark.parametrize("where", ("the record", "just under the frames"))
+def test_a_b4_call_s_byte_outside_its_frames_changed_alone_is_named(login_call, where):
+    name, rom, mine = login_call
+    sp = bf.arrival_of(name).machine.registers["isp"]
+    at = C["DRIVE_BPB_RECORDS"] if where == "the record" else sp - bf.B4_CALL_FRAMES[bf.GETBPB] - 1
+    found = bf.differences(name, rom, _with_ram(mine, at))
+    assert len(found) == 1 and found[0] == f"ram, first at {at:#x}"
+
+
+def test_a_b4_call_s_byte_inside_its_frames_changed_is_not_held(login_call):
+    name, rom, mine = login_call
+    sp = bf.arrival_of(name).machine.registers["isp"]
+    assert bf.differences(name, rom, _with_ram(mine, sp - bf.B4_CALL_FRAMES[bf.GETBPB])) == []
+
+
+def test_a_b4_call_s_fdc_ledger_or_disk_changed_alone_is_named(login_call):
+    name, rom, mine = login_call
+    fewer = mine._replace(slice=mine.slice._replace(fdc_events=mine.slice.fdc_events[:-1]))
+    assert bf.differences(name, rom, fewer) == ["fdc_events: the ROM's and ours differ"]
+    disk = bytearray(mine.images[0])
+    disk[0] ^= 1
+    assert bf.differences(name, rom, mine._replace(images=(bytes(disk), *mine.images[1:]))) == [
+        "images: the disks the two shores left differ"]
+
+
 # ---- EACH NEW SURFACE CHANGED ALONE IS NAMED --------------------------------------------------------------------------------------
 def _with_registers(shore, **registers):
     machine = shore.slice.machine
@@ -214,7 +595,8 @@ def test_each_upper_entry_of_ours_begins_with_the_rom_s_own_link():
     """R-UD-14 "Accept the form": a C function IS the entry, its first instruction the ROM's own `link a6` (hdv_boot's
     `movem.l d6-d7,-(sp)` after it) — the bytes the ROM's entry begins with, read off our product and off the ROM."""
     product = bf.product()
-    for entry, symbol, length in ((bf.HDV_INIT, bf.UPPER_PORTED[bf.HDV_INIT], 4), (bf.HDV_BOOT, bf.UPPER_PORTED[bf.HDV_BOOT], 8)):
+    for entry, length in ((bf.HDV_INIT, 4), (bf.HDV_BOOT, 8), (bf.GETBPB, 8), (bf.MEDIACH, 8)):   # (UD2: link + movem)
+        symbol = bf.UPPER_PORTED[entry]
         at = product.symbols[symbol] - product.base
         assert product.code[at:at + length] == bytes(harness.BASE_IMAGE[entry:entry + length])
         assert struct.unpack_from(">H", product.code, at)[0] == LINK_A6
@@ -222,7 +604,7 @@ def test_each_upper_entry_of_ours_begins_with_the_rom_s_own_link():
     assert struct.unpack_from(">H", product.code, at + 4)[0] == MOVEM_L_TO_PREDECREMENT
 
 
-UPPER_NEVER_RUN = tuple(span for span in bf.NEVER_RUN if span[0] in (bf.HDV_INIT + bf.STUB_BYTES, bf.HDV_BOOT + bf.STUB_BYTES))
+UPPER_NEVER_RUN = tuple(span for span in bf.NEVER_RUN if span[0] in {entry + bf.STUB_BYTES for entry in bf.UPPER_PORTED})
 RTS = 0x4e75
 
 
@@ -230,7 +612,7 @@ RTS = 0x4e75
 def test_an_upper_call_of_ours_that_runs_the_rom_s_upper_text_is_refused_by_name(span):
     """Our hdv_init's first instruction made a `jmp` to the span's `rts` (straight back to our caller, the thunk's): the
     run executed the ROM's upper text, refused by name."""
-    assert len(UPPER_NEVER_RUN) == 2
+    assert len(UPPER_NEVER_RUN) == len(bf.UPPER_PORTED)
     product = bf.product()
     target = next(word for word in range(span[0], span[1], 2) if struct.unpack_from(">H", harness.BASE_IMAGE, word)[0] == RTS)
     at = product.symbols[bf.UPPER_PORTED[bf.HDV_INIT]] - product.base

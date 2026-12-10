@@ -2174,8 +2174,8 @@ var 0x9728 gl_rlen
 var 0x96ee gl_rbuf
 fn 0xfc0f1a blitter_probe
 cmt 0xfc0f1a XBIOS Blitmode's probe: points the bus-error vector ($8) at its own tail ($fc0f3a), touches $ffff8a00 at $fc0f34 (tst.w, A0 = 0) and answers 2 where the access does not fault, 0 where it does; SR raised to 7 across it, SP reloaded from A2. Callers: the boot ($fc0418) and Blitmode ($fc0ef6). On an ST the access FAULTS — the oracle's CPU takes no bus error, so test/aes_boot.py takes it at $fc0f34.
-fn 0xfc0fca flop_getbpb   # ctx
-fn 0xfc117a flop_mediach   # ctx
+fn 0xfc0fca flop_getbpb
+fn 0xfc117a flop_mediach
 fn 0xfc12b6 flop_rwabs   # ctx
 var 0x7570 flop_bpb_records
 cmt 0x7570 the floppy driver's records, 32 bytes a drive ($fc0fe4 asl.w #5; $fc0fea adda.l #$7570): the nine BPB words Getbpb answers a pointer to, then its geometry words and, at +28, the boot sector's three serial bytes ($fc1130, copied from the boot-sector buffer at $16da)

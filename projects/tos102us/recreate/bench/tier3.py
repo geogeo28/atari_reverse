@@ -1747,7 +1747,8 @@ def is_a_boot_hwinit_slice(row):
 # ROM window (A LABELLED STAGING), both shores from the MID-BOOT machine with a disk in the drive (drive A: never
 # logged in: its first Getbpb logs the disk in) — THE LAUNCH ($fc047a to gem_entry) and THE AUTO RUNNER (its `bsr` to
 # its return, from the ROM's own machine there) — each on each shore's OWN cycles (ours the overlay's, the ROM's the
-# launch's text and the runner's), GEMDOS, the BIOS and the ROM's upper floppy driver both run and held equal, every
+# launch's text and the runner's), GEMDOS, the BIOS and the ROM's upper floppy driver but its Getbpb and Mediach (UD2)
+# both run and held equal, every
 # observable surface held (`boot_launch.differences`). THE FLOPPY RUNS THROUGH THE KIT'S FDC MODEL (D4 P5a, R-P5-1): the
 # lower driver is each shore's own (ours laid beside the launch, the ROM's its text) and is priced in NEITHER column
 # (R-P5-4: its natural calls are no rows; their cost shows in the chain rows) — `boot_launch.Priced`.
@@ -1843,7 +1844,8 @@ def is_a_boot_chain(row):
 # critical-error handler both run beside it), every observable surface held (`boot_floppy.differences`).
 # ...and (D4 UD1) THE UPPER DRIVER's: hdv_boot `$fc1560` and hdv_init `$fc0f44`, as B6's ROM run calls them and staged
 # (R-UD-7), each priced on the WHOLE call (R-UD-6: the lower driver's calls inside it, ours under ours, R-UD-3) and held
-# under the bar on the upper driver's own cycles too (`upper_own_within_bar`).
+# under the bar on the upper driver's own cycles too (`upper_own_within_bar`); (D4 UD2) Getbpb `$fc0fca` and Mediach
+# `$fc117a`, as B4's GEMDOS calls them (the log-in, checkmedia's first) and staged there (R-UD-7), the same two columns.
 BOOT_FLOPPY_CALL_FUNCTION = "FLOPPY lower driver (C)"
 BOOT_FLOPPY_UPPER_CALL_FUNCTION = "FLOPPY upper driver (C)"
 BOOT_FLOPPY_CALL_CASE = "A DRIVER CALL AT ITS ARRIVAL (R-P4-3): ${entry:x}, {name}"
@@ -4356,7 +4358,8 @@ def boot_hwinit_slice_on(name):
 def boot_launch_slice_on(name):
     """THE BOOT'S LAUNCH's or ITS AUTO RUNNER's `Measurement`: every held surface equal (`boot_launch.priced`, refused by
     name otherwise), each shore on its own cycles; GEMDOS, the BIOS and the ROM's upper floppy driver both run
-    (`boot_rest`, which excludes the lower driver on each shore: D4 P5a) under the row."""
+    (`boot_rest`, which excludes the driver ours ports on each shore: the lower driver since D4 P5a, Getbpb and Mediach
+    since UD2) under the row."""
     return _boot_measurement(boot_launch.priced(boot_launch.SLICES[name]), boot_launch.ENTRY_SYMBOL)
 
 
@@ -4414,11 +4417,12 @@ BOOT_FLOPPY_CALL_LINE = ("{indent}  a call of the lower floppy driver at its arr
                          "ledger, the chip, the disks (`boot_floppy.differences`)")
 BOOT_FLOPPY_UPPER_CALL_LINE = ("{indent}  a call of the upper floppy driver at its arrival, the whole call each shore's own (ours: "
                                "the jump laid at the ROM's entry and our body, the lower driver's calls inside it ours; the "
-                               "ROM's: its driver text ours ports); hdv_boot's thunk both run {rest} cycles, held equal, in "
-                               "neither column; the upper driver's own {upper_ours} / {upper_rom} cycles, under the bar too "
-                               "(R-UD-6); held: every register (no scratch named, R-UD-4), the megabyte and the stores "
-                               "above the chain's floor `$74ff`, every ledger, the chip, the disks, the lower driver's "
-                               "arrivals (`boot_floppy.differences`)")
+                               "ROM's: its driver text ours ports); hdv_boot's thunk and Getbpb's critical-error handler "
+                               "both run {rest} cycles, held equal, in neither column; the upper driver's own {upper_ours} / "
+                               "{upper_rom} cycles, under the bar too (R-UD-6); held: every register (no scratch named, "
+                               "R-UD-4), the megabyte and the stores outside the call's own frames (above the chain's floor "
+                               "`$74ff` for B6's calls; under the entry SP on GEMDOS's stack, `B4_CALL_FRAMES` (each entry its own), for B4's), "
+                               "every ledger, the chip, the disks, the lower driver's arrivals (`boot_floppy.differences`)")
 
 
 BOOT_LATE_SLICE_LINE = ("{indent}  a slice of the boot in C on its own cycles (the overlay's on ours, the ROM's slice and the five "
@@ -4438,9 +4442,9 @@ BOOT_DISPLAY_SLICE_LINE = ("{indent}  a slice of the boot in C on its own cycles
 
 BOOT_LAUNCH_SLICE_LINE = ("{indent}  a slice of the boot as the ROM's bytes on its own cycles (the overlay's on ours, the launch's text and "
                           "the AUTO runner's on the ROM's); instructions each run's whole; GEMDOS, the BIOS and the ROM's "
-                          "upper floppy driver (the floppy through the kit's FDC model, the clock answered at its probe's "
-                          "entry) both run {rest} cycles, held equal, in neither column; the lower floppy driver, each "
-                          "shore's own, is priced in neither column either (R-P5-4; pinned per row, "
+                          "floprw (the floppy through the kit's FDC model, the clock answered at its probe's entry) both "
+                          "run {rest} cycles, held equal, in neither column; the floppy driver ours ports (the lower "
+                          "driver, Getbpb, Mediach), each shore's own, is priced in neither column either (R-P5-4; pinned per row, "
                           "`test_boot_launch.OUR_DRIVER`); held: every register, the megabyte outside the pre-init mask "
                           "with our linked addresses mapped back, the stores, the GEMDOS traps, the FDC model's ledger, its "
                           "chip and port A, every ledger (`boot_launch.differences`)")

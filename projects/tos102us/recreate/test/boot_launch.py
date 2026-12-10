@@ -367,11 +367,13 @@ def gpip_at_the_mid_boot():
 
 
 def driver_spans(laid=None):
-    """Where the lower floppy driver runs on a shore: the ROM's own text (on ours only the jumps laid at its entries may
-    spend a cycle there) and, where laid, our body."""
+    """Where the floppy driver ours ports runs on a shore: the ROM's own text of it (`boot_floppy.ROM_DRIVER_TEXT`: the
+    lower driver whole; since UD2 Getbpb, Mediach and the `getiword` the ROM's floppy read still calls — on ours only the
+    jumps laid at its entries, and that `getiword`, may spend a cycle there) and, where laid, our body."""
     import boot_floppy
     body = boot_floppy.product()
-    return (boot_floppy.LOWER_DRIVER, (body.base, body.base + len(body.code))) if laid else (boot_floppy.LOWER_DRIVER,)
+    text = boot_floppy.ROM_DRIVER_TEXT
+    return (*text, (body.base, body.base + len(body.code))) if laid else text
 
 
 # ---- THE RUN -------------------------------------------------------------------------------------------------------------

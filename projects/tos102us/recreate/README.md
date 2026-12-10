@@ -2349,6 +2349,15 @@ the `$a28` registers) and the R-UD-7 / R-UD-15 stagings (bug 10 pinned by a held
 whole call and the upper driver's own cycles, each under 1.10 (R-UD-6, tier3's `upper_own_within_bar`). The laid
 span is `[$fcc400, $fcdc00)` (R-UD-2).
 
+**The upper driver, D4 UD2a (2026-12-10).** Getbpb `$fc0fca` and Mediach `$fc117a` in C in `src/boot/floppy/upper.c`,
+with getiword `$fc1714` as our Getbpb's own callee. The form is R-UD-14 (the C function is the ROM entry). The ROM's
+register locals are GLOBAL register variables plus an empty-asm barrier (`IN_ITS_REGISTER`), because a local bound to
+a fixed register is not kept there. B6 never calls either routine, so their rows come from B4's launch
+(`boot_floppy.B4_ARRIVALS`): GEMDOS's log-in Getbpb and checkmedia's first Mediach, plus the R-UD-7 stagings there. A
+B4 call's dead frames are `B4_CALL_FRAMES[entry]` (Getbpb $50, Mediach $10) under its entry SP on GEMDOS's stack, not
+the chain's floor; a row that stops at a trap holds the frames above its stop SP live, all but each shore's stacked PC
+(`boot_floppy.dead_spans`).
+
 ## Writing a case
 
 ```python
