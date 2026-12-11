@@ -121,10 +121,7 @@ def rom_s_own(boot, memory, function, frame, watched=None):
 # ---- OUR SHORE (ruling R-UD-8, D4 UD2b) -------------------------------------------------------------------------------------
 THE_ROM_S, OURS = "the ROM's", "ours"
 SHORES = (THE_ROM_S, OURS)
-OUR_UPPER_FUNCTIONS = (aes_boot.GETBPB, aes_boot.MEDIACH, aes_boot.RWABS)  # the battery's calls ours ports (UD2, UD3a)
-# ...and the ROM's text each still runs legitimately: our Rwabs calls the ROM's floprw, which reads a verified write back
-# through the ROM's getiword (until UD3b)
-STILL_THE_ROM_S = {aes_boot.RWABS: (boot_floppy.GETIWORD,)}
+OUR_UPPER_FUNCTIONS = (aes_boot.GETBPB, aes_boot.MEDIACH, aes_boot.RWABS)  # the battery's calls ours ports (UD2, UD3)
 THE_ALERT_REFUSED = "the call reached the AES's critical-error alert"
 CRITICAL_CALL = struct.Struct(">Ihh")   # at crit_err's entry: the return address, then its `(error.w, drive.w)`
 
@@ -145,13 +142,11 @@ def ours_own(boot, memory, function, frame):
     (`boot_floppy.pieces`: the body over the VDI's text, a jump at each entry ours ports) — the RAM it left back in
     `memory`. REFUSED BY NAME where it reached the AES's critical-error alert, at crit_err's entry (`watching_the_alert`),
     and — that refusal or none — where it ran the ROM's text ours ports (`boot_floppy.NEVER_RUN`; for a call of an entry
-    ours ports, the ROM's text ours still runs elsewhere too, but what `STILL_THE_ROM_S` names: our Rwabs's floprw, the
-    ROM's, runs its getiword)."""
+    ours ports, the ROM's text ours still runs elsewhere too: `sum_words`, which no call of these reaches)."""
     image = bytearray(memory)
     for piece in boot_floppy.pieces():
         image[piece.at:piece.at + len(piece.code)] = piece.code
-    still_run = set(boot_floppy.ROM_TEXT_STILL_RUN) - set(STILL_THE_ROM_S.get(function, ()))
-    never = {*boot_floppy.NEVER_RUN, *(still_run if function in OUR_UPPER_FUNCTIONS else ())}
+    never = {*boot_floppy.NEVER_RUN, *(boot_floppy.ROM_TEXT_STILL_RUN if function in OUR_UPPER_FUNCTIONS else ())}
     stopped, left = None, None
     emu.prof_enable(True)
     emu.prof_reset()
@@ -823,7 +818,7 @@ def test_the_stand_in_rwabs_refuses_a_write_by_name():
                                                   (17, 9, (74, "6185d325d986")), (700, 20, (150, "f1719e599656"))))
 @pytest.mark.parametrize("shore", SHORES)
 def test_rwabs_maps_a_single_sided_disk_s_records_onto_the_medium_s_first_side(record, count, ledger, shore):
-    """A SINGLE-SIDED DISK lies on the medium's first side: Rwabs (the ROM's own; or ours, held to it: R-UD-8, UD3a) maps
+    """A SINGLE-SIDED DISK lies on the medium's first side: Rwabs (the ROM's own; or ours, held to it: R-UD-8, UD3a/UD3b) maps
     a record through the drive's record (its sectors a cylinder and a track, `$fc1394..$fc13b6`) — the reads across a
     track's end and past the first side's half — and lands those sectors in the buffer: D0 0, every command on side 0,
     the records the driver's DMA stores took (`aes_boot.records_read`) the map's, nothing written; every other byte of
@@ -852,7 +847,7 @@ NOT_READ, NOT_WRITTEN, WRITTEN = 0x3c, 0xa5, 0x5a     # the buffer's fill before
 @pytest.mark.parametrize("shore", SHORES)
 def test_the_desk_s_forced_change_then_e_chng_unless_the_flag_asks_no_media_check_then_getbpb_ends_it(shore):
     """THE DESK'S PROTOCOL, CALL BY CALL, on each shore (R-UD-8: the ROM's own driver; or ours laid for each call — its
-    Mediach, Getbpb and Rwabs ours, Rwabs's floprw the ROM's over our lower driver until UD3b), through the FDC model (each call from the carry
+    Mediach, Getbpb, Rwabs and its floprw ours, since UD3b), through the FDC model (each call from the carry
     the last one left). `Rwabs(0, NULL, 2, 0, A:)` transfers nothing and stores CHANGED in the driver's mode byte; Mediach then
     answers CHANGED; `$fc12f8` (`cmpi.w #2,8(a6); bge`): a lower flag, the drive CHANGED, answers E_CHNG and moves
     nothing — a read (flag 0: GEMDOS's first after the format: the buffer untouched) or a WRITE (flag 1: nothing

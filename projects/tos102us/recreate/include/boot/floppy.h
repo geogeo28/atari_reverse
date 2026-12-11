@@ -245,9 +245,8 @@
 #define GETIWORD_LOCALS           4          /* getiword's `link a6,#-4` */
 #define MEDIACH_UNKNOWN_DRIVE     (-15)      /* `moveq #-15,d0`: E_UNDEV */
 
-/* ==== ...AND (D4 UD3a) checkmedia AND RWABS (`upper.c`), over the ROM's floppy read and write (`floprw`, the ROM's
- * until UD3b) ============================================================================================================ */
-#define ROM_FLOPPY_FLOPRW         0xfc1340   /* Rwabs's end: floprw, still the ROM's (our Rwabs calls it here) */
+/* ==== ...AND (D4 UD3a) checkmedia AND RWABS (`upper.c`), over the floppy read and write (`floprw`, ours since UD3b) ==== */
+#define ROM_FLOPPY_FLOPRW         0xfc1340   /* Rwabs's end: floprw (ours since UD3b; our Rwabs calls it by name) */
 /* ---- Rwabs's arguments (`link a6,#0 / movem.l d5-d7,-(sp)`: D5's slot, never restored, each call's last argument) ---- */
 #define RWABS_FLAG                8          /* word: bit 0 write; 2 and more: no media check */
 #define RWABS_BUFFER              10         /* long: 0 asks no transfer — the count's low byte made the drive's mode */
@@ -258,6 +257,25 @@
 #define RWABS_NO_DRIVES           (-2)       /* `moveq #-2,d0`: `_nflops` 0 */
 #define RWABS_MEDIA_CHANGED       (-14)      /* `moveq #-14,d6`: E_CHNG, checkmedia's CHANGED */
 #define FLOPRW_ARGUMENT_BYTES     10         /* `adda.l #10,sp`: past the count laid in D5's slot */
+
+/* ==== ...AND (D4 UD3b) floprw (`upper.c`): Rwabs's transfer, one pass a track's side ================================== */
+#define ROM_FLOPPY_RANDOM         0xfc1510   /* XBIOS 17: floprw's end */
+#define ROM_FLOPPY_BOUNCE         0xfc0c0c   /* the odd buffer's 512-byte copy, `from` then `to` on the stack (kept the
+                                              * ROM's, called by address: R-UD-12) */
+/* ---- floprw's frame (`link a6,#-6 / movem.l d2-d7/a5,-(sp)`: D2's slot, never restored, each call's last argument) --- */
+#define FLOPRW_LOCALS             6
+#define FLOPRW_ODD_SLOT           (-2)       /* word: 1 where the caller's buffer is odd — every pass through $16da */
+#define FLOPRW_TRANSFER_SLOT      (-6)       /* long: the pass's DMA buffer, the caller's or $16da */
+#define FLOPRW_FLAG               8          /* word: Rwabs's flag (bit 0 write; 2 and more no media check) */
+#define FLOPRW_WRITE_BYTE         9          /* ...its low byte, bit 0 tested (`btst #0,9(a6)`) */
+#define FLOPRW_BUFFER             10         /* long */
+#define FLOPRW_BUFFER_LOW_BYTE    13         /* ...its low byte, bit 0 tested: odd */
+#define FLOPRW_RECORD             14         /* word, SIGNED (`ext.l / divs.w`: a ROM bug, kept) */
+#define FLOPRW_DRIVE              16         /* word */
+#define FLOPRW_COUNT              18         /* word */
+#define FLOPRW_NEVER_LOGGED_IN    9          /* `moveq #9`: a record with no cylinder made one side of 9 (a ROM bug, kept) */
+#define FLOPRW_SECTOR_SHIFT       9          /* `moveq #9,d1 / asl.l d1,d0`: 512 bytes a sector */
+#define FLOPRW_BAD_SECTORS        (-16)      /* `moveq #-16,d7`: the verify listed a sector */
 
 #ifndef __ASSEMBLER__
 #include <stdint.h>

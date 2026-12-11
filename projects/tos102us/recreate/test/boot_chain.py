@@ -602,13 +602,16 @@ GEMDOS_STACK_DRIVER_FRAMES = frozenset({  # by word, the ROM's | ours (`m2` of P
     0x14ba,     #   no frame of ours reaches that high
     0x14bb,
 })
-# AND, SINCE D4 UD3a (ruling R-UD-5, by value; R-UD3-1): TWO MORE — OUR UPPER DRIVER'S DEAD FRAME ON GEMDOS'S STACK, from
-# B4's last Rwabs: the return the ROM's floprw (`$fc1340`, still the ROM's: our Rwabs's `jsr` at the ROM's `bsr.s` depth)
-# leaves under Rwabs's frame — the ROM's into its own Rwabs, `$00fc1330`, ours into our body, `$00fcd876`: the high word
-# alike, the low word apart. Above the twelve (R-P5a-1's, unmoved), in the same masked field.
+# AND, SINCE D4 UD3a (ruling R-UD-5, by value; R-UD3-1): OUR UPPER DRIVER'S DEAD FRAMES ON GEMDOS'S STACK, from B4's last
+# Rwabs, each the LOW WORD OF A RETURN (the high words alike, `$00fc`), above the twelve (R-P5a-1's, unmoved) in the same
+# masked field: since UD3a the return floprw leaves under Rwabs's frame — the ROM's into its own Rwabs, `$00fc1330`, ours
+# into our body (since UD3b `$00fcda4c`); and since UD3b (floprw ours) the return its Floprd leaves under floprw's frame —
+# the ROM's into its own floprw, `$00fc147e`, ours into our floprw, `$00fcd93e`.
 RWABS_S_FLOPRW_RETURN = frozenset({0x14fc, 0x14fd})
-APART_AT_THE_END = B3_FRAMES_LEFT | OUR_DRIVER_S_DEAD_FRAMES | GEMDOS_STACK_DRIVER_FRAMES | RWABS_S_FLOPRW_RETURN
-# THE VALUES TOO, NOT ONLY WHERE (review RP5a's REQ-1): every byte of the 25, `(the ROM's, ours)` — ONE set on all eight
+FLOPRW_S_FLOPRD_RETURN = frozenset({0x14c2, 0x14c3})
+UPPER_DRIVER_S_DEAD_FRAMES = FLOPRW_S_FLOPRD_RETURN | RWABS_S_FLOPRW_RETURN
+APART_AT_THE_END = B3_FRAMES_LEFT | OUR_DRIVER_S_DEAD_FRAMES | GEMDOS_STACK_DRIVER_FRAMES | UPPER_DRIVER_S_DEAD_FRAMES
+# THE VALUES TOO, NOT ONLY WHERE (review RP5a's REQ-1): every byte of the 27, `(the ROM's, ours)` — ONE set on all eight
 # chains, measured (`scratchpad/boot/FDC/p5/p5a/fix/f1_values.log`) and held exactly by `differences`: a byte apart with a
 # third value, or a byte of the ROM's frames moved, is named like a byte made equal.
 VALUES_AT_THE_END = {
@@ -621,10 +624,11 @@ VALUES_AT_THE_END = {
     0x14a9: (0x00, 0xa4), 0x14aa: (0x00, 0x23), 0x14ac: (0xff, 0x00), 0x14ad: (0xff, 0xa4), 0x14b1: (0xa4, 0xfc),
     0x14b2: (0x23, 0xc7), 0x14b3: (0x00, 0x2c), 0x14b6: (0x1d, 0xcb), 0x14b7: (0xf0, 0xc2), 0x14b9: (0xfc, 0x00),
     0x14ba: (0x1c, 0x00), 0x14bb: (0xf2, 0x00),
-    # our upper driver's dead frame on GEMDOS's stack from B4's last Rwabs (R-UD-5: floprw's return's low word)
-    0x14fc: (0x13, 0xd8), 0x14fd: (0x30, 0x76),
+    # our upper driver's dead frames on GEMDOS's stack from B4's last Rwabs (R-UD-5: Floprd's return into floprw, floprw's
+    # into Rwabs, each its low word)
+    0x14c2: (0x14, 0xd9), 0x14c3: (0x7e, 0x3e), 0x14fc: (0x13, 0xda), 0x14fd: (0x30, 0x4c),
 }
-assert set(VALUES_AT_THE_END) == APART_AT_THE_END, "the values pin names exactly the 25 bytes"
+assert set(VALUES_AT_THE_END) == APART_AT_THE_END, "the values pin names exactly the 27 bytes"
 # The frame span of B4's last Floprd on GEMDOS's stack: our deeper store at its floor, the ROM's last return at its top.
 B4_LAST_FLOPRD_FRAMES = (0x14a8, 0x14be)
 # ...AND THE ONE STORE OURS MAKES THAT THE ROM'S DOES NOT (R-P5a-1, named): our Floprd's path from floprw stands four bytes

@@ -66,10 +66,11 @@ LINK_A6 = 0x4e56
 HDV_INIT_LOCALS_NEGATED = -C["HDV_INIT_LOCALS"] & 0xffff
 MOVEM_L_D6_D7_PREDECREMENT = 0x48e70300
 MOVEM_L_PREDECREMENT = 0x48e7
-# (D4 UD2, UD3a) each entry's `link a6,#-n` displacement and its `movem.l -(sp)` mask: Getbpb's d5-d7/a4-a5, Mediach's
-# d6-d7/a5, checkmedia's d4-d7/a5, Rwabs's d5-d7
+GETIWORD_LOCALS_NEGATED = -C["GETIWORD_LOCALS"] & 0xffff
+# (D4 UD2, UD3) each entry's `link a6,#-n` displacement and its `movem.l -(sp)` mask: Getbpb's d5-d7/a4-a5, Mediach's
+# d6-d7/a5, checkmedia's d4-d7/a5, Rwabs's d5-d7, floprw's d2-d7/a5
 UPPER_FRAMES = {bf.GETBPB: (-C["GETBPB_LOCALS"] & 0xffff, 0x070c), bf.MEDIACH: (0, 0x0304), bf.CHECKMEDIA: (0, 0x0f04),
-                bf.RWABS: (0, 0x0700)}
+                bf.RWABS: (0, 0x0700), bf.FLOPRW: (-C["FLOPRW_LOCALS"] & 0xffff, 0x3f04)}
 
 
 def _rom_word(at):
@@ -150,7 +151,9 @@ def test_the_jump_at_each_ported_entry_is_a_jmp_to_its_glue():
                             (bf.MEDIACH + bf.STUB_BYTES, C["ROM_FLOPPY_CHECKMEDIA"]),
                             (bf.CHECKMEDIA + bf.STUB_BYTES, bf.RWABS),
                             (bf.RWABS + bf.STUB_BYTES, C["ROM_FLOPPY_FLOPRW"]),
+                            (bf.FLOPRW + bf.STUB_BYTES, C["ROM_FLOPPY_RANDOM"]),
                             (bf.HDV_BOOT + bf.STUB_BYTES, C["ROM_FLOPPY_PROTOBT"]),
+                            (bf.GETIWORD_ENTRY + bf.STUB_BYTES, bf.PROBE),
                             (bf.PROBE + bf.STUB_BYTES, C["ROM_FLOPPY_FLOPRD"]),
                             (bf.FLOPRD + bf.STUB_BYTES, C["ROM_FLOPPY_FLOPWR"]),
                             (bf.FLOPWR + bf.STUB_BYTES, C["ROM_FLOPPY_FLOPFMT"]),
@@ -159,12 +162,13 @@ def test_the_jump_at_each_ported_entry_is_a_jmp_to_its_glue():
                             (C["ROM_FLOPPY_PRIMITIVES"], C["ROM_FLOPPY_LOWER_END"]))
     entries = (bf.PROBE, bf.FLOPRD, bf.FLOPWR, bf.FLOPFMT, bf.FLOPVER, C["ROM_FLOPPY_LOWER_END"])
     assert bf.ROM_TEXT_STILL_RUN == (*((one + bf.STUB_BYTES, other) for one, other in zip(entries, entries[1:])),
-                                     bf.SUM_WORDS, bf.GETIWORD)   # (`sum_words`: Protobt still calls it; `getiword`:
-    assert bf.SUM_WORDS == (C["ROM_FLOPPY_SUM_WORDS"], C["ROM_FLOPPY_GETIWORD"])     # the ROM's floprw until UD3b)
-    assert bf.GETIWORD == (C["ROM_FLOPPY_GETIWORD"], bf.PROBE)
+                                     bf.SUM_WORDS)                # (`sum_words`: the ROM's Protobt still calls it)
+    assert bf.SUM_WORDS == (C["ROM_FLOPPY_SUM_WORDS"], C["ROM_FLOPPY_GETIWORD"])
     for entry in bf.PORTED:         # each jump replaces the ROM's first instructions: the upper's `link a6` (hdv_boot's
         if entry == bf.HDV_INIT:    # and the first word of its `movem.l d6-d7,-(sp)`: no ROM branch reaches `$fc1564`);
             assert _rom_long(entry) == LINK_A6 << 16 | HDV_INIT_LOCALS_NEGATED       # the probe's `lea`; the readers' and
+        elif entry == bf.GETIWORD_ENTRY:    # (UD3b: its `link a6,#-4`, then the first word of its `movea.l 8(a6),a0`)
+            assert _rom_long(entry) == LINK_A6 << 16 | GETIWORD_LOCALS_NEGATED
         elif entry in UPPER_FRAMES:  # (UD2, UD3a: the `link a6` and the `movem.l`'s first two words)
             assert _rom_long(entry) == LINK_A6 << 16 | UPPER_FRAMES[entry][0]
             assert _rom_long(entry + 4) == MOVEM_L_PREDECREMENT << 16 | UPPER_FRAMES[entry][1]

@@ -2911,6 +2911,7 @@ var 0x2a46 flop_media_delay
 var 0x8062 flop_probe_status
 fn 0xfc11e4 flop_checkmedia
 fn 0xfc1340 flop_floprw
+cmt 0xfc1340 floprw(flag@8.w, buf@10.l, rec@14.w, drive@16.w, count@18.w): the floppy's multi-sector pass loop under Rwabs; odd buffers bounce through $16da one sector at a time (bug 6: a failed read still copies $16da out); a drive never logged in gets cylinder/spt := 9 (bug 7); record divided signed (bug 8). Ported in recreate/src/boot/floppy/upper.c (floppy_floprw).
 fn 0xfc1714 getiword
 fn 0xfc0c0c flop_bounce_copy
 fn 0xfc0c2e hdv_init_thunk

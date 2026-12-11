@@ -1,9 +1,8 @@
 /* THE FLOPPY'S UPPER DRIVER in C (D4 phases UD1: hdv_init and hdv_boot; UD2: Getbpb, Mediach and getiword; UD3a:
- * checkmedia and Rwabs) — the ROM's [$fc0f44, $fc0fc0), [$fc1560, $fc15f8), [$fc0fca, $fc1340) and [$fc1714, $fc173a),
- * each entry reached through a 6-byte `jmp` laid at its ROM entry (R-P4-2), so the vectors the head installs ($46a, $472,
- * $476, $47a, $47e) and the ROM's own thunk reach ours unchanged. getiword has no jump (UD2): ours is called by our Getbpb;
- * the ROM's floprw ($fc1340, the ROM's until UD3b: our Rwabs calls it) keeps the ROM's, and reaches our checkmedia through
- * its jump.
+ * checkmedia and Rwabs; UD3b: floprw) — the ROM's [$fc0f44, $fc0fc0), [$fc1560, $fc15f8), [$fc0fca, $fc1510) and
+ * [$fc1714, $fc173a), each entry reached through a 6-byte `jmp` laid at its ROM entry (R-P4-2), so the vectors the head
+ * installs ($46a, $472, $476, $47a, $47e) and the ROM's own thunk reach ours unchanged. Ours calls ours by name; the bounce
+ * ($fc0c0c) and the critical-error handler ($fc07e8) stay the ROM's, called by address on both shores.
  *
  *   $fc0f44  hdv_init: Mediach's delay 300 ticks, no drive counted, the one-drive letter A:; for drives 0 and 1 the
  *            media-change mode cleared, the drive PROBED (the lower driver, `$fc173a`), its answer kept at $8062[d];
@@ -251,8 +250,8 @@ static inline int16_t drive_argument(void)
 /* $fc1714 — getiword: the little-endian word at the address in its argument slot. A0 and A1 that address, D1's LOW WORD its
  * first byte (its high word left: the ROM's `ext.w` / `and.w`), D0 the word (its high word cleared — the ROM's keeps it;
  * every caller of ours writes D0 whole before a return: unobservable), X clear (`lsl.l #8` of a byte). Entered by our
- * Getbpb's `jsr` with the argument in the caller's slot, as the ROM's `bsr` — no jump laid at $fc1714: the ROM's floprw,
- * the ROM's until UD3b, keeps calling the ROM's own (the `sum_words` precedent, R-UD-12). Its byte reads are byte 0, byte 1,
+ * Getbpb's and floprw's `jsr` with the argument in the caller's slot, as the ROM's `bsr`; its jump at $fc1714 laid since
+ * UD3b, when the last ROM caller (floprw) became ours. Its byte reads are byte 0, byte 1,
  * byte 0 again where the ROM's are byte 1, byte 0 (review RUD2a's NIT-1): RAM keeps no read ledger, so nothing sees it. */
 uint32_t floppy_getiword(void)
 {
@@ -457,10 +456,10 @@ uint32_t floppy_mediach(void)
     return leave_mediach(elapsed);
 }
 
-/* ==== D4 UD3a: checkmedia AND RWABS, OVER THE ROM'S floprw ==============================================================
+/* ==== D4 UD3a: checkmedia AND RWABS ======================================================================================
  * checkmedia keeps the drive in D6, Mediach's answer then the serial's index in D7 (as Getbpb its index), Floprd's answer
- * then the critical handler's in D5, the record in A5; Rwabs the drive in D7 (its high word the caller's: the ROM's floprw
- * saves it whole at its first lower call, $a28), checkmedia's answer sign-extended in D6. */
+ * then the critical handler's in D5, the record in A5; Rwabs the drive in D7 (its high word the caller's: floprw's first
+ * lower call saves it whole, $a28), checkmedia's answer sign-extended in D6. */
 register int32_t transfer_answer __asm__("d5");
 /* ...checkmedia's names for Getbpb's register globals (the registers fix the reuse): D6 the drive, D7 Mediach's answer
  * then the serial's index */
@@ -486,7 +485,7 @@ static inline uint32_t mediach_of_the_drive(void)
  * RUD3a's probe: `-fno-strict-aliasing` still in force inside it; the object byte-identical to a `-fno-reorder-blocks`
  * command-line build). GCC documents `optimize` as not for production code: a drift is caught by the frame guard
  * (`-Wframe-larger-than=0`) and the batteries' byte, register and stack pins. UD1's and UD2's routines keep their
- * reordered exits: their pins stand. */
+ * reordered exits: their pins stand. floprw (UD3b) shares its exit the same way. */
 #define ONE_EXIT __attribute__((optimize("no-reorder-blocks")))
 
 /* `$fc12ac`: checkmedia's exit — D4's slot tested and dropped (the flags it returns), D5-D7 / A5 the caller's. */
@@ -571,8 +570,204 @@ serial_differs:
 #undef mediach_answer
 #undef serial_index
 
+/* ==== D4 UD3b: floprw ==================================================================================================
+ * floprw keeps a pass's sector count in D3, its sector in the cylinder in D4 (the quotient above it: `divs` and `swap`),
+ * its side in D5, its track in D6 (the remainder above it), its answer in D7 (the first pass's D7 Rwabs's drive, its
+ * high word the caller's), the record in A5 — the images the lower driver saves at $a28. D7's LONG is read and written by
+ * asm alone: its global is Getbpb's word (`sector_bytes`), and one register takes one global. */
+register int16_t pass_count __asm__("d3");
+register int16_t cylinder_sector __asm__("d4");
+#define pass_side transfer_answer
+#define pass_track cluster_sectors
+#define floprw_answer sector_bytes      /* D7: the LONG answer, its global Getbpb's word (the asm alone reads the long) */
+
+#define FLOPRW_ARGUMENT(offset, type) (*(type *)(rom_frame + (offset)))
+#define FLOPRW_ODD (*(int16_t *)(rom_frame + FLOPRW_ODD_SLOT))
+#define FLOPRW_TRANSFER (*(uint32_t *)(rom_frame + FLOPRW_TRANSFER_SLOT))
+#define AT_A6(offset) AS_ASM_TEXT(offset) "(%%a6)"
+
+/* `$fc1394..$fc13a8`: the record number divided (SIGNED, R-UD-11 bug 8) by the cylinder — the track in D6's low word, the
+ * remainder above it; the sector in the cylinder in D4's low word, the track above it (`swap`): the whole longs the lower
+ * driver saves, so one asm (in C the frame guard fails: an 8-byte spill, measured by review RUD3b). */
+static inline void place_the_record(void)
+{
+    __asm__ volatile ("move.w %c2(%%a6),%0\n\t"
+                      "ext.l %0\n\t"
+                      "divs.w %c3(%4),%0\n\t"
+                      "move.w %c2(%%a6),%1\n\t"
+                      "ext.l %1\n\t"
+                      "divs.w %c3(%4),%1\n\t"
+                      "swap %1"
+                      : "=d"(pass_track), "=d"(cylinder_sector)
+                      : "i"(FLOPRW_RECORD), "i"(DRIVE_BPB_CYLINDER), "a"(drive_s_entry) : "cc");
+}
+
+/* `$fc1402..$fc1420` (and Flopver's, Floprd's): the transfer `entry` of the pass — the count where SP stands, side, track,
+ * sector, the drive, the unread long, the buffer (`buffer`: asm text) — its answer moved to D7 (`move.l d0,d7`). */
+#define TRANSFER(entry, buffer) ({                                                                                         \
+    register uint32_t answer_ __asm__("d0");                                                                              \
+    __asm__ volatile ("move.w %5,(%%sp)\n\t"                                                                              \
+                      "move.w %6,-(%%sp)\n\t"                                                                             \
+                      "move.w %7,-(%%sp)\n\t"                                                                             \
+                      "move.w %8,-(%%sp)\n\t"                                                                             \
+                      "move.w %c2(%%a6),-(%%sp)\n\t"                                                                      \
+                      "clr.l -(%%sp)\n\t"                                                                                 \
+                      "move.l " buffer ",-(%%sp)\n\t"                                                                      \
+                      "jsr (%c3).l\n\t"                                                                                   \
+                      "adda.l #%c4,%%sp\n\t"                                                                              \
+                      "move.l %0,%1"                                                                                      \
+                      : "=d"(answer_), "=d"(floprw_answer)                                                                \
+                      : "i"(FLOPRW_DRIVE), "i"(entry), "i"(FLOPRD_ARGUMENT_BYTES),                                        \
+                        "d"(pass_count), "d"(pass_side), "d"(pass_track), "d"(cylinder_sector)                            \
+                      : ROM_CALL_CLOBBERS);                                                                               \
+    answer_; })
+
+/* `$fc13f2..$fc1400`, `$fc1490..$fc149e`: the ROM's bounce ($fc0c0c, kept: R-UD-12) of 512 bytes `from` -> `to` (asm
+ * text), `to` laid where SP stands. */
+#define BOUNCE(from, to) __asm__ volatile ("move.l " to ",(%%sp)\n\t"                                                    \
+                                           "move.l " from ",-(%%sp)\n\t"                                                  \
+                                           "jsr (%c0).l\n\t"                                                              \
+                                           "addq.l #4,%%sp" : : "i"(ROM_FLOPPY_BOUNCE) : "d0", ROM_CALL_CLOBBERS)
+#define THE_BUFFER AT_A6(FLOPRW_BUFFER)
+#define THE_TRANSFER AT_A6(FLOPRW_TRANSFER_SLOT)
+#define THE_BOUNCE_BUFFER "#" AS_ASM_TEXT(BOOT_DISK_BUFFER)
+
+/* `$fc1454..$fc145e`: getiword of the verify's list (its first word: a sector listed) — the argument where SP stands. */
+static inline uint16_t first_listed(void)
+{
+    register uint32_t value __asm__("d0");
+
+    __asm__ volatile ("move.l %1,(%%sp)\n\t"
+                      "jsr floppy_getiword"
+                      : "=d"(value) : "i"(BOOT_DISK_BUFFER) : ROM_CALL_CLOBBERS);
+    return value;
+}
+
+/* `$fc14a4..$fc14b4`: the critical handler asked of D7 — the drive where SP stands, D7's low word pushed under it
+ * (R-UD-11 bug 12) — its answer D7's too. D0 it. */
+static inline int32_t critical_answer_of_the_error(void)
+{
+    register int32_t answer __asm__("d0");
+
+    __asm__ volatile ("move.w %c2(%%a6),(%%sp)\n\t"
+                      "move.l %1,%0\n\t"
+                      "move.w %0,-(%%sp)\n\t"
+                      "jsr (%c3).l\n\t"
+                      "addq.l #2,%%sp\n\t"
+                      "move.l %0,%1"
+                      : "=d"(answer), "+d"(floprw_answer) : "i"(FLOPRW_DRIVE), "i"(ROM_FLOPPY_CRITICAL_CALL)
+                      : ROM_CALL_CLOBBERS);
+    return answer;
+}
+
+/* `$fc14c6..$fc14ca`: our checkmedia of the drive, laid where SP stands (the ROM's `bsr.w`; ours by name). D0 its answer. */
+static inline uint32_t checkmedia_of_floprw_s_drive(void)
+{
+    register uint32_t answer __asm__("d0");
+
+    __asm__ volatile ("move.w %c1(%%a6),(%%sp)\n\t"
+                      "jsr floppy_checkmedia" : "=d"(answer) : "i"(FLOPRW_DRIVE) : ROM_CALL_CLOBBERS);
+    return answer;
+}
+
+/* `$fc14e8..$fc14ee`: the pass's bytes, D3 sign-extended shifted by D1 = 9 — the D1 the ROM leaves (C sign-extends
+ * through A0, `movea.w d3,a0`, and A0 is held at the return: measured). D0 them. */
+static inline int32_t bytes_passed(void)
+{
+    register int32_t bytes __asm__("d0");
+
+    __asm__ ("move.w %2,%0\n\t"
+             "ext.l %0\n\t"
+             "moveq #%c1,%%d1\n\t"
+             "asl.l %%d1,%0" : "=d"(bytes) : "i"(FLOPRW_SECTOR_SHIFT), "d"(pass_count) : "d1", "cc");
+    return bytes;
+}
+
+#define D7_IS(value) __asm__ volatile ("moveq #%c1,%0" : "=d"(floprw_answer) : "i"(value))
+
+/* `$fc1506`: floprw's exit — D2's slot tested and dropped (the flags it returns), D3-D7 / A5 the caller's. */
+static inline uint32_t leave_floprw(uint32_t answer)
+{
+    register uint32_t answer_in_d0 __asm__("d0") = answer;
+
+    __asm__ volatile ("tst.l (%%sp)+\n\t"
+                      "movem.l (%%sp)+,%%d3-%%d7/%%a5\n\t"
+                      "unlk %%a6" : "+d"(answer_in_d0) : : "cc", "memory");
+    return answer_in_d0;
+}
+
+/* $fc1340 — floprw: Rwabs's transfer, a pass each track's side — an odd buffer every pass one sector through $16da (the
+ * read copied back even where it failed: bug 6); the write verified where `_fverify` asks (a sector listed: -16); a
+ * failure the critical handler's (RETRY again, below flag 2 after checkmedia: CHANGED E_CHNG). A record with no cylinder
+ * made one side of 9 (bug 7); the record number divided signed (bug 8). */
+ONE_EXIT uint32_t floppy_floprw(void)
+{
+    __asm__ volatile ("link %%a6,#-%c0\n\t"                                                   /* ENTER */
+                      "movem.l %%d2-%%d7/%%a5,-(%%sp)" : : "i"(FLOPRW_LOCALS) : "memory");
+    drive_s_entry = (volatile uint8_t *)(intptr_t)(int16_t)(FLOPRW_ARGUMENT(FLOPRW_DRIVE, int16_t) << DRIVE_BPB_SHIFT);
+    IN_ITS_REGISTER(drive_s_entry);
+    drive_s_entry += DRIVE_BPB_RECORDS;
+    IN_ITS_REGISTER(drive_s_entry);
+    FLOPRW_ODD = FLOPRW_ARGUMENT(FLOPRW_BUFFER_LOW_BYTE, uint8_t) & 1;
+    if (!RECORD_FIELD(DRIVE_BPB_CYLINDER)) {
+        RECORD_FIELD(DRIVE_BPB_CYLINDER) = FLOPRW_NEVER_LOGGED_IN;
+        RECORD_FIELD(DRIVE_BPB_SPT) = FLOPRW_NEVER_LOGGED_IN;
+    }
+    while (FLOPRW_ARGUMENT(FLOPRW_COUNT, int16_t)) {
+        FLOPRW_TRANSFER = FLOPRW_ODD ? BOOT_DISK_BUFFER : FLOPRW_ARGUMENT(FLOPRW_BUFFER, uint32_t);
+        place_the_record();
+        if (cylinder_sector >= RECORD_FIELD(DRIVE_BPB_SPT)) {
+            pass_side = 1;
+            cylinder_sector -= RECORD_FIELD(DRIVE_BPB_SPT);
+        } else {
+            pass_side &= LOW_WORD_CLEARED;
+        }
+        if (FLOPRW_ODD) {
+            pass_count = 1;
+        } else {        /* the rest of the side, or the count where it is the smaller (in place: 6 B under the ROM's form) */
+            pass_count = RECORD_FIELD(DRIVE_BPB_SPT) - cylinder_sector;
+            if (pass_count >= FLOPRW_ARGUMENT(FLOPRW_COUNT, int16_t))
+                pass_count = FLOPRW_ARGUMENT(FLOPRW_COUNT, int16_t);
+        }
+        ++cylinder_sector;
+again:
+        if (FLOPRW_ARGUMENT(FLOPRW_WRITE_BYTE, uint8_t) & 1) {
+            if (FLOPRW_TRANSFER != FLOPRW_ARGUMENT(FLOPRW_BUFFER, uint32_t))
+                BOUNCE(THE_BUFFER, THE_TRANSFER);
+            if (!TRANSFER(ROM_FLOPPY_FLOPWR, THE_TRANSFER) && *(volatile int16_t *)SYSVAR_FVERIFY
+                && !TRANSFER(ROM_FLOPPY_FLOPVER, THE_BOUNCE_BUFFER) && first_listed())
+                D7_IS(FLOPRW_BAD_SECTORS);
+        } else {
+            TRANSFER(ROM_FLOPPY_FLOPRD, THE_TRANSFER);
+            if (FLOPRW_TRANSFER != FLOPRW_ARGUMENT(FLOPRW_BUFFER, uint32_t))
+                BOUNCE(THE_TRANSFER, THE_BUFFER);
+        }
+        __asm__ goto ("tst.l %0\n\t"
+                      "bge %l1" : : "d"(floprw_answer) : "cc" : transferred);
+        if (critical_answer_of_the_error() == CRITICAL_RETRY
+            && FLOPRW_ARGUMENT(FLOPRW_FLAG, int16_t) < RWABS_NO_MEDIA_CHECK
+            && (int16_t)checkmedia_of_floprw_s_drive() == MEDIACH_CHANGED)
+            D7_IS(RWABS_MEDIA_CHANGED);
+transferred:
+        __asm__ goto ("cmpi.l #%c0,%1\n\t"
+                      "beq %l2" : : "i"(CRITICAL_RETRY), "d"(floprw_answer) : "cc" : again);
+        __asm__ goto ("tst.l %0\n\t"
+                      "blt %l1" : : "d"(floprw_answer) : "cc" : failed);
+        FLOPRW_ARGUMENT(FLOPRW_BUFFER, int32_t) += bytes_passed();
+        FLOPRW_ARGUMENT(FLOPRW_RECORD, int16_t) += pass_count;
+        FLOPRW_ARGUMENT(FLOPRW_COUNT, int16_t) -= pass_count;
+    }
+    return leave_floprw(0);
+failed:
+    {
+        register uint32_t answer __asm__("d0");
+        __asm__ ("move.l %1,%0" : "=d"(answer) : "d"(floprw_answer));
+        return leave_floprw(answer);
+    }
+}
+
 /* `$fc1300`: our checkmedia of Rwabs's drive (D7) laid in D5's slot where SP stands; its answer SIGN-EXTENDED into D6 too
- * (`ext.l d0 / move.l d0,d6`: the ROM's floprw saves D6 whole in its frame). */
+ * (`ext.l d0 / move.l d0,d6`: floprw saves D6 whole in its frame). */
 static inline int32_t checkmedia_of_the_drive(void)
 {
     register uint32_t answer __asm__("d0");
@@ -597,9 +792,9 @@ static inline uint32_t e_chng_where_changed(void)
     return answer;
 }
 
-/* `$fc131c..$fc1330`: the ROM's floprw ($fc1340, the ROM's until UD3b) of the transfer — the count in D5's slot where SP
- * stands, the drive (D7), the record, the buffer, the flag — its `bsr` made a `jsr` at the same depth. D0 its answer. */
-static inline uint32_t the_rom_s_floprw(void)
+/* `$fc131c..$fc1330`: our floprw of the transfer — the count in D5's slot where SP stands, the drive (D7), the record, the
+ * buffer, the flag — the ROM's `bsr` made a `jsr` by name, at the same depth. D0 its answer. */
+static inline uint32_t floprw_of_the_transfer(void)
 {
     register uint32_t answer __asm__("d0");
 
@@ -608,11 +803,10 @@ static inline uint32_t the_rom_s_floprw(void)
                       "move.w %c2(%%a6),-(%%sp)\n\t"
                       "move.l %c3(%%a6),-(%%sp)\n\t"
                       "move.w %c4(%%a6),-(%%sp)\n\t"
-                      "jsr (%c5).l\n\t"
-                      "adda.l #%c6,%%sp"
+                      "jsr floppy_floprw\n\t"
+                      "adda.l #%c5,%%sp"
                       : "=d"(answer)
-                      : "i"(RWABS_COUNT), "i"(RWABS_RECORD), "i"(RWABS_BUFFER), "i"(RWABS_FLAG), "i"(ROM_FLOPPY_FLOPRW),
-                        "i"(FLOPRW_ARGUMENT_BYTES)
+                      : "i"(RWABS_COUNT), "i"(RWABS_RECORD), "i"(RWABS_BUFFER), "i"(RWABS_FLAG), "i"(FLOPRW_ARGUMENT_BYTES)
                       : ROM_CALL_CLOBBERS);
     return answer;
 }
@@ -631,8 +825,8 @@ static inline uint32_t leave_rwabs(uint32_t answer)
 #define RWABS_ARGUMENT(offset, type) (*(const type *)(rom_frame + (offset)))
 
 /* $fc12b6 — Rwabs (`hdv_rw`): drive 2 and up E_UNDEV, no drive counted -2, a NULL buffer the count's low byte made the
- * drive's mode (bug 9) and 0; below flag 2 checkmedia first (CHANGED: E_CHNG, any other non-zero its answer); then the
- * ROM's floprw. The drive and the flag compared SIGNED (bug 4). */
+ * drive's mode (bug 9) and 0; below flag 2 checkmedia first (CHANGED: E_CHNG, any other non-zero its answer); then
+ * floprw. The drive and the flag compared SIGNED (bug 4). */
 ONE_EXIT uint32_t floppy_rwabs(void)
 {
     __asm__ volatile ("link %%a6,#0\n\t"                                                       /* ENTER */
@@ -655,7 +849,7 @@ ONE_EXIT uint32_t floppy_rwabs(void)
     } else if (RWABS_ARGUMENT(RWABS_FLAG, int16_t) < RWABS_NO_MEDIA_CHECK && checkmedia_of_the_drive())
         answer = e_chng_where_changed();
     else
-        answer = the_rom_s_floprw();
+        answer = floprw_of_the_transfer();
     return leave_rwabs(answer);
 }
 

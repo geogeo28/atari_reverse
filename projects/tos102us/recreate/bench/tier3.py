@@ -4417,8 +4417,8 @@ BOOT_FLOPPY_CALL_LINE = ("{indent}  a call of the lower floppy driver at its arr
                          "ledger, the chip, the disks (`boot_floppy.differences`)")
 BOOT_FLOPPY_UPPER_CALL_LINE = ("{indent}  a call of the upper floppy driver at its arrival, the whole call each shore's own (ours: "
                                "the jump laid at the ROM's entry and our body, the lower driver's calls inside it ours; the "
-                               "ROM's: its driver text ours ports); hdv_boot's thunk, the critical-error handler and (Rwabs's) the "
-                               "ROM's floprw, which both shores run: {rest} cycles, held equal, in neither column; the upper driver's own {upper_ours} / "
+                               "ROM's: its driver text ours ports); hdv_boot's thunk, the critical-error handler and the odd buffer's "
+                               "bounce, which both shores run: {rest} cycles, held equal, in neither column; the upper driver's own {upper_ours} / "
                                "{upper_rom} cycles, under the bar too (R-UD-6); held: every register (no scratch named, "
                                "R-UD-4), the megabyte and the stores outside the call's own frames (above the chain's floor "
                                "`$74ff` for B6's calls; under the entry SP on GEMDOS's stack, `B4_CALL_FRAMES` (each entry its own), for B4's), "
@@ -4441,10 +4441,10 @@ BOOT_DISPLAY_SLICE_LINE = ("{indent}  a slice of the boot in C on its own cycles
 
 
 BOOT_LAUNCH_SLICE_LINE = ("{indent}  a slice of the boot as the ROM's bytes on its own cycles (the overlay's on ours, the launch's text and "
-                          "the AUTO runner's on the ROM's); instructions each run's whole; GEMDOS, the BIOS and the ROM's "
-                          "floprw (the floppy through the kit's FDC model, the clock answered at its probe's entry) both "
+                          "the AUTO runner's on the ROM's); instructions each run's whole; GEMDOS and the BIOS (the "
+                          "floppy through the kit's FDC model, the clock answered at its probe's entry) both "
                           "run {rest} cycles, held equal, in neither column; the floppy driver ours ports (the lower "
-                          "driver, Getbpb, Mediach), each shore's own, is priced in neither column either (R-P5-4; pinned per row, "
+                          "driver and the upper), each shore's own, is priced in neither column either (R-P5-4; pinned per row, "
                           "`test_boot_launch.OUR_DRIVER`); held: every register, the megabyte outside the pre-init mask "
                           "with our linked addresses mapped back, the stores, the GEMDOS traps, the FDC model's ledger, its "
                           "chip and port A, every ledger (`boot_launch.differences`)")

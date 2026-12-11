@@ -1,6 +1,6 @@
-"""THE FLOPPY'S UPPER DRIVER HELD (D4 UD1, UD2, UD3a, `test/boot_floppy.py`): our hdv_init `$fc0f44`, hdv_boot `$fc1560`,
-Getbpb `$fc0fca`, Mediach `$fc117a`, checkmedia `$fc11e4` and Rwabs `$fc12b6` in C (B6 calls the first two, B4's GEMDOS
-the others; our Rwabs calls the ROM's floprw `$fc1340` until UD3b, which reaches our checkmedia through its jump),
+"""THE FLOPPY'S UPPER DRIVER HELD (D4 UD1, UD2, UD3a, UD3b, `test/boot_floppy.py`): our hdv_init `$fc0f44`, hdv_boot
+`$fc1560`, Getbpb `$fc0fca`, Mediach `$fc117a`, checkmedia `$fc11e4`, Rwabs `$fc12b6`, floprw `$fc1340` and getiword `$fc1714`
+in C (B6 calls the first two, B4's GEMDOS the others; floprw, checkmedia and getiword ours calls by name),
 against the ROM's own, each call priced on the WHOLE call at its arrival (R-UD-6: the lower driver's calls inside it ours
 under ours, R-UD-3) and on the upper driver's own cycles, both under the bar. Held here: every arrival on every surface —
 EVERY register (no scratch named: R-UD-4's mask is empty), the stack above the chain's floor, every ledger, the chip,
@@ -140,8 +140,24 @@ RWABS_CHECKMEDIA_CRITICAL = ("STAGED (R-UD-7): Rwabs of drive B: (empty), mode 1
 RWABS_FLOPRW_CRITICAL = "STAGED (R-UD-7): Rwabs of drive B: (empty), RETRY then {second} (floprw's: its checkmedia)"
 RWABS_NEGATIVE_FLAG = "STAGED (R-UD-7): Rwabs, flag $fffe (negative: the media check made), mode 2 (E_CHNG)"
 RWABS_NULL_ON_B = "STAGED (R-UD-7): Rwabs of drive B:, a NULL buffer, count 2 (B:'s mode laid, A2 the drive)"
+# (UD3b) floprw's
+RWABS_MULTI_PASS = "STAGED (R-UD-7): Rwabs, 20 records from 5 (three passes: across a side and a track)"
+RWABS_WRITE_VERIFIED = "STAGED (R-UD-7): Rwabs, a write of 2 records from 8 (across a side), `_fverify` set (each pass verified)"
+RWABS_WRITE_UNVERIFIED = "STAGED (R-UD-7): Rwabs, a write of 2 records from 8 (across a side), `_fverify` 0"
+RWABS_ODD_READ = "STAGED (R-UD-7): Rwabs, an odd buffer, 2 records from 8 (each through $16da)"
+RWABS_ODD_WRITE = "STAGED (R-UD-7): Rwabs, a write from an odd buffer, 2 records from 8 (each through $16da)"
+RWABS_ODD_FAILED = "STAGED (R-UD-7): Rwabs of drive B: (empty), an odd buffer, RETRY then an error ($16da copied back: bug 6 kept)"
+RWABS_NEVER_LOGGED_IN = ("STAGED (R-UD-7): Rwabs of drive B: (empty), record 10, RETRY then an error (never logged in: one side of 9, "
+                         "bug 7 kept)")
+RWABS_NEGATIVE_RECORD = "STAGED (R-UD-7): Rwabs, record $8000 (negative: bug 8 kept)"
+RWABS_NO_DELAY = ("STAGED (R-UD-7): Rwabs of drive B: (empty), the media delay laid 0, RETRY then IGNORE (floprw's checkmedia: "
+                  "E_CHNG)")            # (user ruling R-UD3b-1)
+RWABS_FLAG_2_FAILED = ("STAGED (R-UD-7): Rwabs of drive B: (empty), flag 2, RETRY then an error (no media check at floprw's "
+                       "retry)")        # (user ruling R-UD3b-2)
 SERIAL_BYTES = (0, harness.addrs.BOOT_SERIAL_BYTES - 1)
-RWABS_READ = ((13356, 13336), (1030, 1048), 0x0, (bf.FLOPRD,))
+RWABS_READ = ((14592, 14590), (2266, 2302), 0x0, (bf.FLOPRD,))
+WRITE_VERIFIED_TWICE = (bf.FLOPWR, bf.FLOPVER) * 2
+FAILED_TWICE = (bf.FLOPRD, bf.FLOPRD)
 RWABS_NULL_PINS = ((278, 306), (278, 306), 0x0, ())
 E_CHNG = C["RWABS_MEDIA_CHANGED"] & 0xffffffff
 AN_ERROR = 0xffffffff                   # the staged handler's second answer, -1
@@ -151,34 +167,49 @@ PINS.update({
     RWABS_NULL.format(count=3): RWABS_NULL_PINS,
     RWABS_NO_FLOPS: ((222, 228), (222, 228), 0xfffffffe, ()),
     RWABS_NO_SUCH_DRIVE: ((212, 202), (212, 202), 0xfffffff1, ()),
-    RWABS_FLAG_2: ((12720, 12670), (394, 382), 0x0, (bf.FLOPRD,)),
+    RWABS_FLAG_2: ((13956, 13924), (1630, 1636), 0x0, (bf.FLOPRD,)),
     RWABS_CHANGED: ((782, 824), (782, 824), E_CHNG, ()),
-    RWABS_PAST: ((13362, 13336), (1036, 1048), 0x0, (bf.FLOPRD,)),
-    RWABS_SAME_SERIAL: ((26176, 26192), (1524, 1616), 0x0, (bf.FLOPRD, bf.FLOPRD)),
-    RWABS_LATCHED: ((26150, 26162), (1498, 1586), 0x0, (bf.FLOPRD, bf.FLOPRD)),
+    RWABS_PAST: ((14598, 14590), (2272, 2302), 0x0, (bf.FLOPRD,)),
+    RWABS_SAME_SERIAL: ((27412, 27446), (2760, 2870), 0x0, (bf.FLOPRD, bf.FLOPRD)),
+    RWABS_LATCHED: ((27386, 27416), (2734, 2840), 0x0, (bf.FLOPRD, bf.FLOPRD)),
     RWABS_SERIAL.format(at=SERIAL_BYTES[0]): ((13510, 13556), (1184, 1268), E_CHNG, (bf.FLOPRD,)),
     RWABS_SERIAL.format(at=SERIAL_BYTES[1]): ((13658, 13724), (1332, 1436), E_CHNG, (bf.FLOPRD,)),
     RWABS_CHECKMEDIA_CRITICAL.format(second="IGNORE"): ((96543912, 96545528), (1456, 1548), E_CHNG, (bf.FLOPRD, bf.FLOPRD)),
     RWABS_CHECKMEDIA_CRITICAL.format(second="an error"): ((96543852, 96545432), (1396, 1452), AN_ERROR, (bf.FLOPRD, bf.FLOPRD)),
-    RWABS_FLOPRW_CRITICAL.format(second="IGNORE"): ((96544088, 96545648), (1632, 1668), 0x0, (bf.FLOPRD, bf.FLOPRD)),
-    RWABS_FLOPRW_CRITICAL.format(second="an error"): ((96544088, 96545648), (1632, 1668), AN_ERROR, (bf.FLOPRD, bf.FLOPRD)),
+    RWABS_FLOPRW_CRITICAL.format(second="IGNORE"): ((96545824, 96547428), (3368, 3448), 0x0, FAILED_TWICE),
+    RWABS_FLOPRW_CRITICAL.format(second="an error"): ((96545694, 96547316), (3238, 3336), AN_ERROR, FAILED_TWICE),
     RWABS_NEGATIVE_FLAG: ((782, 824), (782, 824), E_CHNG, ()),
     RWABS_NULL_ON_B: RWABS_NULL_PINS,
+    RWABS_MULTI_PASS: ((94126, 92648), (4074, 4138), 0x0, (bf.FLOPRD,) * 3),
+    RWABS_WRITE_VERIFIED: ((59186, 59280), (3894, 4004), 0x0, WRITE_VERIFIED_TWICE),
+    RWABS_WRITE_UNVERIFIED: ((29934, 29920), (3234, 3320), 0x0, (bf.FLOPWR,) * 2),
+    RWABS_ODD_READ: ((27876, 27856), (3224, 3280), 0x0, (bf.FLOPRD,) * 2),
+    RWABS_ODD_WRITE: ((59240, 59340), (3948, 4064), 0x0, WRITE_VERIFIED_TWICE),
+    RWABS_ODD_FAILED: ((96545794, 96547422), (3338, 3442), AN_ERROR, FAILED_TWICE),
+    RWABS_NEVER_LOGGED_IN: ((96545694, 96547316), (3238, 3336), AN_ERROR, FAILED_TWICE),
+    RWABS_NEGATIVE_RECORD: ((73880, 75328), (3194, 3310), AN_ERROR, FAILED_TWICE),
+    RWABS_NO_DELAY: ((96545662, 96547316), (3206, 3336), E_CHNG, FAILED_TWICE),
+    RWABS_FLAG_2_FAILED: ((96544418, 96545936), (1962, 1956), AN_ERROR, FAILED_TWICE),
 })
-# ...and beside them (measured): THE REST — the ROM's floprw, both shores run it (ROM text in neither column, until UD3b),
-# and the critical handler's calls; where each Floprd arrives (floprw's, or checkmedia's own: its frame shallower); and
-# how deep each shore stores under the entry SP (`(the ROM's, ours)`, ours 4 deeper through floprw's Floprd: R-P5a-1).
-FLOPRW_S_FLOPRD_SP = 0x14c0             # Rwabs's frame (16), floprw's return, link and locals, saves and pushes
+# ...and beside them (measured): THE REST — the critical handler's calls and the odd buffer's bounces ($fc0c0c, the ROM's
+# on both shores, R-UD-12); where each lower call arrives (floprw's, or checkmedia's own: its frame shallower); and how deep
+# each shore stores under the entry SP (`(the ROM's, ours)`, ours 4 deeper through floprw's Floprd: R-P5a-1).
+FLOPRW_S_TRANSFER_SP = 0x14c0           # Rwabs's frame (16), floprw's return, link and locals, saves and pushes
 CHECKMEDIA_S_FLOPRD_SP = 0x14d8         # Rwabs's frame (16), checkmedia's return, link, saves and pushes
-FLOPRW_READ_CYCLES = 1254               # the ROM's floprw of one sector, its Floprd ours
+BOUNCE_CYCLES = 6844                    # one bounce of 512 bytes, its call and return (64 x 8 `move.b`)
 RWABS_READ_DEPTHS = (0x6c, 0x70)        # through floprw's Floprd
+RWABS_WRITE_DEPTHS = (0x6c, 0x74)       # ...and its Flopwr (ours 8 deeper: our lower driver's write path)
 RWABS_OWN_DEPTHS = (0x10, 0x10)         # Rwabs's own frame and saves
 RWABS_CHANGED_DEPTHS = (0x40, 0x40)     # ...checkmedia's and Mediach's frames under it
 RWABS_SERIAL_DEPTHS = (0x54, 0x58)      # ...through checkmedia's Floprd
 RWABS_CHECKMEDIA_TIMEOUT_DEPTHS = (0x58, 0x58)  # ...where its wait times out (the ROM's force-interrupt as deep)
 RWABS_FLOPRW_TIMEOUT_DEPTHS = (0x74, 0x74)      # ...and floprw's
+RWABS_NO_MEDIA_CHECK_TIMEOUT_DEPTHS = (0x70, 0x70)  # ...floprw's at flag 2 (no checkmedia at its retry)
+RWABS_RETRY_CHECKMEDIA_DEPTHS = (0x8c, 0x8c)    # ...through floprw's retry checkmedia's own Floprd (the delay laid 0)
+FLOPRW_S_CHECKMEDIA_S_FLOPRD_SP = 0x14a4        # ...that Floprd's arrival, under checkmedia's frame under floprw's
 RwabsRow = namedtuple("RwabsRow", "rest lower_sps depths")
-RWABS_READ_ROW = RwabsRow(FLOPRW_READ_CYCLES, (FLOPRW_S_FLOPRD_SP,), RWABS_READ_DEPTHS)
+RWABS_READ_ROW = RwabsRow(0, (FLOPRW_S_TRANSFER_SP,), RWABS_READ_DEPTHS)
+RWABS_FAILED_ROW = RwabsRow(CRITICAL_CALL_CYCLES, (FLOPRW_S_TRANSFER_SP,) * 2, RWABS_FLOPRW_TIMEOUT_DEPTHS)
 RWABS_UNMOVED_ROW = RwabsRow(0, (), RWABS_OWN_DEPTHS)
 RWABS_ROWS = {
     **{bf.B4_RWABS.format(disk=disk): RWABS_READ_ROW for disk in bf.boot_launch.CAPTURED},
@@ -189,18 +220,26 @@ RWABS_ROWS = {
     RWABS_FLAG_2: RWABS_READ_ROW,
     RWABS_CHANGED: RwabsRow(0, (), RWABS_CHANGED_DEPTHS),
     RWABS_PAST: RWABS_READ_ROW,
-    RWABS_SAME_SERIAL: RwabsRow(FLOPRW_READ_CYCLES, (CHECKMEDIA_S_FLOPRD_SP, FLOPRW_S_FLOPRD_SP), RWABS_READ_DEPTHS),
-    RWABS_LATCHED: RwabsRow(FLOPRW_READ_CYCLES, (CHECKMEDIA_S_FLOPRD_SP, FLOPRW_S_FLOPRD_SP), RWABS_READ_DEPTHS),
+    RWABS_SAME_SERIAL: RwabsRow(0, (CHECKMEDIA_S_FLOPRD_SP, FLOPRW_S_TRANSFER_SP), RWABS_READ_DEPTHS),
+    RWABS_LATCHED: RwabsRow(0, (CHECKMEDIA_S_FLOPRD_SP, FLOPRW_S_TRANSFER_SP), RWABS_READ_DEPTHS),
     **{RWABS_SERIAL.format(at=at): RwabsRow(0, (CHECKMEDIA_S_FLOPRD_SP,), RWABS_SERIAL_DEPTHS) for at in SERIAL_BYTES},
     **{RWABS_CHECKMEDIA_CRITICAL.format(second=second):
        RwabsRow(CRITICAL_CALL_CYCLES, (CHECKMEDIA_S_FLOPRD_SP,) * 2, RWABS_CHECKMEDIA_TIMEOUT_DEPTHS)
        for second in bf.CRITICAL_ANSWERS},
-    RWABS_FLOPRW_CRITICAL.format(second="IGNORE"):
-        RwabsRow(2058, (FLOPRW_S_FLOPRD_SP,) * 2, RWABS_FLOPRW_TIMEOUT_DEPTHS),   # (floprw's two passes and the handler's calls)
-    RWABS_FLOPRW_CRITICAL.format(second="an error"):
-        RwabsRow(1946, (FLOPRW_S_FLOPRD_SP,) * 2, RWABS_FLOPRW_TIMEOUT_DEPTHS),
+    **{RWABS_FLOPRW_CRITICAL.format(second=second): RWABS_FAILED_ROW for second in bf.CRITICAL_ANSWERS},
     RWABS_NEGATIVE_FLAG: RwabsRow(0, (), RWABS_CHANGED_DEPTHS),
     RWABS_NULL_ON_B: RWABS_UNMOVED_ROW,
+    RWABS_MULTI_PASS: RwabsRow(0, (FLOPRW_S_TRANSFER_SP,) * 3, RWABS_READ_DEPTHS),
+    RWABS_WRITE_VERIFIED: RwabsRow(0, (FLOPRW_S_TRANSFER_SP,) * 4, RWABS_WRITE_DEPTHS),
+    RWABS_WRITE_UNVERIFIED: RwabsRow(0, (FLOPRW_S_TRANSFER_SP,) * 2, RWABS_WRITE_DEPTHS),
+    RWABS_ODD_READ: RwabsRow(2 * BOUNCE_CYCLES, (FLOPRW_S_TRANSFER_SP,) * 2, RWABS_READ_DEPTHS),
+    RWABS_ODD_WRITE: RwabsRow(2 * BOUNCE_CYCLES, (FLOPRW_S_TRANSFER_SP,) * 4, RWABS_WRITE_DEPTHS),
+    RWABS_ODD_FAILED: RWABS_FAILED_ROW._replace(rest=CRITICAL_CALL_CYCLES + 2 * BOUNCE_CYCLES),
+    RWABS_NEVER_LOGGED_IN: RWABS_FAILED_ROW,
+    RWABS_NEGATIVE_RECORD: RWABS_FAILED_ROW,
+    RWABS_NO_DELAY: RwabsRow(CRITICAL_CALL_CYCLES, (FLOPRW_S_TRANSFER_SP, FLOPRW_S_CHECKMEDIA_S_FLOPRD_SP),
+                             RWABS_RETRY_CHECKMEDIA_DEPTHS),
+    RWABS_FLAG_2_FAILED: RWABS_FAILED_ROW._replace(depths=RWABS_NO_MEDIA_CHECK_TIMEOUT_DEPTHS),
 }
 B4_NAMES = tuple(bf.B4_ARRIVALS)
 CRITICAL_ROWS = (RETRY_IGNORE, RETRY_ERROR)
@@ -621,7 +660,12 @@ def test_each_rwabs_staging_lays_only_what_it_names_and_is_labelled():
     assert not any(base.machine.ram[min(handler):max(handler) + 1])        # free RAM where the handler is laid (NIT-5)
     etv_critic = set(range(C["SYSVAR_ETV_CRITIC"], C["SYSVAR_ETV_CRITIC"] + boot.LONG_BYTES))
     clock = set(range(harness.addrs.SYSVAR_HZ_200, harness.addrs.SYSVAR_HZ_200 + boot.LONG_BYTES))
+    fverify = set(range(C["SYSVAR_FVERIFY"], C["SYSVAR_FVERIFY"] + boot.WORD_BYTES))
+    delay = set(range(C["FLOPPY_MEDIA_DELAY"], C["FLOPPY_MEDIA_DELAY"] + boot.LONG_BYTES))
+    assert struct.unpack_from(">I", base.machine.ram, C["FLOPPY_MEDIA_DELAY"])[0] == C["FLOPPY_MEDIA_DELAY_TICKS"]
     sector = bf.boot_launch.disk(bf.boot_launch.BLANK).image[:bf.SECTOR_BYTES]
+    band = set(range(bf.STAGED_RWABS_BAND, bf.STAGED_RWABS_BAND + bf.MULTI_PASS_RECORDS * bf.SECTOR_BYTES))
+    assert not any(base.machine.ram[min(band):max(band) + 1])              # (UD3b) free RAM where the band is claimed
 
     def argument(name, length):
         at = sp + C[name] - boot.LONG_BYTES
@@ -634,7 +678,10 @@ def test_each_rwabs_staging_lays_only_what_it_names_and_is_labelled():
         assert bf.STAGED_B4_LABEL in arrival.machine.label and arrival.machine.registers == base.machine.registers
         drive = 0 if spec.drive is None else spec.drive
         laid = ((argument("RWABS_FLAG", boot.WORD_BYTES) if spec.flag is not None else set())
-                | (argument("RWABS_BUFFER", boot.LONG_BYTES) if spec.null else set())
+                | (argument("RWABS_BUFFER", boot.LONG_BYTES) if spec.null or spec.band or spec.odd else set())
+                | (argument("RWABS_RECORD", boot.WORD_BYTES) if spec.record is not None else set())
+                | (fverify if spec.fverify is not None else set())
+                | (delay if spec.no_delay else set())
                 | (argument("RWABS_COUNT", boot.WORD_BYTES) if spec.count is not None else set())
                 | (argument("RWABS_DRIVE", boot.WORD_BYTES) if spec.drive is not None else set())
                 | (set(range(C["SYSVAR_NFLOPS"], C["SYSVAR_NFLOPS"] + boot.WORD_BYTES)) if spec.nflops is not None else set())
@@ -643,7 +690,8 @@ def test_each_rwabs_staging_lays_only_what_it_names_and_is_labelled():
                 | (clock if spec.clock is not None else set())
                 | (handler | etv_critic if spec.handler else set()))
         assert laid and _apart(arrival.machine.ram, base.machine.ram) <= laid, name
-        assert (arrival.boot_sector is None) == (spec.serial is None) == (not arrival.writable), name
+        assert (arrival.boot_sector is None) == (spec.serial is None), name
+        assert arrival.writable == (spec.serial is not None or bool((spec.flag or 0) & bf.RWABS_WRITE)), name
         if spec.serial is not None:
             assert _apart(arrival.boot_sector, sector) == {harness.addrs.BOOT_SERIAL_AT + spec.serial}, name
 
@@ -679,7 +727,7 @@ def test_a_negative_flag_is_compared_signed_the_media_check_made():
 
 def test_flag_2_reads_without_the_media_check_and_leaves_the_mode():
     assert _left(RWABS_FLAG_2)[C["FLOPPY_MEDIA_MODE"]] == harness.addrs.MEDIACH_CHANGED
-    assert PINS[RWABS_FLAG_2][2:] == (0, (bf.FLOPRD,)) and RWABS_ROWS[RWABS_FLAG_2].lower_sps == (FLOPRW_S_FLOPRD_SP,)
+    assert PINS[RWABS_FLAG_2][2:] == (0, (bf.FLOPRD,)) and RWABS_ROWS[RWABS_FLAG_2].lower_sps == (FLOPRW_S_TRANSFER_SP,)
     assert (PINS[RWABS_CHANGED][2], PINS[RWABS_CHANGED][3]) == (E_CHNG, ())     # (below flag 2 the same mode: E_CHNG)
 
 
@@ -713,15 +761,119 @@ RWABS_S_CHECKMEDIA_SP = RWABS_ARRIVAL_SP - 0x14   # Rwabs's `bsr`: its link and 
 FLOPRW_S_CHECKMEDIA_SP = 0x14d0         # floprw's `bsr.w $fc11e4` ($fc14ca), under its own frame (measured)
 
 
-def test_floprw_s_retry_reaches_checkmedia_through_its_jump_under_our_rwabs():
-    """floprw's critical RETRY (`$fc14ca`) calls checkmedia: the ROM's Rwabs reaches it twice (its own call, then
-    floprw's); ours once through the jump laid at `$fc11e4` — our Rwabs calls ours by name — at floprw's depth."""
-    name = RWABS_FLOPRW_CRITICAL.format(second="IGNORE")
+CHECKMEDIA_CALLS = {RWABS_FLOPRW_CRITICAL.format(second="IGNORE"): (RWABS_S_CHECKMEDIA_SP, FLOPRW_S_CHECKMEDIA_SP),
+                    RWABS_NO_DELAY: (RWABS_S_CHECKMEDIA_SP, FLOPRW_S_CHECKMEDIA_SP),
+                    RWABS_FLAG_2_FAILED: ()}
+
+
+@pytest.mark.parametrize("name", CHECKMEDIA_CALLS)
+def test_floprw_s_retry_calls_checkmedia_at_the_rom_s_depth_with_its_registers(name):
+    """floprw's critical RETRY (`$fc14ca`) calls checkmedia below flag 2: the ROM's Rwabs reaches it twice (its own call,
+    then floprw's), ours twice by name — each at the ROM's depth, the caller's D3-D7 / A3-A6 the ROM's; at flag 2 neither
+    Rwabs nor floprw's retry calls it (R-UD3b-2)."""
     arrival = bf.arrival_of(name)
     rom = bf.lower_arrivals(arrival, entries=(bf.CHECKMEDIA,))
-    ours = bf.lower_arrivals(arrival, laid=boot.overlays(*bf.pieces()), entries=(bf.CHECKMEDIA,))
-    assert [call.sp for call in rom] == [RWABS_S_CHECKMEDIA_SP, FLOPRW_S_CHECKMEDIA_SP]
-    assert [call.sp for call in ours] == [FLOPRW_S_CHECKMEDIA_SP] and ours[0] == rom[1]
+    ours = bf.lower_arrivals(arrival, laid=boot.overlays(*bf.pieces()), entries=(bf.product().symbols["floppy_checkmedia"],))
+    assert tuple(call.sp for call in rom) == CHECKMEDIA_CALLS[name]
+    assert [call._replace(entry=None) for call in ours] == [call._replace(entry=None) for call in rom]
+
+
+def test_floprw_s_retry_checkmedia_reads_and_answers_e_chng_with_the_delay_laid_0():
+    """R-UD3b-1: the media delay laid 0, the frozen clock is past it, so floprw's retry checkmedia (`$fc14ca`) reads drive
+    B: itself — its own Floprd failing under its frame, IGNORE counted as read (bug 5): the stale buffer's serial is not
+    B:'s, CHANGED, and floprw answers E_CHNG. Without the delay laid (the clock frozen under it) the same row answers 0."""
+    assert PINS[RWABS_NO_DELAY][2:] == (E_CHNG, FAILED_TWICE)
+    assert RWABS_ROWS[RWABS_NO_DELAY].lower_sps == (FLOPRW_S_TRANSFER_SP, FLOPRW_S_CHECKMEDIA_S_FLOPRD_SP)
+    assert PINS[RWABS_FLOPRW_CRITICAL.format(second="IGNORE")][2] == 0
+
+
+# ---- (UD3b) floprw'S STAGINGS AND THE ROM'S BUGS THEY SHOW (R-UD-11) ------------------------------------------------------
+SAVED = {name: index for index, name in enumerate(bf.SAVED_REGISTERS)}
+LOW_WORD = 0xffff
+
+
+def _passes(name):
+    """Each lower call's pass as the ROM's floprw lays it: `(count, sector, side, track)` — D3-D6's low words saved at
+    `$a28` (the words it pushes)."""
+    return [tuple(call.saved[SAVED[register]] & LOW_WORD for register in ("d3", "d4", "d5", "d6"))
+            for call in bf.the_rom_s(name).lower]
+
+
+def _records(disk, first, count):
+    return disk[first * bf.SECTOR_BYTES:(first + count) * bf.SECTOR_BYTES]
+
+
+def _buffer_of(name):
+    sp = bf.arrival_of(name).machine.registers["isp"]
+    return struct.unpack_from(">I", bf.arrival_of(name).machine.ram, sp + C["RWABS_BUFFER"] - boot.LONG_BYTES)[0]
+
+
+BLANK = bf.boot_launch.BLANK
+
+
+def test_a_read_past_a_side_and_a_track_is_three_passes_each_one_side():
+    """20 records from 5 on a 9-sector, 2-sided disk: the rest of side 0 (4, the smaller), all of side 1 (9), then 7 of
+    the next track's side 0 (the count, the smaller) — sectors counted from 1 — into the band, the disk's own bytes."""
+    assert _passes(RWABS_MULTI_PASS) == [(4, 6, 0, 0), (9, 1, 1, 0), (7, 1, 0, 1)]
+    band = bf.STAGED_RWABS_BAND
+    read = _left(RWABS_MULTI_PASS)[band:band + bf.MULTI_PASS_RECORDS * bf.SECTOR_BYTES]
+    assert read == _records(bf.boot_launch.disk(BLANK).image, bf.MULTI_PASS_FIRST, bf.MULTI_PASS_RECORDS)
+
+
+def test_a_write_crosses_a_side_verified_each_pass_where_fverify_is_set():
+    """Two records from 8: side 0's last, then side 1's first, each written (Flopwr) and — `_fverify` set — read back
+    (Flopver) before the next; `_fverify` 0 writes alone. The disk the two records of the buffer either way."""
+    assert _passes(RWABS_WRITE_VERIFIED) == [(1, 9, 0, 0)] * 2 + [(1, 1, 1, 0)] * 2
+    assert PINS[RWABS_WRITE_UNVERIFIED][3] == (bf.FLOPWR,) * 2
+    assert bf.arrival_of(RWABS_WRITE_VERIFIED).machine.ram[C["SYSVAR_FVERIFY"]] and not any(
+        bf.arrival_of(RWABS_WRITE_UNVERIFIED).machine.ram[C["SYSVAR_FVERIFY"]:C["SYSVAR_FVERIFY"] + boot.WORD_BYTES])
+    for name in (RWABS_WRITE_VERIFIED, RWABS_WRITE_UNVERIFIED):
+        buffer, ram = _buffer_of(name), bf.arrival_of(name).machine.ram
+        disk = bf.the_rom_s(name).images[0]
+        assert _records(disk, bf.ACROSS_A_SIDE, 2) == ram[buffer:buffer + 2 * bf.SECTOR_BYTES], name
+        assert disk != bytes(bf.boot_launch.disk(BLANK).image), name
+
+
+def test_an_odd_buffer_goes_through_16da_a_sector_a_pass():
+    """An odd buffer: one record a pass (two passes for two records on one side), each through $16da — read then copied
+    out; copied in then written — the bounce `$fc0c0c` both shores run (R-UD-12)."""
+    disk = bf.boot_launch.disk(BLANK).image
+    assert _passes(RWABS_ODD_READ) == [(1, 9, 0, 0), (1, 1, 1, 0)]
+    buffer, ram = _buffer_of(RWABS_ODD_READ), _left(RWABS_ODD_READ)
+    assert buffer & 1 and ram[buffer:buffer + 2 * bf.SECTOR_BYTES] == _records(disk, bf.ACROSS_A_SIDE, 2)
+    bounce = C["BOOT_DISK_BUFFER"]
+    assert ram[bounce:bounce + bf.SECTOR_BYTES] == _records(disk, bf.ACROSS_A_SIDE + 1, 1)     # (the last pass's)
+    buffer, ram = _buffer_of(RWABS_ODD_WRITE), bf.arrival_of(RWABS_ODD_WRITE).machine.ram
+    assert buffer & 1 and _records(bf.the_rom_s(RWABS_ODD_WRITE).images[0], bf.ACROSS_A_SIDE, 2) == ram[
+        buffer:buffer + 2 * bf.SECTOR_BYTES]
+
+
+def test_a_failed_odd_read_copies_16da_out_all_the_same_bug_6_kept():
+    """BUG 6: drive B: empty, the read fails (twice: RETRY, then an error) — and each time the bounce copies $16da out to
+    the odd buffer: it holds $16da's bytes after, not its own."""
+    buffer, before = _buffer_of(RWABS_ODD_FAILED), bf.arrival_of(RWABS_ODD_FAILED).machine.ram
+    after, sector = _left(RWABS_ODD_FAILED), slice(C["BOOT_DISK_BUFFER"], C["BOOT_DISK_BUFFER"] + bf.SECTOR_BYTES)
+    assert after[buffer:buffer + bf.SECTOR_BYTES] == before[sector] != before[buffer:buffer + bf.SECTOR_BYTES]
+    assert PINS[RWABS_ODD_FAILED][2:] == (AN_ERROR, FAILED_TWICE)
+
+
+def test_a_drive_never_logged_in_is_made_one_side_of_9_bug_7_kept():
+    """BUG 7: drive B:'s record never built (its cylinder 0): floprw makes cylinder and sectors a track 9, the sides left
+    0 — so record 10 is track 1 sector 2 (a 2-sided drive's would be track 0, side 1), on the lower calls' pushes."""
+    assert not any(bf.arrival_of(RWABS_NEVER_LOGGED_IN).machine.ram[B_S_RECORD:B_S_RECORD + RECORD_BYTES])
+    record = _record(_left(RWABS_NEVER_LOGGED_IN), 1)
+    assert (_word(record, C["DRIVE_BPB_SIDES"]), _word(record, C["DRIVE_BPB_CYLINDER"]), _word(record, C["DRIVE_BPB_SPT"])) == (
+        0, C["FLOPRW_NEVER_LOGGED_IN"], C["FLOPRW_NEVER_LOGGED_IN"])
+    assert _passes(RWABS_NEVER_LOGGED_IN) == [(1, 2, 0, 1)] * 2
+
+
+def test_a_record_past_32767_is_divided_signed_bug_8_kept():
+    """BUG 8: record $8000 is -32768 to `ext.l / divs.w` by the cylinder (18): track -1820, the sector in the cylinder -8
+    (under 9: side 0), counted from -7; the remainder above D6's track, the quotient above D4's sector."""
+    count, sector, side, track = _passes(RWABS_NEGATIVE_RECORD)[0]
+    assert (count, side) == (1, 0) and (sector, track) == (-7 & LOW_WORD, -1820 & LOW_WORD)
+    saved = bf.the_rom_s(RWABS_NEGATIVE_RECORD).lower[0].saved
+    assert saved[SAVED["d6"]] >> 16 == -8 & LOW_WORD and saved[SAVED["d4"]] >> 16 == -1820 & LOW_WORD
 
 
 @pytest.fixture(scope="module")
@@ -804,7 +956,7 @@ def test_each_upper_entry_of_ours_begins_with_the_rom_s_own_link():
     `movem.l d6-d7,-(sp)` after it) — the bytes the ROM's entry begins with, read off our product and off the ROM."""
     product = bf.product()
     for entry, length in ((bf.HDV_INIT, 4), (bf.HDV_BOOT, 8), (bf.GETBPB, 8), (bf.MEDIACH, 8), (bf.CHECKMEDIA, 8),
-                          (bf.RWABS, 8)):          # (UD2, UD3a: link + movem)
+                          (bf.RWABS, 8), (bf.FLOPRW, 8), (bf.GETIWORD_ENTRY, 4)):     # (UD2, UD3: link + movem)
         symbol = bf.UPPER_PORTED[entry]
         at = product.symbols[symbol] - product.base
         assert product.code[at:at + length] == bytes(harness.BASE_IMAGE[entry:entry + length])
