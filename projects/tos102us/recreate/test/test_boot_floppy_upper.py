@@ -1,5 +1,6 @@
-"""THE FLOPPY'S UPPER DRIVER HELD (D4 UD1, UD2, `test/boot_floppy.py`): our hdv_init `$fc0f44`, hdv_boot `$fc1560`, Getbpb
-`$fc0fca` and Mediach `$fc117a` in C (B6 calls the first two, B4's GEMDOS the other two),
+"""THE FLOPPY'S UPPER DRIVER HELD (D4 UD1, UD2, UD3a, `test/boot_floppy.py`): our hdv_init `$fc0f44`, hdv_boot `$fc1560`,
+Getbpb `$fc0fca`, Mediach `$fc117a`, checkmedia `$fc11e4` and Rwabs `$fc12b6` in C (B6 calls the first two, B4's GEMDOS
+the others; our Rwabs calls the ROM's floprw `$fc1340` until UD3b, which reaches our checkmedia through its jump),
 against the ROM's own, each call priced on the WHOLE call at its arrival (R-UD-6: the lower driver's calls inside it ours
 under ours, R-UD-3) and on the upper driver's own cycles, both under the bar. Held here: every arrival on every surface —
 EVERY register (no scratch named: R-UD-4's mask is empty), the stack above the chain's floor, every ledger, the chip,
@@ -8,6 +9,7 @@ R-UD-7 / R-UD-15 stagings laid as labelled and their answers the ROM's (its bugs
 R-UD-15's row); the form R-UD-14 rules (each entry the ROM's own `link`); a run into the ROM's upper text refused by
 name; and each new surface changed alone named."""
 import struct
+from collections import namedtuple
 
 import pytest
 
@@ -28,6 +30,8 @@ PROBE_ARRIVAL_SP = 0x751c               # each probe's arrival: hdv_init's frame
 FLOPRD_ARRIVAL_SP = 0x7532              # Floprd's arrival: hdv_boot's pushes
 GETBPB_ARRIVAL_SP = 0x15de              # (UD2) GEMDOS's log-in Getbpb, through the BIOS dispatcher: on GEMDOS's stack
 MEDIACH_ARRIVAL_SP = 0x14e8             # ...and checkmedia's Mediach under its first read
+RWABS_ARRIVAL_SP = 0x1518               # (UD3a) ...and GEMDOS's first Rwabs
+B4_ARRIVAL_SPS = {bf.GETBPB: GETBPB_ARRIVAL_SP, bf.MEDIACH: MEDIACH_ARRIVAL_SP, bf.RWABS: RWABS_ARRIVAL_SP}
 B4_FLOPRD_ARRIVAL_SP = GETBPB_ARRIVAL_SP - 56      # Getbpb's Floprd: its return (4), link (4 + 12), five saved (20), pushes (16)
 OUR_LOWER_DRIVER_DEEPER = 4             # our Floprd's path stores this much deeper than the ROM's (R-P5a-1)
 WORD_SIGN = 0x8000                      # a word's sign bit: an error word is negative
@@ -120,6 +124,84 @@ PINS.update({
     GETBPB_NO_SUCH_DRIVE: ((230, 228), (230, 228), 0x0, ()),
     CLOCK_AT_THE_DELAY: ((368, 386), (368, 386), C["FLOPPY_MEDIA_MAYBE"], ()),
 })
+# (UD3a) Rwabs's rows: GEMDOS's first read of each captured disk, and the stagings
+RWABS_FIRST = bf.RWABS_BLANK
+RWABS_NULL = "STAGED (R-UD-7): Rwabs, a NULL buffer, count {count} (its low byte the mode: bug 9 kept)"
+RWABS_NO_FLOPS = "STAGED (R-UD-7): Rwabs, `_nflops` 0 (no drive: -2)"
+RWABS_NO_SUCH_DRIVE = "STAGED (R-UD-7): Rwabs of drive 2 (no such drive)"
+RWABS_FLAG_2 = "STAGED (R-UD-7): Rwabs, flag 2, mode 2 (no media check: read)"
+RWABS_CHANGED = "STAGED (R-UD-7): Rwabs, mode 2 (the forced change: E_CHNG)"
+RWABS_PAST = "STAGED (R-UD-7): Rwabs, the clock past the delay (mode 0: read, Mediach's high word dropped)"
+RWABS_SAME_SERIAL = "STAGED (R-UD-7): Rwabs, mode 1, the clock past the delay (the record's serial: the mode cleared)"
+RWABS_LATCHED = "STAGED (R-UD-7): Rwabs, mode 1, the clock past the delay, drive A:'s latch set (copied; the mode kept)"
+RWABS_SERIAL = "STAGED (R-UD-7): Rwabs, mode 1, the clock past the delay, another serial's byte {at} (E_CHNG)"
+RWABS_CHECKMEDIA_CRITICAL = ("STAGED (R-UD-7): Rwabs of drive B: (empty), mode 1, the clock past the delay, RETRY then {second} "
+                             "(checkmedia's)")
+RWABS_FLOPRW_CRITICAL = "STAGED (R-UD-7): Rwabs of drive B: (empty), RETRY then {second} (floprw's: its checkmedia)"
+RWABS_NEGATIVE_FLAG = "STAGED (R-UD-7): Rwabs, flag $fffe (negative: the media check made), mode 2 (E_CHNG)"
+RWABS_NULL_ON_B = "STAGED (R-UD-7): Rwabs of drive B:, a NULL buffer, count 2 (B:'s mode laid, A2 the drive)"
+SERIAL_BYTES = (0, harness.addrs.BOOT_SERIAL_BYTES - 1)
+RWABS_READ = ((13356, 13336), (1030, 1048), 0x0, (bf.FLOPRD,))
+RWABS_NULL_PINS = ((278, 306), (278, 306), 0x0, ())
+E_CHNG = C["RWABS_MEDIA_CHANGED"] & 0xffffffff
+AN_ERROR = 0xffffffff                   # the staged handler's second answer, -1
+PINS.update({
+    **{bf.B4_RWABS.format(disk=disk): RWABS_READ for disk in bf.boot_launch.CAPTURED},
+    RWABS_NULL.format(count=2): RWABS_NULL_PINS,
+    RWABS_NULL.format(count=3): RWABS_NULL_PINS,
+    RWABS_NO_FLOPS: ((222, 228), (222, 228), 0xfffffffe, ()),
+    RWABS_NO_SUCH_DRIVE: ((212, 202), (212, 202), 0xfffffff1, ()),
+    RWABS_FLAG_2: ((12720, 12670), (394, 382), 0x0, (bf.FLOPRD,)),
+    RWABS_CHANGED: ((782, 824), (782, 824), E_CHNG, ()),
+    RWABS_PAST: ((13362, 13336), (1036, 1048), 0x0, (bf.FLOPRD,)),
+    RWABS_SAME_SERIAL: ((26176, 26192), (1524, 1616), 0x0, (bf.FLOPRD, bf.FLOPRD)),
+    RWABS_LATCHED: ((26150, 26162), (1498, 1586), 0x0, (bf.FLOPRD, bf.FLOPRD)),
+    RWABS_SERIAL.format(at=SERIAL_BYTES[0]): ((13510, 13556), (1184, 1268), E_CHNG, (bf.FLOPRD,)),
+    RWABS_SERIAL.format(at=SERIAL_BYTES[1]): ((13658, 13724), (1332, 1436), E_CHNG, (bf.FLOPRD,)),
+    RWABS_CHECKMEDIA_CRITICAL.format(second="IGNORE"): ((96543912, 96545528), (1456, 1548), E_CHNG, (bf.FLOPRD, bf.FLOPRD)),
+    RWABS_CHECKMEDIA_CRITICAL.format(second="an error"): ((96543852, 96545432), (1396, 1452), AN_ERROR, (bf.FLOPRD, bf.FLOPRD)),
+    RWABS_FLOPRW_CRITICAL.format(second="IGNORE"): ((96544088, 96545648), (1632, 1668), 0x0, (bf.FLOPRD, bf.FLOPRD)),
+    RWABS_FLOPRW_CRITICAL.format(second="an error"): ((96544088, 96545648), (1632, 1668), AN_ERROR, (bf.FLOPRD, bf.FLOPRD)),
+    RWABS_NEGATIVE_FLAG: ((782, 824), (782, 824), E_CHNG, ()),
+    RWABS_NULL_ON_B: RWABS_NULL_PINS,
+})
+# ...and beside them (measured): THE REST — the ROM's floprw, both shores run it (ROM text in neither column, until UD3b),
+# and the critical handler's calls; where each Floprd arrives (floprw's, or checkmedia's own: its frame shallower); and
+# how deep each shore stores under the entry SP (`(the ROM's, ours)`, ours 4 deeper through floprw's Floprd: R-P5a-1).
+FLOPRW_S_FLOPRD_SP = 0x14c0             # Rwabs's frame (16), floprw's return, link and locals, saves and pushes
+CHECKMEDIA_S_FLOPRD_SP = 0x14d8         # Rwabs's frame (16), checkmedia's return, link, saves and pushes
+FLOPRW_READ_CYCLES = 1254               # the ROM's floprw of one sector, its Floprd ours
+RWABS_READ_DEPTHS = (0x6c, 0x70)        # through floprw's Floprd
+RWABS_OWN_DEPTHS = (0x10, 0x10)         # Rwabs's own frame and saves
+RWABS_CHANGED_DEPTHS = (0x40, 0x40)     # ...checkmedia's and Mediach's frames under it
+RWABS_SERIAL_DEPTHS = (0x54, 0x58)      # ...through checkmedia's Floprd
+RWABS_CHECKMEDIA_TIMEOUT_DEPTHS = (0x58, 0x58)  # ...where its wait times out (the ROM's force-interrupt as deep)
+RWABS_FLOPRW_TIMEOUT_DEPTHS = (0x74, 0x74)      # ...and floprw's
+RwabsRow = namedtuple("RwabsRow", "rest lower_sps depths")
+RWABS_READ_ROW = RwabsRow(FLOPRW_READ_CYCLES, (FLOPRW_S_FLOPRD_SP,), RWABS_READ_DEPTHS)
+RWABS_UNMOVED_ROW = RwabsRow(0, (), RWABS_OWN_DEPTHS)
+RWABS_ROWS = {
+    **{bf.B4_RWABS.format(disk=disk): RWABS_READ_ROW for disk in bf.boot_launch.CAPTURED},
+    RWABS_NULL.format(count=2): RWABS_UNMOVED_ROW,
+    RWABS_NULL.format(count=3): RWABS_UNMOVED_ROW,
+    RWABS_NO_FLOPS: RWABS_UNMOVED_ROW,
+    RWABS_NO_SUCH_DRIVE: RWABS_UNMOVED_ROW,
+    RWABS_FLAG_2: RWABS_READ_ROW,
+    RWABS_CHANGED: RwabsRow(0, (), RWABS_CHANGED_DEPTHS),
+    RWABS_PAST: RWABS_READ_ROW,
+    RWABS_SAME_SERIAL: RwabsRow(FLOPRW_READ_CYCLES, (CHECKMEDIA_S_FLOPRD_SP, FLOPRW_S_FLOPRD_SP), RWABS_READ_DEPTHS),
+    RWABS_LATCHED: RwabsRow(FLOPRW_READ_CYCLES, (CHECKMEDIA_S_FLOPRD_SP, FLOPRW_S_FLOPRD_SP), RWABS_READ_DEPTHS),
+    **{RWABS_SERIAL.format(at=at): RwabsRow(0, (CHECKMEDIA_S_FLOPRD_SP,), RWABS_SERIAL_DEPTHS) for at in SERIAL_BYTES},
+    **{RWABS_CHECKMEDIA_CRITICAL.format(second=second):
+       RwabsRow(CRITICAL_CALL_CYCLES, (CHECKMEDIA_S_FLOPRD_SP,) * 2, RWABS_CHECKMEDIA_TIMEOUT_DEPTHS)
+       for second in bf.CRITICAL_ANSWERS},
+    RWABS_FLOPRW_CRITICAL.format(second="IGNORE"):
+        RwabsRow(2058, (FLOPRW_S_FLOPRD_SP,) * 2, RWABS_FLOPRW_TIMEOUT_DEPTHS),   # (floprw's two passes and the handler's calls)
+    RWABS_FLOPRW_CRITICAL.format(second="an error"):
+        RwabsRow(1946, (FLOPRW_S_FLOPRD_SP,) * 2, RWABS_FLOPRW_TIMEOUT_DEPTHS),
+    RWABS_NEGATIVE_FLAG: RwabsRow(0, (), RWABS_CHANGED_DEPTHS),
+    RWABS_NULL_ON_B: RWABS_UNMOVED_ROW,
+}
 B4_NAMES = tuple(bf.B4_ARRIVALS)
 CRITICAL_ROWS = (RETRY_IGNORE, RETRY_ERROR)
 
@@ -149,6 +231,9 @@ def test_the_lower_driver_s_calls_arrive_at_the_rom_s_depth_with_the_caller_s_re
     name, rom, mine = a_call
     assert mine.lower == rom.lower
     assert tuple(arrival.entry for arrival in rom.lower) == PINS[name][3]
+    if name in RWABS_ROWS:              # (UD3a: floprw's Floprd, or checkmedia's own, row by row)
+        assert tuple(arrival.sp for arrival in rom.lower) == RWABS_ROWS[name].lower_sps
+        return
     depths = {bf.PROBE: PROBE_ARRIVAL_SP, bf.FLOPRD: B4_FLOPRD_ARRIVAL_SP if name in B4_NAMES else FLOPRD_ARRIVAL_SP}
     assert all(arrival.sp == depths[arrival.entry] for arrival in rom.lower)
 
@@ -162,11 +247,11 @@ def test_the_upper_call_arrives_at_the_rom_s_depth_above_the_chain_s_floor(name)
 
 @pytest.mark.parametrize("name", B4_NAMES)
 def test_a_b4_call_arrives_on_gemdos_s_stack_its_frames_bound_under_its_sp(name):
-    """(UD2) Getbpb's and Mediach's calls stand on GEMDOS's stack, under the chain's floor: their own dead frames are the
-    `B4_CALL_FRAMES[entry]` under the entry SP (the rest of the megabyte held byte for byte)."""
+    """(UD2, UD3a) Getbpb's, Mediach's and Rwabs's calls stand on GEMDOS's stack, under the chain's floor: their own dead
+    frames are the `B4_CALL_FRAMES[entry]` under the entry SP (the rest of the megabyte held byte for byte)."""
     arrival = bf.arrival_of(name)
     sp = arrival.machine.registers["isp"]
-    assert sp == (GETBPB_ARRIVAL_SP if bf.entry_of(name) == bf.GETBPB else MEDIACH_ARRIVAL_SP)
+    assert sp == B4_ARRIVAL_SPS[bf.entry_of(name)]
     entry = bf.entry_of(name)
     assert bf.frames(sp, entry) == (sp - bf.B4_CALL_FRAMES[entry], sp) and sp < CHAIN_FLOOR
     spec = bf.B4_ARRIVALS[name]
@@ -190,6 +275,8 @@ MEDIACH_DEPTHS = (0x10, 0x10)           # Mediach: its own frame and saves
 
 
 def _depth(name):
+    if name in RWABS_ROWS:
+        return RWABS_ROWS[name].depths
     if bf.entry_of(name) == bf.MEDIACH:
         return MEDIACH_DEPTHS
     if name in CRITICAL_ROWS:
@@ -203,7 +290,8 @@ def test_each_b4_entry_s_bound_is_its_deepest_row_s_depth():
     """RQ-3 (review RUD2a): one bound an entry, each the deepest any of its rows reaches — Getbpb's through Floprd,
     Mediach's its own frame — not one bound over both (the depths measured literals, the bounds `boot_floppy`'s)."""
     assert GETBPB_READ_DEPTHS[1] - GETBPB_READ_DEPTHS[0] == OUR_LOWER_DRIVER_DEEPER
-    for entry in (bf.GETBPB, bf.MEDIACH):
+    assert RWABS_READ_DEPTHS[1] - RWABS_READ_DEPTHS[0] == RWABS_SERIAL_DEPTHS[1] - RWABS_SERIAL_DEPTHS[0] == OUR_LOWER_DRIVER_DEEPER
+    for entry in B4_ARRIVAL_SPS:
         assert max(max(_depth(name)) for name in B4_NAMES if bf.entry_of(name) == entry) == bf.B4_CALL_FRAMES[entry]
 
 
@@ -218,6 +306,14 @@ def test_each_b4_row_stores_exactly_its_pinned_depth_under_its_sp(a_call):
     assert (sp - _deepest_store_under(rom, sp), sp - _deepest_store_under(mine, sp)) == _depth(name)
 
 
+def _rest(name):
+    if name in RWABS_ROWS:
+        return RWABS_ROWS[name].rest
+    if bf.entry_of(name) == bf.HDV_BOOT:
+        return HDV_BOOT_THUNK_CYCLES
+    return CRITICAL_CALL_CYCLES if name in CRITICAL_ROWS else 0
+
+
 def test_every_call_is_priced_whole_and_upper_own_under_the_bar():
     """R-UD-6: the whole call and the upper driver's own, each (ours, the ROM's) pinned and under the bar; hdv_boot's
     thunk, both run, the rest beside them."""
@@ -226,8 +322,7 @@ def test_every_call_is_priced_whole_and_upper_own_under_the_bar():
         own, upper = PINS[name][:2]
         assert (priced.own, priced.upper) == (own, upper), name
         assert own[0] / own[1] <= BAR and upper[0] / upper[1] <= BAR, name
-        rest = HDV_BOOT_THUNK_CYCLES if bf.entry_of(name) == bf.HDV_BOOT else CRITICAL_CALL_CYCLES if name in CRITICAL_ROWS else 0
-        assert priced.rest == rest, name
+        assert priced.rest == _rest(name), name
 
 
 def test_the_table_prices_every_upper_call_on_both_columns():
@@ -516,6 +611,119 @@ def test_behind_the_stamp_the_elapsed_time_is_compared_signed_the_mode_unread():
     assert PINS[MODE_BEHIND][2] == 0xffff0000
 
 
+# ---- (UD3a) RWABS'S AND CHECKMEDIA'S STAGINGS (R-UD-7) AND THE ROM'S BUGS THEY SHOW (R-UD-11) --------------------------------
+def test_each_rwabs_staging_lays_only_what_it_names_and_is_labelled():
+    base = bf.arrival_of(RWABS_FIRST)
+    sp = base.machine.registers["isp"]
+    assert base.machine.registers["isp"] == RWABS_ARRIVAL_SP
+    assert struct.unpack_from(">HIHHH", base.machine.ram, sp + boot.LONG_BYTES) == (0, 0x7bc4, 1, 11, 0)   # (read off B4)
+    handler = set(range(bf.CRITICAL_HANDLER_AT, bf.CRITICAL_HANDLER_AT + bf.CRITICAL_HANDLER_BYTES))
+    assert not any(base.machine.ram[min(handler):max(handler) + 1])        # free RAM where the handler is laid (NIT-5)
+    etv_critic = set(range(C["SYSVAR_ETV_CRITIC"], C["SYSVAR_ETV_CRITIC"] + boot.LONG_BYTES))
+    clock = set(range(harness.addrs.SYSVAR_HZ_200, harness.addrs.SYSVAR_HZ_200 + boot.LONG_BYTES))
+    sector = bf.boot_launch.disk(bf.boot_launch.BLANK).image[:bf.SECTOR_BYTES]
+
+    def argument(name, length):
+        at = sp + C[name] - boot.LONG_BYTES
+        return set(range(at, at + length))
+
+    for name, spec in bf.B4_ARRIVALS.items():
+        if not isinstance(spec, bf.StagedRwabs):
+            continue
+        arrival = bf.arrival_of(name)
+        assert bf.STAGED_B4_LABEL in arrival.machine.label and arrival.machine.registers == base.machine.registers
+        drive = 0 if spec.drive is None else spec.drive
+        laid = ((argument("RWABS_FLAG", boot.WORD_BYTES) if spec.flag is not None else set())
+                | (argument("RWABS_BUFFER", boot.LONG_BYTES) if spec.null else set())
+                | (argument("RWABS_COUNT", boot.WORD_BYTES) if spec.count is not None else set())
+                | (argument("RWABS_DRIVE", boot.WORD_BYTES) if spec.drive is not None else set())
+                | (set(range(C["SYSVAR_NFLOPS"], C["SYSVAR_NFLOPS"] + boot.WORD_BYTES)) if spec.nflops is not None else set())
+                | ({C["FLOPPY_MEDIA_MODE"] + drive} if spec.mode is not None else set())
+                | ({C["FLOPPY_WP_LATCH"] + drive} if spec.latch else set())
+                | (clock if spec.clock is not None else set())
+                | (handler | etv_critic if spec.handler else set()))
+        assert laid and _apart(arrival.machine.ram, base.machine.ram) <= laid, name
+        assert (arrival.boot_sector is None) == (spec.serial is None) == (not arrival.writable), name
+        if spec.serial is not None:
+            assert _apart(arrival.boot_sector, sector) == {harness.addrs.BOOT_SERIAL_AT + spec.serial}, name
+
+
+def test_a_null_buffer_makes_the_count_s_low_byte_the_drive_s_mode_and_moves_nothing_bug_9_kept():
+    for count in (2, 3):
+        name = RWABS_NULL.format(count=count)
+        assert _left(name)[C["FLOPPY_MEDIA_MODE"]] == count and PINS[name][2:] == (0, ()), name
+
+
+def test_a_null_buffer_on_drive_b_lays_b_s_mode_and_leaves_a2_the_drive():
+    """(review RUD3a's RQ-3) the ROM's `movea.w 18(a6),a2`: A2 the drive sign-extended at the return — 1 on drive B:,
+    where the caller's A2 is not (so a NULL arm that never writes A2 differs on a held register) — B:'s mode the count's
+    low byte, A:'s left."""
+    arrival, rom = bf.arrival_of(RWABS_NULL_ON_B), bf.the_rom_s(RWABS_NULL_ON_B).slice.machine
+    assert arrival.machine.registers["a2"] != 1 and rom.registers["a2"] == 1
+    assert rom.ram[C["FLOPPY_MEDIA_MODE"] + 1] == 2
+    assert rom.ram[C["FLOPPY_MEDIA_MODE"]] == arrival.machine.ram[C["FLOPPY_MEDIA_MODE"]]
+    assert PINS[RWABS_NULL_ON_B][2:] == (0, ())
+
+
+def test_no_drive_or_no_such_drive_answers_before_the_buffer_is_read():
+    assert PINS[RWABS_NO_FLOPS][2] == C["RWABS_NO_DRIVES"] & 0xffffffff
+    assert PINS[RWABS_NO_SUCH_DRIVE][2] == C["MEDIACH_UNKNOWN_DRIVE"] & 0xffffffff
+
+
+def test_a_negative_flag_is_compared_signed_the_media_check_made():
+    """(review RUD3a's RQ-2) `cmpi.w #2,8(a6) / bge`: the flag $fffe is -2, under 2 — the media check made, mode 2 answers
+    E_CHNG, nothing read (an unsigned compare would read: the flag's bit 0 is clear)."""
+    assert PINS[RWABS_NEGATIVE_FLAG][2:] == (E_CHNG, ())
+    assert _left(RWABS_NEGATIVE_FLAG)[C["FLOPPY_MEDIA_MODE"]] == harness.addrs.MEDIACH_CHANGED
+
+
+def test_flag_2_reads_without_the_media_check_and_leaves_the_mode():
+    assert _left(RWABS_FLAG_2)[C["FLOPPY_MEDIA_MODE"]] == harness.addrs.MEDIACH_CHANGED
+    assert PINS[RWABS_FLAG_2][2:] == (0, (bf.FLOPRD,)) and RWABS_ROWS[RWABS_FLAG_2].lower_sps == (FLOPRW_S_FLOPRD_SP,)
+    assert (PINS[RWABS_CHANGED][2], PINS[RWABS_CHANGED][3]) == (E_CHNG, ())     # (below flag 2 the same mode: E_CHNG)
+
+
+def test_mediach_s_high_word_is_dropped_by_rwabs_s_sign_extension():
+    """Mediach answers `$10000 | mode` past the delay (bug 11); checkmedia's `clr.w` leaves the high word, Rwabs's
+    `ext.l` drops it: mode 0 reads."""
+    assert PINS[MODE_PAST.format(mode=0)][2] == CLOCK_PAST_HIGH_WORD and PINS[RWABS_PAST][2:] == (0, (bf.FLOPRD,))
+
+
+def test_the_boot_sector_re_read_clears_the_mode_unless_the_latch_copied_is_set():
+    """MAYBE (mode 1, the clock past): checkmedia reads the boot sector; the record's serial — the latch copied into its
+    copy, the mode cleared where the byte copied is clear, kept where it is set."""
+    for name, mode, copy in ((RWABS_SAME_SERIAL, 0, 0), (RWABS_LATCHED, C["FLOPPY_MEDIA_MAYBE"], bf.LATCH_SET)):
+        ram = _left(name)
+        assert (ram[C["FLOPPY_MEDIA_MODE"]], ram[C["FLOPPY_WP_SEEN"]]) == (mode, copy), name
+
+
+def test_another_serial_s_first_or_last_byte_answers_e_chng_the_mode_left():
+    for at in SERIAL_BYTES:
+        name = RWABS_SERIAL.format(at=at)
+        assert PINS[name][2] == E_CHNG and _left(name)[C["FLOPPY_MEDIA_MODE"]] == C["FLOPPY_MEDIA_MAYBE"], name
+
+
+def test_checkmedia_s_retry_reads_again_ignore_compares_the_buffer_left_an_error_answers_it_bug_5_kept():
+    """Drive B: empty: checkmedia's read fails, RETRY reads again (two Floprds of its own), IGNORE counts as read and
+    compares whatever the buffer holds against B:'s record — another serial: E_CHNG; an error is the answer."""
+    assert [PINS[RWABS_CHECKMEDIA_CRITICAL.format(second=second)][2] for second in bf.CRITICAL_ANSWERS] == [E_CHNG, AN_ERROR]
+
+
+RWABS_S_CHECKMEDIA_SP = RWABS_ARRIVAL_SP - 0x14   # Rwabs's `bsr`: its link and saves (16), the return
+FLOPRW_S_CHECKMEDIA_SP = 0x14d0         # floprw's `bsr.w $fc11e4` ($fc14ca), under its own frame (measured)
+
+
+def test_floprw_s_retry_reaches_checkmedia_through_its_jump_under_our_rwabs():
+    """floprw's critical RETRY (`$fc14ca`) calls checkmedia: the ROM's Rwabs reaches it twice (its own call, then
+    floprw's); ours once through the jump laid at `$fc11e4` — our Rwabs calls ours by name — at floprw's depth."""
+    name = RWABS_FLOPRW_CRITICAL.format(second="IGNORE")
+    arrival = bf.arrival_of(name)
+    rom = bf.lower_arrivals(arrival, entries=(bf.CHECKMEDIA,))
+    ours = bf.lower_arrivals(arrival, laid=boot.overlays(*bf.pieces()), entries=(bf.CHECKMEDIA,))
+    assert [call.sp for call in rom] == [RWABS_S_CHECKMEDIA_SP, FLOPRW_S_CHECKMEDIA_SP]
+    assert [call.sp for call in ours] == [FLOPRW_S_CHECKMEDIA_SP] and ours[0] == rom[1]
+
+
 @pytest.fixture(scope="module")
 def login_call():
     return LOGIN, bf.the_rom_s(LOGIN), bf.ours(LOGIN)
@@ -595,7 +803,8 @@ def test_each_upper_entry_of_ours_begins_with_the_rom_s_own_link():
     """R-UD-14 "Accept the form": a C function IS the entry, its first instruction the ROM's own `link a6` (hdv_boot's
     `movem.l d6-d7,-(sp)` after it) — the bytes the ROM's entry begins with, read off our product and off the ROM."""
     product = bf.product()
-    for entry, length in ((bf.HDV_INIT, 4), (bf.HDV_BOOT, 8), (bf.GETBPB, 8), (bf.MEDIACH, 8)):   # (UD2: link + movem)
+    for entry, length in ((bf.HDV_INIT, 4), (bf.HDV_BOOT, 8), (bf.GETBPB, 8), (bf.MEDIACH, 8), (bf.CHECKMEDIA, 8),
+                          (bf.RWABS, 8)):          # (UD2, UD3a: link + movem)
         symbol = bf.UPPER_PORTED[entry]
         at = product.symbols[symbol] - product.base
         assert product.code[at:at + length] == bytes(harness.BASE_IMAGE[entry:entry + length])

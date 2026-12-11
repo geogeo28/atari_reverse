@@ -62,6 +62,7 @@ EVERY_JMP_INTO_THE_ROM = {"head": {}, "blob": {0xfc03b6: 1, 0xfc03e0: 1}, "displ
                           "late": {0xfc047a: 1}, "launch": {0xfc0030: 1}, "floppy": {},
                           "floppy jump 0xfc0f44": {0xfcd3d4: 1}, "floppy jump 0xfc1560": {0xfcd43c: 1},
                           "floppy jump 0xfc0fca": {0xfcd52a: 1}, "floppy jump 0xfc117a": {0xfcd6cc: 1},
+                          "floppy jump 0xfc11e4": {0xfcd746: 1}, "floppy jump 0xfc12b6": {0xfcd810: 1},
                           "floppy jump 0xfc173a": {0xfcc4b0: 1}, "floppy jump 0xfc1782": {0xfcc400: 1},
                           "floppy jump 0xfc1858": {0xfcc430: 1}, "floppy jump 0xfc1916": {0xfcc448: 1},
                           "floppy jump 0xfc1ae2": {0xfcc418: 1}}
@@ -371,15 +372,15 @@ def _ram_apart(rom_step, our_step, lo, hi):
     return {at for at in range(lo, hi) if rom_step.machine.ram[at] != mine[at]}
 
 
-def test_the_frames_apart_are_measured_from_74ff_at_fc047a_and_exactly_twenty_three_bytes_at_gem_entry(pair):
-    """At gem_entry: the BIOS stack's eleven (R-P4-5) and GEMDOS's stack's twelve (R-P5a-1) — and nothing else of the
-    megabyte (`differences`' own compare holds the rest)."""
+def test_the_frames_apart_are_measured_from_74ff_at_fc047a_and_exactly_twenty_five_bytes_at_gem_entry(pair):
+    """At gem_entry: the BIOS stack's eleven (R-P4-5) and GEMDOS's stack's twelve (R-P5a-1) and two (R-UD-5, UD3a) — and
+    nothing else of the megabyte (`differences`' own compare holds the rest)."""
     _chain, rom, ours = pair
     lo, hi = boot_late.STACK_RESIDUE
     at_b6 = bc.STEP_NAMES.index(bc.B6)
     assert min(_ram_apart(rom[at_b6], ours[at_b6], lo, hi)) == bc.FRAMES_APART_FROM
     assert _ram_apart(rom[-1], ours[-1], lo, hi) == bc.B3_FRAMES_LEFT | bc.OUR_DRIVER_S_DEAD_FRAMES
-    assert _ram_apart(rom[-1], ours[-1], *GEMDOS_STACK_DEAD_FRAMES) == bc.GEMDOS_STACK_DRIVER_FRAMES
+    assert _ram_apart(rom[-1], ours[-1], *GEMDOS_STACK_DEAD_FRAMES) == bc.GEMDOS_STACK_DRIVER_FRAMES | bc.RWABS_S_FLOPRW_RETURN
     assert _ram_apart(rom[-1], ours[-1], 0, boot.RAM_BYTES) == bc.APART_AT_THE_END
     mine = bc.ram_held(ours[-1])
     assert {at: (rom[-1].machine.ram[at], mine[at]) for at in bc.APART_AT_THE_END} == bc.VALUES_AT_THE_END
@@ -390,7 +391,7 @@ def _a_third_value(pair_of_values):
 
 
 @pytest.mark.parametrize("at", sorted(bc.APART_AT_THE_END))
-def test_a_byte_of_the_twenty_three_apart_with_a_third_value_is_seen(cold_pair, at):
+def test_a_byte_of_the_twenty_five_apart_with_a_third_value_is_seen(cold_pair, at):
     """THE VALUES' NEGATIVE (review RP5a's REQ-1): ours holding neither shore's byte there — still apart, so a position set
     would pass it — is named."""
     rom, ours = cold_pair
@@ -418,8 +419,9 @@ def test_a_stray_store_in_the_bios_stack_s_dead_frames_is_seen(cold_pair, step_n
 
 
 @pytest.mark.parametrize("at", (min(bc.B3_FRAMES_LEFT), min(bc.OUR_DRIVER_S_DEAD_FRAMES), max(bc.OUR_DRIVER_S_DEAD_FRAMES),
-                                min(bc.GEMDOS_STACK_DRIVER_FRAMES), max(bc.GEMDOS_STACK_DRIVER_FRAMES)))
-def test_one_of_the_twenty_three_bytes_made_equal_is_seen(cold_pair, at):
+                                min(bc.GEMDOS_STACK_DRIVER_FRAMES), max(bc.GEMDOS_STACK_DRIVER_FRAMES),
+                                min(bc.RWABS_S_FLOPRW_RETURN), max(bc.RWABS_S_FLOPRW_RETURN)))
+def test_one_of_the_twenty_five_bytes_made_equal_is_seen(cold_pair, at):
     rom, ours = cold_pair
     step = _changed_ram(ours[-1], at, rom[-1].machine.ram[at])
     assert bc.differences(rom[-1], step, COLD_CHAIN) == [f"ram, first at {at:#x}"]
@@ -437,8 +439,9 @@ def test_our_driver_s_dead_frames_lie_in_b6_s_last_probe_s_frame_span_where_the_
     assert all(lo <= at < hi for at in bc.OUR_DRIVER_S_DEAD_FRAMES)
     stored = {at for start, length in rom[bc.STEP_NAMES.index(bc.B6)].stored for at in range(start, start + length)}
     assert bc.OUR_DRIVER_S_DEAD_FRAMES <= stored
-    assert bc.APART_AT_THE_END == bc.B3_FRAMES_LEFT | bc.OUR_DRIVER_S_DEAD_FRAMES | bc.GEMDOS_STACK_DRIVER_FRAMES
-    assert len(bc.APART_AT_THE_END) == 23
+    assert bc.APART_AT_THE_END == (bc.B3_FRAMES_LEFT | bc.OUR_DRIVER_S_DEAD_FRAMES | bc.GEMDOS_STACK_DRIVER_FRAMES
+                                   | bc.RWABS_S_FLOPRW_RETURN)
+    assert len(bc.APART_AT_THE_END) == 25
 
 
 # GEMDOS's own stack's dead frames: the pre-init MASK's field (`preinit_snapshot.MASK`, "dead frames of GEMDOS's own stack")
@@ -464,6 +467,31 @@ def test_our_driver_s_gemdos_stack_frames_lie_in_its_masked_field_where_the_rom_
     assert bc.GEMDOS_STACK_DRIVER_FRAMES & bc.OUR_DRIVER_S_DEEPER_STORE == OURS_ALONE_STORES     # ...ours alone stores these
     assert stored(ours[-1]) - stored(rom[-1]) == bc.OUR_DRIVER_S_DEEPER_STORE == bc.STORED_APART[bc.B4]
     assert not stored(rom[-1]) - stored(ours[-1])
+
+
+JSR_ABSOLUTE_LONG = 0x4eb9
+BSR_S = 0x61                            # `bsr.s`'s opcode byte
+ROM_RWABS_S_FLOPRW_CALL = 0xfc132e      # the ROM's Rwabs's `bsr.s $fc1340`
+
+
+def test_our_rwabs_s_dead_frame_is_floprw_s_return_into_each_shore_s_rwabs(cold_pair):
+    """R-UD-5 (UD3a): the two bytes our upper driver adds at gem_entry are the low word of the return the ROM's floprw
+    leaves under Rwabs's frame — the ROM's past its `bsr.s` (`$fc132e`), ours past our `jsr $fc1340` — read off the ROM
+    and off our product; the high words alike; and the ROM's own B4 run stores both (a frame, not state)."""
+    rom, ours = cold_pair
+    rom_return = ROM_RWABS_S_FLOPRW_CALL + boot.WORD_BYTES
+    assert BASE_IMAGE[ROM_RWABS_S_FLOPRW_CALL] == BSR_S and rom_return + BASE_IMAGE[rom_return - 1] == boot_floppy.FLOPRW
+    product = boot_floppy.product()
+    call = struct.pack(">HI", JSR_ABSOLUTE_LONG, boot_floppy.FLOPRW)
+    at = product.code.index(call, product.symbols["floppy_rwabs"] - product.base)
+    our_return = product.base + at + len(call)
+    lo = min(bc.RWABS_S_FLOPRW_RETURN)
+    assert [bc.VALUES_AT_THE_END[byte] for byte in sorted(bc.RWABS_S_FLOPRW_RETURN)] == list(zip(
+        struct.pack(">H", rom_return & 0xffff), struct.pack(">H", our_return & 0xffff)))
+    mine = bc.ram_held(ours[-1])
+    assert rom[-1].machine.ram[lo - 2:lo] == mine[lo - 2:lo] == struct.pack(">H", rom_return >> 16)
+    stored = {at for start, length in rom[-1].stored for at in range(start, start + length)}
+    assert bc.RWABS_S_FLOPRW_RETURN <= stored and max(bc.GEMDOS_STACK_DRIVER_FRAMES) < lo
 
 
 def _without(runs, addresses):
@@ -570,16 +598,18 @@ def test_a_foreign_xbios_vector_is_still_refused(what):
 # P5a (R-P5-1) B4 runs our lower driver too — its two Floprds (the log-in's boot sector, the root): ours +24,652, the ROM's
 # +24,576 (its whole driver, `bc.replaced_calls`), in every chain. Since D4 UD1 B6 runs our hdv_init and hdv_boot too: ours
 # +17,044, the ROM's +25,536 (the two and the `sum_words` hdv_boot calls), in every chain. Since D4 UD2 B4 runs our Getbpb
-# and Mediach too: ours +3,688, the ROM's +3,974 (the log-in's Getbpb and the reads' Mediach calls), in every chain.
+# and Mediach too: ours +3,688, the ROM's +3,974 (the log-in's Getbpb and the reads' Mediach calls), in every chain. Since
+# D4 UD3a B4 runs our Rwabs and checkmedia too: ours +668, the ROM's +662 (the blank disk's one Rwabs past its Mediach,
+# floprw the ROM's on both shores and in neither column), in every chain.
 OWN = {
-    "boot chain, WARM": (2614372, 2649130),
-    "boot chain, COLD": (5532448, 5567206),
-    "boot chain, WARM, mono, ST low, blitter ABSENT": (2614432, 2649186),
-    "boot chain, WARM, colour, ST low, blitter PRESENT": (2614372, 2649130),
-    "boot chain, WARM, colour, ST medium, blitter ABSENT": (2614402, 2649156),
-    "boot chain, COLD, mono, ST low, blitter ABSENT": (5532508, 5567262),
-    "boot chain, COLD, colour, ST low, blitter PRESENT": (5532448, 5567206),
-    "boot chain, COLD, colour, ST medium, blitter ABSENT": (5532478, 5567232),
+    "boot chain, WARM": (2615040, 2649792),
+    "boot chain, COLD": (5533116, 5567868),
+    "boot chain, WARM, mono, ST low, blitter ABSENT": (2615100, 2649848),
+    "boot chain, WARM, colour, ST low, blitter PRESENT": (2615040, 2649792),
+    "boot chain, WARM, colour, ST medium, blitter ABSENT": (2615070, 2649818),
+    "boot chain, COLD, mono, ST low, blitter ABSENT": (5533176, 5567924),
+    "boot chain, COLD, colour, ST low, blitter PRESENT": (5533116, 5567868),
+    "boot chain, COLD, colour, ST medium, blitter ABSENT": (5533146, 5567894),
 }
 
 

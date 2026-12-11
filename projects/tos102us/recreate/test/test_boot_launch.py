@@ -55,10 +55,11 @@ OUR_OWN_COST = {
               "boot AUTO runner B4, PEXEC FAILS": (53, 1962)},
 }
 ONE_PROGRAM_ROWS = tuple(name for name, each in bl.SLICES.items() if each.disk == bl.ONE_PROGRAM)
-# THE FLOPPY DRIVER'S CYCLES IN EACH ROW (D4 P5a; UD2): `(ours, the ROM's)` — our body and its jumps against the ROM's
+# THE FLOPPY DRIVER'S CYCLES IN EACH ROW (D4 P5a; UD2, UD3a): `(ours, the ROM's)` — our body and its jumps against the ROM's
 # driver text ours ports (its lower driver whole; since UD2 its Getbpb, its Mediach and the `getiword` its floppy read
-# still calls), on either product of the launch (the driver is the same pieces beside both). Priced in no column of the
-# row (ruling R-P5-4: the natural calls are no rows of their own; their cost shows in the chain rows), so PINNED here,
+# still calls; since UD3a its checkmedia and Rwabs — floprw, the ROM's until UD3b, in neither), on either product of the
+# launch (the driver is the same pieces beside both). Priced in no column of the row (ruling R-P5-4: the natural calls
+# are no rows of their own; their cost shows in the chain rows), so PINNED here,
 # exactly (measured): two, three, five or four one-sector Floprds a row (the boot sector's log-in, the FAT, the root, a
 # program), the log-in's Getbpb and each Mediach the rows' reads ask. Literal pairs, not `FLOPRDS[n]` + Getbpb + Mediach x
 # count (review RUD2a's NIT-5): past the Floprds and the log-in's Getbpb, what is left is no multiple of one Mediach's price
@@ -67,21 +68,22 @@ FLOPRDS_OF = {"boot launch B4, BLANK": 2, "boot launch B4, DESKTOP.INF": 2, "boo
               "boot launch B4, ONE PROGRAM": 5, "boot launch B4, PEXEC FAILS": 4, "boot AUTO runner B4, BLANK": 2,
               "boot AUTO runner B4, NO PROGRAM": 3, "boot AUTO runner B4, ONE PROGRAM": 5,
               "boot AUTO runner B4, PEXEC FAILS": 4}
-OUR_DRIVER = {"boot launch B4, BLANK": (28340, 28550), "boot launch B4, DESKTOP.INF": (28662, 28896),
-              "boot launch B4, FILES": (41954, 42222), "boot launch B4, ONE PROGRAM": (70792, 71296),
-              "boot launch B4, PEXEC FAILS": (56534, 56932), "boot AUTO runner B4, BLANK": (28340, 28550),
-              "boot AUTO runner B4, NO PROGRAM": (41954, 42222), "boot AUTO runner B4, ONE PROGRAM": (70792, 71296),
-              "boot AUTO runner B4, PEXEC FAILS": (56534, 56932)}
+OUR_DRIVER = {"boot launch B4, BLANK": (29008, 29212), "boot launch B4, DESKTOP.INF": (29330, 29558),
+              "boot launch B4, FILES": (43290, 43546), "boot launch B4, ONE PROGRAM": (73464, 73944),
+              "boot launch B4, PEXEC FAILS": (58538, 58918), "boot AUTO runner B4, BLANK": (29008, 29212),
+              "boot AUTO runner B4, NO PROGRAM": (43290, 43546), "boot AUTO runner B4, ONE PROGRAM": (73464, 73944),
+              "boot AUTO runner B4, PEXEC FAILS": (58538, 58918)}
 FLOPRD_COMMANDS = (0x17, 0x80, 0x13)    # each one-sector Floprd's: seek-verify, read sector, the exit's seek
 MOTOR_OFF_STATUS = (0xff8604, 0x04)    # the FDC status register read with the motor off (MR's chip)
 MOTOR_ON_STATUS = (0xff8604, 0xa4)     # ...and with B6's carried chip: the motor on, spun up (and the track-0 bit)
 OUR_FLOPRD_EXTRA_INSNS = 21             # ...and the instructions our driver's one-sector Floprd takes beyond the ROM's (measured)
-# ...and our Getbpb's and Mediach's instructions beyond the ROM's in each row (UD2; measured: fewer — the ROM's re-reads
-# of its answer slot and its `clr.w` / `move.b` pairs)
-OUR_UPPER_EXTRA_INSNS = {"boot launch B4, BLANK": -18, "boot launch B4, DESKTOP.INF": -17, "boot launch B4, FILES": -14,
-                         "boot launch B4, ONE PROGRAM": -1, "boot launch B4, PEXEC FAILS": -7,
-                         "boot AUTO runner B4, BLANK": -18, "boot AUTO runner B4, NO PROGRAM": -14,
-                         "boot AUTO runner B4, ONE PROGRAM": -1, "boot AUTO runner B4, PEXEC FAILS": -7}
+# ...and our Getbpb's, Mediach's, checkmedia's and Rwabs's instructions beyond the ROM's in each row (UD2, UD3a; measured:
+# fewer — the ROM's re-reads of its answer slot and its `clr.w` / `move.b` pairs — but one more each Rwabs: GEMDOS's one,
+# two, four or three reads)
+OUR_UPPER_EXTRA_INSNS = {"boot launch B4, BLANK": -17, "boot launch B4, DESKTOP.INF": -16, "boot launch B4, FILES": -12,
+                         "boot launch B4, ONE PROGRAM": 3, "boot launch B4, PEXEC FAILS": -4,
+                         "boot AUTO runner B4, BLANK": -17, "boot AUTO runner B4, NO PROGRAM": -12,
+                         "boot AUTO runner B4, ONE PROGRAM": 3, "boot AUTO runner B4, PEXEC FAILS": -4}
 
 
 @functools.cache

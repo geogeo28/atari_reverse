@@ -236,6 +236,9 @@ cold, 11 ms served.
        crit_err, because the alert draws through the VDI, whose text ours lies over. The refusal's negative is a
        labelled one-drive staging (R-UD2b-1): `_nflops` = 1, Getbpb of drive B:, which reaches the same alert from the
        ROM's swap on the ROM's shore and from ours ($fcc52c, pinned) on ours.
+     - Since UD3a Rwabs is ours too: the single-sided map and the verified write run on both shores, and the forced-
+       change chain's Rwabs calls are ours; on our shore the ROM's floprw may run the ROM's getiword (a verified write),
+       which `STILL_THE_ROM_S` exempts until UD3b.
 
      GEMDOS's Mediach and Rwabs run
      as the ROM's own upper driver, and the ROM's lower driver runs on BOTH shores (our driver's laid span
@@ -1793,8 +1796,8 @@ boot_launch.priced(s)                                # the .S's Priced(the_rom_s
   target: `test_aes_event.py`'s host call graph compiles every `src/**/*.c`.
 - **Not in RAM**: an AUTO program's Pexec(0) clears the whole TPA (`$ca00..$f8000`, measured); never over the AES's
   text either (Tier 3's AES_OWN_SPANS guard refused a first lay at `$fe0000`).
-- **The floppy through the kit's FDC model** (D4 P5a, R-P5-1): no driver entry is answered. GEMDOS's Getbpb, Mediach
-  and Rwabs run as the ROM's own upper driver on both shores. The LOWER driver is the ROM's on its shore and OURS on
+- **The floppy through the kit's FDC model** (D4 P5a, R-P5-1): no driver entry is answered. GEMDOS's Getbpb, Mediach,
+  checkmedia and Rwabs run as OURS on our shore (UD2a, UD3a); floprw stays the ROM's until UD3b. The LOWER driver is the ROM's on its shore and OURS on
   ours (`our_pieces`: the launch overlay plus `boot_floppy.pieces()`, R-P4-2's jumps). The model is carried in from B6
   (R-D4-2: `carry_at_the_mid_boot`, the one carry on all eight chains). Our side spends no cycle in the ROM's ported
   driver text (`never_run_on_ours`), and that is refused by name.
@@ -2364,6 +2367,19 @@ a fixed register is not kept there. B6 never calls either routine, so their rows
 B4 call's dead frames are `B4_CALL_FRAMES[entry]` (Getbpb $50, Mediach $10) under its entry SP on GEMDOS's stack, not
 the chain's floor; a row that stops at a trap holds the frames above its stop SP live, all but each shore's stacked PC
 (`boot_floppy.dead_spans`).
+
+**The upper driver, D4 UD3a (2026-12-10; R-UD3-1 split UD3a then UD3b).** checkmedia `$fc11e4` and Rwabs `$fc12b6` in
+C in `src/boot/floppy/upper.c`, the form R-UD-14, each a `jmp` at its ROM entry. Our Rwabs calls the ROM's floprw
+`$fc1340` by `jsr` at the ROM's `bsr.s` depth, and floprw's critical RETRY reaches our checkmedia through the jump at
+`$fc11e4` (pinned: one arrival there on our shore, the ROM's second, at floprw's depth `$14d0`). floprw and the
+getiword it calls on a verified write stay the ROM's until UD3b: floprw lies outside `ROM_DRIVER_TEXT`, so both shores
+run it and its cycles are each call's REST, in neither column; `ROM_TEXT_STILL_RUN` is unchanged. Exits are shared as
+the ROM shares them with `ONE_EXIT` (`optimize("no-reorder-blocks")` alone: 376 B without it, 328 B with; GCC's "not
+for production" caveat guarded by the frame guard and the batteries' pins). Rows come from B4 (GEMDOS's first read of
+each captured disk) plus the design §3 stagings (`StagedRwabs`, 17: the negative flag and a NULL buffer on drive B:
+among them); a Rwabs call's dead frames are `B4_CALL_FRAMES[RWABS]` = $74. The chain's gem_entry set grows 23 → 25 by
+value (R-UD-5): floprw's return into Rwabs, `$14fc..$14fd` (`boot_chain.RWABS_S_FLOPRW_RETURN`), R-P5a-1's twelve
+unmoved.
 
 ## Writing a case
 

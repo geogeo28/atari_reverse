@@ -99,11 +99,12 @@ ROM_ADDRESSES_AS_DATA = {
     # The lower floppy driver's glue (D4 P4b, `src/boot/floppy/floppy_entry.S`): the single-drive alert calls the
     # critical-error handler through the BIOS's own `move.l etv_critic,-(sp) / rts` ($fc07e8), in place.
     "floppy_entry.S": {"ROM_FLOPPY_CRITICAL_CALL": CODE},
-    # The upper floppy driver (D4 UD1, UD2, `src/boot/floppy/upper.c`): the lower driver's entries it calls (R-UD-3: ours
-    # under the jumps laid there), hdv_boot's thunk to hdv_init through `hdv_init` (R-UD-12) and Getbpb's call of the
-    # critical-error handler through `move.l etv_critic,-(sp) / rts` ($fc07e8), in place.
+    # The upper floppy driver (D4 UD1, UD2, UD3a, `src/boot/floppy/upper.c`): the lower driver's entries it calls (R-UD-3:
+    # ours under the jumps laid there), hdv_boot's thunk to hdv_init through `hdv_init` (R-UD-12), Getbpb's and
+    # checkmedia's call of the critical-error handler through `move.l etv_critic,-(sp) / rts` ($fc07e8), in place, and
+    # Rwabs's call of the ROM's floprw (until UD3b).
     "upper.c": {"ROM_FLOPPY_PROBE": CODE, "ROM_FLOPPY_FLOPRD": CODE, "ROM_HDV_INIT_THUNK": CODE,
-                "ROM_FLOPPY_CRITICAL_CALL": CODE},
+                "ROM_FLOPPY_CRITICAL_CALL": CODE, "ROM_FLOPPY_FLOPRW": CODE},
 }
 
 

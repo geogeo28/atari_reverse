@@ -212,7 +212,7 @@
 /* ==== ...AND (D4 UD2) GETBPB, MEDIACH AND THE LITTLE-ENDIAN WORD READ (`upper.c`) ===================================== */
 /* ---- the ROM's text: Getbpb to Mediach, Mediach to checkmedia; getiword to the probe (`ROM_HDV_BPB`, `ROM_HDV_MEDIACH`:
  * `boot/head.h`) --------------------------------------------------------------------------------------------------------- */
-#define ROM_FLOPPY_CHECKMEDIA     0xfc11e4   /* Mediach's end: checkmedia, still the ROM's (it `bsr`s Mediach) */
+#define ROM_FLOPPY_CHECKMEDIA     0xfc11e4   /* Mediach's end: checkmedia (ours since UD3a; it `bsr`s Mediach) */
 
 /* ---- the drives' BPB records ($7570 + 32 * drive): GEMDOS's BPB (`gemdos/fs.h`'s BPB_*: words 0..14, BPB_BFLAGS never
  * written) and the driver's own geometry after it ------------------------------------------------------------------------ */
@@ -244,6 +244,20 @@
 #define CRITICAL_RETRY            0x10000    /* the critical handler's "retry" (`cmp.l #$10000,d0`) */
 #define GETIWORD_LOCALS           4          /* getiword's `link a6,#-4` */
 #define MEDIACH_UNKNOWN_DRIVE     (-15)      /* `moveq #-15,d0`: E_UNDEV */
+
+/* ==== ...AND (D4 UD3a) checkmedia AND RWABS (`upper.c`), over the ROM's floppy read and write (`floprw`, the ROM's
+ * until UD3b) ============================================================================================================ */
+#define ROM_FLOPPY_FLOPRW         0xfc1340   /* Rwabs's end: floprw, still the ROM's (our Rwabs calls it here) */
+/* ---- Rwabs's arguments (`link a6,#0 / movem.l d5-d7,-(sp)`: D5's slot, never restored, each call's last argument) ---- */
+#define RWABS_FLAG                8          /* word: bit 0 write; 2 and more: no media check */
+#define RWABS_BUFFER              10         /* long: 0 asks no transfer — the count's low byte made the drive's mode */
+#define RWABS_COUNT               14         /* word */
+#define RWABS_RECORD              16         /* word */
+#define RWABS_DRIVE               18         /* word */
+#define RWABS_NO_MEDIA_CHECK      2          /* `cmpi.w #2,8(a6) / bge` */
+#define RWABS_NO_DRIVES           (-2)       /* `moveq #-2,d0`: `_nflops` 0 */
+#define RWABS_MEDIA_CHANGED       (-14)      /* `moveq #-14,d6`: E_CHNG, checkmedia's CHANGED */
+#define FLOPRW_ARGUMENT_BYTES     10         /* `adda.l #10,sp`: past the count laid in D5's slot */
 
 #ifndef __ASSEMBLER__
 #include <stdint.h>

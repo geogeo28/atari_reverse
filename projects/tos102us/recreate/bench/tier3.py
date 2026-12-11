@@ -4417,8 +4417,8 @@ BOOT_FLOPPY_CALL_LINE = ("{indent}  a call of the lower floppy driver at its arr
                          "ledger, the chip, the disks (`boot_floppy.differences`)")
 BOOT_FLOPPY_UPPER_CALL_LINE = ("{indent}  a call of the upper floppy driver at its arrival, the whole call each shore's own (ours: "
                                "the jump laid at the ROM's entry and our body, the lower driver's calls inside it ours; the "
-                               "ROM's: its driver text ours ports); hdv_boot's thunk and Getbpb's critical-error handler "
-                               "both run {rest} cycles, held equal, in neither column; the upper driver's own {upper_ours} / "
+                               "ROM's: its driver text ours ports); hdv_boot's thunk, the critical-error handler and (Rwabs's) the "
+                               "ROM's floprw, which both shores run: {rest} cycles, held equal, in neither column; the upper driver's own {upper_ours} / "
                                "{upper_rom} cycles, under the bar too (R-UD-6); held: every register (no scratch named, "
                                "R-UD-4), the megabyte and the stores outside the call's own frames (above the chain's floor "
                                "`$74ff` for B6's calls; under the entry SP on GEMDOS's stack, `B4_CALL_FRAMES` (each entry its own), for B4's), "
