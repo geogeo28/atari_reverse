@@ -229,6 +229,13 @@ cold, 11 ms served.
        reads alone and refuses a write by name (tested): a write runs the ROM's driver.
      - An empty drive B: (the ROM's Getbpb or Flopwr) is refused at the run's budget, standing in the driver's D7
        wait `[$fc1dde, $fc1dec)` (R-P5c3-1, extending R-P5c2-2). Running it to its E_SEEK is D3's.
+     - Since D4 UD2b (R-UD-8), every case of a call ours ports runs on both shores: Getbpb's log-ins and latch, drive B:
+       empty, and the forced change. On our shore (`ours_own`) our floppy driver is laid in the machine for that one
+       call, the case is held exactly as on the ROM's, and the call is held to the ROM's actual run
+       (`ours_held_to_the_rom_s`). A run of ours that reaches the AES's critical-error alert is refused by name at
+       crit_err, because the alert draws through the VDI, whose text ours lies over. The refusal's negative is a
+       labelled one-drive staging (R-UD2b-1): `_nflops` = 1, Getbpb of drive B:, which reaches the same alert from the
+       ROM's swap on the ROM's shore and from ours ($fcc52c, pinned) on ours.
 
      GEMDOS's Mediach and Rwabs run
      as the ROM's own upper driver, and the ROM's lower driver runs on BOTH shores (our driver's laid span

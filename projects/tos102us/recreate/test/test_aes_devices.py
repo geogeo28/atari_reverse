@@ -16,7 +16,11 @@ it differs from the ROM's (R-P5c3-2); drive B: with no disk is refused at its bu
 And the printer's driver is held to the ROM's own instructions where its run is the port's (its hold-off, the first
 instruction of its port transaction).
 
-NOTHING OF OURS RUNS HERE: every machine is one the ROM booted, with no blob in it.
+Every machine is one the ROM booted, with no blob in it. SINCE D4 UD2b (ruling R-UD-8) EACH CASE OF A CALL OURS PORTS
+RUNS ON BOTH SHORES — Getbpb's log-ins and its latch, drive B: with no disk, and the desk's forced change (its Mediach
+and Getbpb ours, its Rwabs the ROM's over our lower driver) — our floppy driver laid in the machine for that one call
+(`ours_own`) and every surface held as it is on the ROM's; a run of ours that reaches the AES's critical-error alert is
+refused by name (the alert draws through the VDI, whose text ours lies over).
 """
 import hashlib
 import re
@@ -99,18 +103,86 @@ def framed(memory, frame):
     memory[STACK:STACK + LONG_BYTES + len(frame)] = struct.pack(">I", RETURNED_TO) + frame
 
 
-def rom_s_own(boot, memory, function, frame):
+def rom_s_own(boot, memory, function, frame, watched=None):
     """THE ROM'S OWN `function` run IN PLACE over `memory` from its entry to its return (stopped on arrival there),
     through the FDC model from THE CARRY `boot` holds — `boot`'s registers but the entry's PC, the supervisor's masked SR
     and the battery's stack: the `Boot` it left (`aes_boot._the_boot_it_left`): D0 in its registers, the disks as the
     model's bays hold them, the FDC ledger, the chip and port A (`aes_boot.floppy_left`), its devices' labels — and THE
-    CARRY a next call begins from (each case's chain hands it on, as `continued` does)."""
+    CARRY a next call begins from (each case's chain hands it on, as `continued` does). `watched`: `{PC: (a name, a
+    reader)}` the run is watched at (`ours_own`'s refusal)."""
     framed(memory, frame)
     registers = {**boot.registers, "pc": entry_of(memory, function), "sr": SUPERVISOR_MASKED, "a7": STACK, "isp": STACK}
-    made = aes_boot._run_through_the_model(boot, memory, registers, ROM_RUN_INSNS, RETURNED_TO, None, {},
+    made = aes_boot._run_through_the_model(boot, memory, registers, ROM_RUN_INSNS, RETURNED_TO, None, watched or {},
                                            f"the ROM's own {function}")
     aes_boot.rom_bench.vet_the_run_just_made(f"the ROM's own {function}, run in place")
     return aes_boot._the_boot_it_left(boot, memory, made)
+
+
+# ---- OUR SHORE (ruling R-UD-8, D4 UD2b) -------------------------------------------------------------------------------------
+THE_ROM_S, OURS = "the ROM's", "ours"
+SHORES = (THE_ROM_S, OURS)
+OUR_UPPER_FUNCTIONS = (aes_boot.GETBPB, aes_boot.MEDIACH)     # the battery's calls whose entries ours ports (UD2)
+THE_ALERT_REFUSED = "the call reached the AES's critical-error alert"
+CRITICAL_CALL = struct.Struct(">Ihh")   # at crit_err's entry: the return address, then its `(error.w, drive.w)`
+
+
+def _arriving_at_the_alert(memory, sp):
+    returns_to, error, drive = CRITICAL_CALL.unpack_from(memory, sp)
+    raise Refused(f"{THE_ALERT_REFUSED} (crit_err, etv_critic's), returning to {returns_to & BUS:#x} with error {error}, "
+                  f"drive {drive}: it draws through the VDI, whose text ours lies over")
+
+
+def watching_the_alert(memory):
+    """`{crit_err's entry: ...}` (etv_critic's target): a run that arrives there REFUSED BY NAME, on arrival."""
+    return {case.long_in(memory, FLOPPY["SYSVAR_ETV_CRITIC"]) & BUS: (THE_ALERT_REFUSED, _arriving_at_the_alert)}
+
+
+def ours_own(boot, memory, function, frame):
+    """OUR SHORE: `function` run as `rom_s_own` runs it, OUR FLOPPY DRIVER LAID in the machine for this one call
+    (`boot_floppy.pieces`: the body over the VDI's text, a jump at each entry ours ports) — the RAM it left back in
+    `memory`. REFUSED BY NAME where it reached the AES's critical-error alert, at crit_err's entry (`watching_the_alert`),
+    and — that refusal or none — where it ran the ROM's text ours ports (`boot_floppy.NEVER_RUN`; for a call of an entry
+    ours ports, the ROM's text ours still runs elsewhere too — an unported call, the ROM's Rwabs, runs that
+    legitimately: its getiword)."""
+    image = bytearray(memory)
+    for piece in boot_floppy.pieces():
+        image[piece.at:piece.at + len(piece.code)] = piece.code
+    never = {*boot_floppy.NEVER_RUN, *(boot_floppy.ROM_TEXT_STILL_RUN if function in OUR_UPPER_FUNCTIONS else ())}
+    stopped, left = None, None
+    emu.prof_enable(True)
+    emu.prof_reset()
+    try:
+        try:
+            left = rom_s_own(boot, image, function, frame, watching_the_alert(image))
+        except Refused as refused:
+            stopped = refused
+        finally:
+            memory[:aes_boot.RAM_BYTES] = image[:aes_boot.RAM_BYTES]
+        ran = [f"[{lo:#x}, {hi:#x})" for lo, hi in sorted(never) if emu.prof_cycles(lo, hi)]
+    finally:
+        emu.prof_enable(False)
+    if ran:
+        raise Refused(f"our {function} executed the ROM's driver text {', '.join(ran)}") from stopped
+    if stopped is not None:
+        raise stopped
+    return left
+
+
+def ours_held_to_the_rom_s(boot, memory, function, frame):
+    """OUR SHORE HELD TO THE ROM'S ACTUAL RUN TOO (review RUD2b's NIT-3): the ROM's own call made first over a copy of
+    `memory`, then ours over `memory` — the whole register file they leave EQUAL, the megabyte outside the stack's band
+    (ours stores deeper there: R-P5a-1) and the floppy's surfaces (the disks, the ledger, the chip, port A); the cycles
+    apart (the price, not a surface)."""
+    the_rom_s_memory = bytearray(memory)
+    the_rom_s = rom_s_own(boot, the_rom_s_memory, function, frame)
+    ours = ours_own(boot, memory, function, frame)
+    assert ours.registers == the_rom_s.registers, (function, ours.registers, the_rom_s.registers)
+    assert outside(memory) == outside(the_rom_s_memory), function
+    assert aes_boot.floppy_left(ours) == aes_boot.floppy_left(the_rom_s), function
+    return ours
+
+
+SHORE_RUNS = {THE_ROM_S: rom_s_own, OURS: ours_held_to_the_rom_s}
 
 
 def d0_of(left):
@@ -642,9 +714,10 @@ def logged_in_chip(entered_chip, memory, device):
     return chip_left(entered_chip, device, 0, BOOT_SECTOR, aes_boot.driver_boot_sector(memory) + SECTOR)
 
 
+@pytest.mark.parametrize("shore", SHORES)
 @pytest.mark.parametrize("which", GETBPB_CASES)
-def test_the_rom_s_getbpb_logs_the_disk_in_drive_in(which):
-    """THE ROM'S OWN GETBPB through the FDC model: it reads the boot sector into its buffer and answers the drive's
+def test_getbpb_logs_the_disk_in_drive_in_on_each_shore(which, shore):
+    """GETBPB, THE ROM'S AND OURS (R-UD-8), through the FDC model: it reads the boot sector into its buffer and answers the drive's
     record, which it rewrites off that sector — drive B:'s first log-in, of a blank disk and of one formatted
     single-sided, and drive A:'s own disk read again (its record already the disk's) — and every other byte of the RAM
     as `logged_in` derives it, the driver's own variables with them; the ledger one sector read at the driver's buffer,
@@ -654,7 +727,7 @@ def test_the_rom_s_getbpb_logs_the_disk_in_drive_in(which):
     frame = struct.pack(">H", device)
     framed(memory, frame)
     expected = logged_in(entered, memory, device)
-    left = rom_s_own(entered, memory, aes_boot.GETBPB, frame)
+    left = SHORE_RUNS[shore](entered, memory, aes_boot.GETBPB, frame)
     assert d0_of(left) == aes_boot.driver_record(memory) + device * aes_boot.FLOPPY_BPB_RECORD_BYTES
     assert outside(memory) == outside(expected)
     assert (left.disk, left.drive_b) == (entered.disk, entered.drive_b)
@@ -685,17 +758,18 @@ def with_the_latches_staged(memory, latched_device=None):
     return memory
 
 
+@pytest.mark.parametrize("shore", SHORES)
 @pytest.mark.parametrize("device", (A, B), ids=("drive A:", "drive B:"))
-def test_the_rom_s_getbpb_copies_the_drive_s_write_protect_latch_and_leaves_its_mode_maybe(device):
+def test_getbpb_copies_the_drive_s_write_protect_latch_and_leaves_its_mode_maybe_on_each_shore(device, shore):
     """THE LATCH COPIED (D4 P5c3: the Getbpb latch limit the user kept on 2026-10-29 RETIRED — no run answers Getbpb at
-    its entry since D4 P5c2): with the drive's latch set, the ROM's own Getbpb copies it beside it and leaves the
+    its entry since D4 P5c2), on each shore (R-UD-8): with the drive's latch set, Getbpb — the ROM's own and ours — copies it beside it and leaves the
     drive's mode MAYBE; with it clear, the copy clear and the mode UNCHANGED — and THOSE are all the two runs differ in
     (the latch itself aside): the ledger, the chip and the registers the same."""
     made = desk.MACHINES[desk.DISK_IN_B] if device == B else aes_boot.inf_machine
     runs = []
     for latched_device in (device, None):
         entered, memory = standing(made())
-        left = rom_s_own(entered, with_the_latches_staged(memory, latched_device), aes_boot.GETBPB, struct.pack(">H", device))
+        left = SHORE_RUNS[shore](entered, with_the_latches_staged(memory, latched_device), aes_boot.GETBPB, struct.pack(">H", device))
         runs.append((memory, left))
     (latched, latched_left), (clear, clear_left) = runs
     latch_at, copy_at = latch_bytes(latched, device)
@@ -769,9 +843,11 @@ A_RECORD = 3                            # the record the forced change's transfe
 NOT_READ, NOT_WRITTEN, WRITTEN = 0x3c, 0xa5, 0x5a     # the buffer's fill before each transfer of the chain: none is zero
 
 
-def test_the_desk_s_forced_change_then_e_chng_unless_the_flag_asks_no_media_check_then_getbpb_ends_it():
-    """THE DESK'S PROTOCOL, CALL BY CALL, the ROM's own driver through the FDC model (each call from the carry the last
-    one left). `Rwabs(0, NULL, 2, 0, A:)` transfers nothing and stores CHANGED in the driver's mode byte; Mediach then
+@pytest.mark.parametrize("shore", SHORES)
+def test_the_desk_s_forced_change_then_e_chng_unless_the_flag_asks_no_media_check_then_getbpb_ends_it(shore):
+    """THE DESK'S PROTOCOL, CALL BY CALL, on each shore (R-UD-8: the ROM's own driver; or ours laid for each call — its
+    Mediach and Getbpb ours, Rwabs the ROM's over our lower driver), through the FDC model (each call from the carry
+    the last one left). `Rwabs(0, NULL, 2, 0, A:)` transfers nothing and stores CHANGED in the driver's mode byte; Mediach then
     answers CHANGED; `$fc12f8` (`cmpi.w #2,8(a6); bge`): a lower flag, the drive CHANGED, answers E_CHNG and moves
     nothing — a read (flag 0: GEMDOS's first after the format: the buffer untouched) or a WRITE (flag 1: nothing
     reaches the disk) — and commands no FDC; a flag of 2 or more transfers whatever the mode (the format's FAT and
@@ -789,7 +865,7 @@ def test_the_desk_s_forced_change_then_e_chng_unless_the_flag_asks_no_media_chec
             memory[BUFFER:BUFFER + SECTOR] = bytes((fill,)) * SECTOR
         framed(memory, frame)
         expected = bytearray(memory[:aes_boot.RAM_BYTES]) if leaves is None else leaves()
-        left = rom_s_own(entered, memory, function, frame)
+        left = SHORE_RUNS[shore](entered, memory, function, frame)
         assert outside(memory) == outside(expected)
         returned_to_its_caller(left, entered)
         commanded, entered = aes_boot.fdc_commanded(left.fdc_events), left
@@ -887,6 +963,85 @@ def test_a_drive_b_holding_no_disk_never_answers_and_the_run_is_refused_at_its_b
         rom_s_own(entered, memory, function, frame)
     stands = STANDS_AT.search(str(refused.value))
     assert stands and THE_DRIVE_S_WAIT <= int(stands["pc"], 16) < THE_DRIVE_S_WAIT_END, str(refused.value)
+
+
+# OUR lower driver's wait for the drive (`type_one`), read off the product: `subq.l #1,d0; beq.s` the time-out, then the
+# GPIP poll `btst #5,$fffa01.l; bne.s` round again — the ROM's own loop but D0 the countdown
+OUR_WAIT_POLL = bytes.fromhex("0839000500fffa0166f2")
+OUR_WAIT_COUNTDOWN_BYTES = 2 * WORD_BYTES       # the `subq` and the `beq` before the poll
+
+
+def our_wait():
+    product = boot_floppy.product()
+    assert product.code.count(OUR_WAIT_POLL) == 1, "our lower driver waits for the drive in one loop"
+    poll = product.base + product.code.index(OUR_WAIT_POLL)
+    return poll - OUR_WAIT_COUNTDOWN_BYTES, poll + len(OUR_WAIT_POLL)
+
+
+def test_our_getbpb_of_a_drive_b_holding_no_disk_is_refused_at_its_budget_inside_our_wait():
+    """R-UD-8: drive B: with no disk on OUR shore is refused as the ROM's is (R-P5c3-1) — at the run's budget, standing
+    inside OUR lower driver's wait for the drive's index."""
+    entered, memory = standing(aes_boot.inf_machine())
+    with pytest.raises(Refused) as refused:
+        ours_own(entered, memory, aes_boot.GETBPB, struct.pack(">H", B))
+    stands, (lo, hi) = STANDS_AT.search(str(refused.value)), our_wait()
+    assert stands and lo <= int(stands["pc"], 16) < hi, str(refused.value)
+
+
+# A ONE-DRIVE MACHINE, A LABELLED STAGING (ruling R-UD2b-1, 2026-12-10: "One-drive staging"): the INF machine with
+# `_nflops` laid 1 — the driver's one-drive swap (`$fc1ebe`) then taken for drive B:, its "insert disk B" handed to the
+# critical handler (`$fc1ed6`: `move.w #-17,-(sp)`; `$fc1eda`: `bsr $fc07e8`, which jumps through etv_critic).
+ONE_DRIVE = 1
+INSERT_DISK = -17
+SWAP_S_CRITICAL_CALL = 0xfc1ed6
+ROM_SWAP_RETURNS_TO = 0xfc1ede          # past the swap's `bsr $fc07e8`: where the ROM's critical call returns
+JSR_ABSOLUTE_LONG = 0x4eb9
+
+
+def _after_our_swap_s_critical_call():
+    """The address after the `jsr ROM_FLOPPY_CRITICAL_CALL.l` of OUR one-drive swap (`floppy_single_drive_alert`, our
+    Floprd's entry glue), read off the product: where crit_err returns to when OUR SWAP calls it."""
+    product = boot_floppy.product()
+    call = struct.pack(">HI", JSR_ABSOLUTE_LONG, FLOPPY["ROM_FLOPPY_CRITICAL_CALL"])
+    at = product.code.index(call, product.symbols["floppy_single_drive_alert"] - product.base)
+    return product.base + at + len(call)
+
+
+def _the_rom_s_watched(boot, memory, function, frame):
+    return rom_s_own(boot, memory, function, frame, watching_the_alert(memory))
+
+
+ARRIVED = re.compile(rf"{re.escape(THE_ALERT_REFUSED)} .*returning to 0x(?P<to>[0-9a-f]+) with error (?P<error>-?\d+), "
+                     r"drive (?P<drive>-?\d+)")
+
+
+def with_one_floppy_counted(memory):
+    """STAGED: the machine counts one floppy drive (`_nflops` 1)."""
+    put(memory, SYSVAR_NFLOPS, ONE_DRIVE)
+    return memory
+
+
+def _arrival_at_the_alert(run):
+    """`(where it returns to, the error, the drive)` crit_err is entered with by `run` of Getbpb of drive B: on the
+    one-drive staging — the run refused there."""
+    entered, memory = standing(aes_boot.inf_machine())
+    with pytest.raises(Refused, match=re.escape(THE_ALERT_REFUSED)) as refused:
+        run(entered, with_one_floppy_counted(memory), aes_boot.GETBPB, struct.pack(">H", B))
+    arrived = ARRIVED.search(str(refused.value))
+    assert arrived, str(refused.value)
+    return int(arrived["to"], 16), int(arrived["error"]), int(arrived["drive"])
+
+
+def test_a_one_drive_machine_s_getbpb_of_b_reaches_the_aes_alert_on_both_shores_and_ours_is_refused_there():
+    """THE ALERT'S REFUSAL, ITS NEGATIVE (R-UD2b-1): on a machine staged with one floppy drive, Getbpb of drive B:
+    takes the driver's one-drive swap, which hands crit_err "insert disk B" (-17) for drive 1 — the ROM's own run
+    arrives there from its swap (`$fc1ede`), the alert the ROM's behaviour; OURS arrives from OUR Floprd's swap — past
+    its own `jsr` of the critical call, exactly (review RUD2b's RQ-1: our Getbpb's own critical call enters crit_err
+    with the same frame) — and is REFUSED there by name (the alert would draw through the VDI, whose text ours lies over)."""
+    assert rom_words(SWAP_S_CRITICAL_CALL, 2) == (0x3f3c, INSERT_DISK & 0xffff)
+    assert SWAP_S_CRITICAL_CALL + 2 * LONG_BYTES == ROM_SWAP_RETURNS_TO
+    assert _arrival_at_the_alert(_the_rom_s_watched) == (ROM_SWAP_RETURNS_TO, INSERT_DISK, B)
+    assert _arrival_at_the_alert(ours_own) == (_after_our_swap_s_critical_call(), INSERT_DISK, B)
 
 
 def test_drive_b_is_the_rom_s_two_drive_path_and_a_disk_is_put_there_only_where_none_was_logged_in():
