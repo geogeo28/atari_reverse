@@ -551,6 +551,32 @@ $(BOOTFLOPPY_BIN): $(BOOTFLOPPY_ELF)
 bootfloppy: $(BOOTFLOPPY_BIN)
 test guarded gates: $(BOOTFLOPPY_BIN)
 
+# THE BX PRODUCT (boot BX1a; rulings R-BX1-5 "its own link rule", R-BX1-6) — the rest of the BIOS / XBIOS in the ROM-entry
+# form (R-UD-14), `src/bios/bx/`, LAID over a copy of the image's ROM window at `BX_LAID_AT` (`include/bios/bx.h`, the one
+# spelling) and LINKED THERE by this rule alone; the jump at each ported ROM entry is laid by the harness (`test/bx.py`).
+# Its sources lie one directory below kit.mk's sweeps (no host twin, R-BX1-6). ITS FLAGS: the form's guard — no spill, the C
+# never moves SP (`-Wframe-larger-than=0`) — and no null page (`late.c`'s reason); each port's fixed registers are its own.
+BX_DIR       := build/bx
+BX_ELF       := $(BX_DIR)/bx.elf
+BX_BIN       := $(BX_DIR)/bx.bin
+BX_SRC       := src/bios/bx/bx.c
+BX_CFLAGS    := $(BENCH_CFLAGS) -Wframe-larger-than=0 --param=min-pagesize=0
+BX_LAID_AT   := $(call laid_at,BX_LAID_AT,include/bios/bx.h)
+ifeq ($(BX_LAID_AT),)
+$(error include/bios/bx.h defines no BX_LAID_AT — the BX product's link address is read from there and nowhere else)
+endif
+
+$(BX_ELF): $(BX_SRC) $(PROJECT_HEADERS) atari/target.mk $(PROJECT_MAKEFILE)
+	@mkdir -p $(BX_DIR)
+	m68k-elf-gcc $(BX_CFLAGS) -Wl,--build-id=none -Wl,-e0 -Wl,-Ttext=$(BX_LAID_AT) $(BX_SRC) -o $@
+
+$(BX_BIN): $(BX_ELF)
+	m68k-elf-objcopy -O binary $(BX_ELF) $(BX_BIN)
+
+.PHONY: bx
+bx: $(BX_BIN)
+test guarded gates: $(BX_BIN)
+
 # THE ROM-ONLY DERIVATIONS, MADE ONCE FOR THE TREE BEFORE ANY PROCESS THAT WILL ASK FOR THEM (`test/derived.py`): the
 # registry's import is twenty-five seconds of the ROM's own runs, which the bench makes and every xdist worker of both
 # suites makes again — unless they are kept. This step makes them over every core and keeps them under
@@ -578,7 +604,7 @@ derived: $(CAND) $(ORACLE) $(REGISTRY_READS) $(BENCH_BIN) $(CARRY_READS)
 # process writes, line for line. Boot B4's rows run the shipped launch (`$(BOOTLAUNCH_BIN)`) from the mid-boot capture
 # (`$(MIDBOOT)`, served from the store like every capture); the C twin is priced by nothing, so the table reads no twin.
 # Boot B5's rows run its C (`$(BOOTDISPLAY_BIN)`) from the WARM and COLD machines; boot B6's theirs (`$(BOOTLATE_BIN)`).
-$(BENCH_TABLE): bench/tier3.py $(wildcard test/*.py) $(BENCH_BIN) $(SHIPPED_BIN) $(BOOTLATE_BIN) $(BOOTFLOPPY_BIN) \
+$(BENCH_TABLE): bench/tier3.py $(wildcard test/*.py) $(BENCH_BIN) $(SHIPPED_BIN) $(BOOTLATE_BIN) $(BOOTFLOPPY_BIN) $(BX_BIN) \
                 $(BOOTHEAD_BIN) $(BOOTDISPLAY_BIN) $(BOOTLAUNCH_BIN) $(MIDBOOT) $(CAND) $(ORACLE) $(REGISTRY_READS) | derived
 	$(PY) bench/tier3.py --out $@
 

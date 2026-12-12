@@ -384,7 +384,7 @@ def test_the_frames_apart_are_measured_from_74ff_at_fc047a_and_exactly_twenty_se
     assert _ram_apart(rom[-1], ours[-1], *GEMDOS_STACK_DEAD_FRAMES) == bc.GEMDOS_STACK_DRIVER_FRAMES | bc.UPPER_DRIVER_S_DEAD_FRAMES
     assert _ram_apart(rom[-1], ours[-1], 0, boot.RAM_BYTES) == bc.APART_AT_THE_END
     mine = bc.ram_held(ours[-1])
-    assert {at: (rom[-1].machine.ram[at], mine[at]) for at in bc.APART_AT_THE_END} == bc.VALUES_AT_THE_END
+    assert {at: (rom[-1].machine.ram[at], mine[at]) for at in bc.APART_AT_THE_END} == bc.values_at_the_end()
 
 
 def _a_third_value(pair_of_values):
@@ -396,7 +396,7 @@ def test_a_byte_of_the_twenty_seven_apart_with_a_third_value_is_seen(cold_pair, 
     """THE VALUES' NEGATIVE (review RP5a's REQ-1): ours holding neither shore's byte there — still apart, so a position set
     would pass it — is named."""
     rom, ours = cold_pair
-    step = _changed_ram(ours[-1], at, _a_third_value(bc.VALUES_AT_THE_END[at]))
+    step = _changed_ram(ours[-1], at, _a_third_value(bc.values_at_the_end()[at]))
     assert bc.differences(rom[-1], step, COLD_CHAIN) == [f"ram, first at {at:#x}"]
 
 
@@ -404,7 +404,7 @@ def test_a_byte_of_the_rom_s_frames_moved_is_seen(cold_pair):
     """...and the ROM's side of a byte moved (the low byte of its return into its own driver, `$fc1df0`) is named too."""
     rom, ours = cold_pair
     at = 0x14b7
-    moved = _changed_ram(rom[-1], at, _a_third_value(bc.VALUES_AT_THE_END[at]))
+    moved = _changed_ram(rom[-1], at, _a_third_value(bc.values_at_the_end()[at]))
     assert bc.differences(moved, ours[-1], COLD_CHAIN) == [f"ram, first at {at:#x}"]
 
 
@@ -512,7 +512,7 @@ def test_our_upper_driver_s_dead_frames_are_the_low_words_of_returns_into_each_s
     mine = bc.ram_held(ours[-1])
     stored = {at for start, length in rom[-1].stored for at in range(start, start + length)}
     for lo, (rom_return, our_return) in returns.items():
-        assert [bc.VALUES_AT_THE_END[byte] for byte in (lo, lo + 1)] == list(zip(
+        assert [bc.values_at_the_end()[byte] for byte in (lo, lo + 1)] == list(zip(
             struct.pack(">H", rom_return & 0xffff), struct.pack(">H", our_return & 0xffff)))
         assert rom[-1].machine.ram[lo - 2:lo] == mine[lo - 2:lo] == struct.pack(">H", rom_return >> 16) == struct.pack(
             ">H", our_return >> 16)

@@ -824,9 +824,19 @@ def _stored_outside(runs, spans):
 
 def differences(name, rom, mine):
     """Every surface our call `mine` differs from the ROM's `rom` on, by name (none: held equal)."""
+    found = slice_differences(rom.slice, mine.slice, dead_spans(name, rom.slice.machine.registers["isp"]))
+    if rom.images != mine.images:
+        found.append("images: the disks the two shores left differ")
+    if rom.lower != mine.lower:
+        found.append(f"lower arrivals: the ROM's {rom.lower}, ours {mine.lower}")
+    return found
+
+
+def slice_differences(one, other, spans):
+    """Every surface of a call's `Slice` ours (`other`) differs from the ROM's (`one`) on, by name — the stop, every
+    register, the megabyte and the addresses stored outside the call's dead frames `spans`, every ledger, the chip: the
+    rules a call at its arrival is held by (the BX rows' too, R-BX1-6)."""
     found = []
-    one, other = rom.slice, mine.slice
-    span = dead_spans(name, one.machine.registers["isp"])
     if other.stop != one.stop:
         found.append(f"stop: the ROM's {one.stop:#x}, ours {other.stop:#x}")
     theirs, yours = one.machine.registers, other.machine.registers
@@ -834,22 +844,18 @@ def differences(name, rom, mine):
                  if theirs[register] != yours[register]}
     if registers:
         found.append(f"registers {registers} (the ROM's, ours)")
-    rom_ram, our_ram = _outside(one.machine.ram, span), _outside(other.machine.ram, span)
+    rom_ram, our_ram = _outside(one.machine.ram, spans), _outside(other.machine.ram, spans)
     if rom_ram != our_ram:
         first = next(at for at, (a, b) in enumerate(zip(rom_ram, our_ram)) if a != b)
         found.append(f"ram, first at {first:#x}")
-    if _stored_outside(one.stored, span) != _stored_outside(other.stored, span):
-        apart = _stored_outside(one.stored, span) ^ _stored_outside(other.stored, span)
+    if _stored_outside(one.stored, spans) != _stored_outside(other.stored, spans):
+        apart = _stored_outside(one.stored, spans) ^ _stored_outside(other.stored, spans)
         found.append(f"stored: the addresses stored differ, first at {min(apart):#x}")
     for ledger in boot_late.LEDGERS:
         if getattr(one, ledger) != getattr(other, ledger):
             found.append(f"{ledger}: the ROM's and ours differ")
     if one.fdc_chip != other.fdc_chip:
         found.append("fdc_chip: the FDC/DMA chip the two shores left differs")
-    if rom.images != mine.images:
-        found.append("images: the disks the two shores left differ")
-    if rom.lower != mine.lower:
-        found.append(f"lower arrivals: the ROM's {rom.lower}, ours {mine.lower}")
     return found
 
 

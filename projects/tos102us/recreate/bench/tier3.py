@@ -131,6 +131,8 @@ import boot_late                                           # noqa: E402
 import boot_chain                                          # noqa: E402
 # ...and THE FLOPPY'S LOWER DRIVER (D4 P4): each call B6 makes of a ported entry, priced at its arrival (`boot_floppy`).
 import boot_floppy                                         # noqa: E402
+# ...and THE BX PRODUCT (boot BX1a, R-BX1-6): a BIOS / XBIOS call on both shores as image runs, each its own (`bx`).
+import bx                                                  # noqa: E402
 # ...and the opcode words, for the one a listing is searched for: `trap #2`.
 import opcodes                                             # noqa: E402
 
@@ -1863,6 +1865,26 @@ def is_a_boot_floppy_call(row):
     return row.registered in boot_floppy.ALL_ARRIVALS
 
 
+# A BX CALL ON BOTH SHORES (boot BX1a; ruling R-BX1-6 "the new row kind"): a Tier 1 case's machine entered at the call's ROM
+# entry (Bconin), both shores IMAGE RUNS to its return — the ROM's own, and ours with the BX product laid (its body over the
+# VDI's text, a `jmp` at each ROM entry it ports, R-P4-2) — each priced on its own cycles, the jump included; every surface
+# held under the floppy's rules (`bx.differences`). A row for each call whose driver a port replaces (`bx.priced_calls`):
+# none at BX1a, which ports nothing.
+BX_CALL_FUNCTION = "BIOS/XBIOS, the BX product (C)"
+BX_CALL_CASE = "A BX CALL ON BOTH SHORES (R-BX1-6): ${driver:x}, {name}"
+
+
+def _bx_call_row(name):
+    call = bx.CALLS[name]
+    return Row(BX_CALL_FUNCTION, BX_CALL_CASE.format(driver=call.driver, name=name), call.driver,
+               bx.PORTED[call.driver].symbol, (), None, {}, None, None, RETURNS_NOTHING, False, call.driver, registered=name)
+
+
+def is_a_bx_call(row):
+    """Is `row` a BX call on both shores — a Tier 1 case's machine at its entry, both shores image runs?"""
+    return row.function == BX_CALL_FUNCTION and row.registered in bx.CALLS
+
+
 ALL_CASES = tuple(test_boot_snapshot.VERIFIED_CASES) + EXTRA_CASES
 ROWS = (tuple(row for row in (_row(case) for case in ALL_CASES) if row is not None)
         + tuple(_woken_row(name, woken) for name, woken in aes_ctlmgr.ROWS.items())
@@ -1877,7 +1899,8 @@ ROWS = (tuple(row for row in (_row(case) for case in ALL_CASES) if row is not No
         + tuple(_boot_display_slice_row(name, arm) for name, arm in boot_display.SLICES.items())
         + tuple(_boot_late_slice_row(name, machine) for name, machine in boot_late.SLICES.items())
         + tuple(_boot_chain_row(name, chain) for name, chain in boot_chain.SLICES.items())
-        + tuple(_boot_floppy_call_row(name) for name in boot_floppy.ALL_ARRIVALS))
+        + tuple(_boot_floppy_call_row(name) for name in boot_floppy.ALL_ARRIVALS)
+        + tuple(_bx_call_row(name) for name in bx.priced_calls()))
 # ...and the verified cases this file does NOT price, which `test_tier3.py` reds on. Recorded rather
 # than raised at import, so the gate names them all at once instead of the collection dying on the
 # first: a function reconstructed without a Tier 3 row is the state the numerator exists to end.
@@ -4389,6 +4412,18 @@ def boot_floppy_call_on(name):
     return measured
 
 
+def bx_call_on(name):
+    """A BX CALL ON BOTH SHORES' `Measurement`: every held surface equal (`bx.priced`, refused by name otherwise), each shore
+    its own (ours our jumps and body, the ROM's the text its ports replace); the dispatcher and the ROM's routines both run
+    beside it (`boot_rest`)."""
+    price = bx.priced(name)
+    OUR_RUN.append(OurRun(bx.PORTED[bx.CALLS[name].driver].symbol, _cycles_in(AES_OWN_SPANS), False, 0))
+    ours, the_rom_s = price.own
+    measured = Measurement((price.the_rom_s.instructions, the_rom_s), (price.ours.instructions, ours), (0, 0))
+    measured.boot_rest = price.rest
+    return measured
+
+
 def upper_own_within_bar(measured):
     """R-UD-6's second column: an upper floppy driver call's UPPER cycles alone (outside the lower driver's) at or under
     the bar — the lower driver's calls inside it would otherwise dilute a slow upper driver into the whole call's."""
@@ -4423,6 +4458,12 @@ BOOT_FLOPPY_UPPER_CALL_LINE = ("{indent}  a call of the upper floppy driver at i
                                "R-UD-4), the megabyte and the stores outside the call's own frames (above the chain's floor "
                                "`$74ff` for B6's calls; under the entry SP on GEMDOS's stack, `B4_CALL_FRAMES` (each entry its own), for B4's), "
                                "every ledger, the chip, the disks, the lower driver's arrivals (`boot_floppy.differences`)")
+
+
+BX_CALL_LINE = ("{indent}  a BIOS / XBIOS call on both shores as image runs (R-BX1-6), each its own (ours: the jump laid at the "
+                "ROM's entry and the BX product's body; the ROM's: the text the port replaces); the dispatcher and the ROM's "
+                "routines both run {rest} cycles, held equal, in neither column; held: every register, the megabyte and the "
+                "stores outside the call's own frames (`bx.CALL_FRAMES`), every ledger (`bx.differences`)")
 
 
 BOOT_LATE_SLICE_LINE = ("{indent}  a slice of the boot in C on its own cycles (the overlay's on ours, the ROM's slice and the five "
@@ -5558,6 +5599,8 @@ def _measured_on_its_path(row, bench):
         return boot_chain_on(row.registered)
     if is_a_boot_floppy_call(row):
         return boot_floppy_call_on(row.registered)
+    if is_a_bx_call(row):
+        return bx_call_on(row.registered)
     if is_measured_at_its_arrival(row):     # ...on the blob that prices it as shipped, as the kit's path chooses one
         return at_its_arrival_on(shipped_bench() if ships_through_a_call(row) else bench, row.registered,
                                  aes_ctlmgr.HANDLED[row.registered])
@@ -6101,6 +6144,8 @@ def table(bench, jobs=SERIAL):
                                                             upper_ours=upper_ours, upper_rom=upper_rom))
         elif is_a_boot_floppy_call(row):
             lines.append(BOOT_FLOPPY_CALL_LINE.format(indent=" " * (name_width + ADDRESS_WIDTH), rest=m.boot_rest))
+        if is_a_bx_call(row):
+            lines.append(BX_CALL_LINE.format(indent=" " * (name_width + ADDRESS_WIDTH), rest=m.boot_rest))
         if state in FAILED:
             failed.append((row, state))
     if CHECKPOINTS:

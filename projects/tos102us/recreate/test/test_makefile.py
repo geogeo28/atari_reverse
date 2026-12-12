@@ -484,6 +484,25 @@ def test_the_table_and_the_suites_have_the_floppy_driver_and_its_rule_makes_the_
     assert BOOTFLOPPY not in rules_of([makefile.replace(line, "$(BOOTLATE_BIN)"), kit])[TABLE][0]
 
 
+BX = "build/bx/bx.bin"                  # (boot BX1a: the BX product, linked where its body is laid, R-BX1-5)
+
+
+def test_the_table_and_the_suites_have_the_bx_product_and_its_own_link_rule():
+    """R-BX1-5 "its own link rule": the suites lay the product and the table prices its rows (R-BX1-6), so both need it; its
+    sources lie one directory below kit.mk's sweeps (no host twin); its link address is read off `include/bios/bx.h`; its
+    flags the ROM-entry form's guard (R-UD-14: no spill). RED: the table's `$(BX_BIN)` dropped."""
+    makefile, kit = _texts()
+    rules = rules_of([makefile, kit])
+    assert all(BX in rules[target][0] for target in (*THE_SUITES, TABLE))
+    assert (RECREATE / "src" / "bios" / "bx" / "bx.c").is_file() and not list((RECREATE / "src").glob("*/bx.c"))
+    variables = _definitions([makefile])
+    assert "include/bios/bx.h" in variables["BX_LAID_AT"]
+    assert "-Wframe-larger-than=0" in variables["BX_CFLAGS"] and "--param=min-pagesize=0" in variables["BX_CFLAGS"]
+    line = "$(BOOTFLOPPY_BIN) $(BX_BIN)"
+    assert makefile.count(line) == 1
+    assert BX not in rules_of([makefile.replace(line, "$(BOOTFLOPPY_BIN)"), kit])[TABLE][0]
+
+
 def capture_key_lacks(texts):
     """What the captures' key does not read, over makefile `texts`: of the workspace modules a capture tool imports (a
     file of this project's tools/ or the workspace's), the oracle and the Hatari — each named by the key's own list or

@@ -611,12 +611,12 @@ RWABS_S_FLOPRW_RETURN = frozenset({0x14fc, 0x14fd})
 FLOPRW_S_FLOPRD_RETURN = frozenset({0x14c2, 0x14c3})
 UPPER_DRIVER_S_DEAD_FRAMES = FLOPRW_S_FLOPRD_RETURN | RWABS_S_FLOPRW_RETURN
 APART_AT_THE_END = B3_FRAMES_LEFT | OUR_DRIVER_S_DEAD_FRAMES | GEMDOS_STACK_DRIVER_FRAMES | UPPER_DRIVER_S_DEAD_FRAMES
-# THE VALUES TOO, NOT ONLY WHERE (review RP5a's REQ-1): every byte of the 27, `(the ROM's, ours)` — ONE set on all eight
-# chains, measured (`scratchpad/boot/FDC/p5/p5a/fix/f1_values.log`) and held exactly by `differences`: a byte apart with a
-# third value, or a byte of the ROM's frames moved, is named like a byte made equal.
-VALUES_AT_THE_END = {
-    # B3's frames' leftovers
-    0x74ff: (0x00, 0x06), 0x7500: (0x00, 0x97), 0x7501: (0x00, 0x9c),
+# THE VALUES TOO (`values_at_the_end`): the floppy's measured (`scratchpad/boot/FDC/p5/p5a/fix/f1_values.log`); a byte
+# apart with a third value, or a byte of the ROM's frames moved, is named like a byte made equal.
+# B3's frames' leftovers are DERIVED, not typed (`b3_return_left`): ours the low three bytes of a return into the bench
+# blob, which moves with every byte linked below it (BX1); the ROM's frames leave 0 there.
+B3_LEFTOVER_SHIFTS = {0x74ff: 16, 0x7500: 8, 0x7501: 0}
+FLOPPY_VALUES_AT_THE_END = {
     # our driver's dead frames from B6's last probe (R-P4-5)
     0x7508: (0xff, 0x00), 0x7509: (0xff, 0xe4), 0x750d: (0xe4, 0xfc), 0x750e: (0x23, 0xc7), 0x750f: (0x00, 0x2c),
     0x7512: (0x1d, 0xca), 0x7513: (0xf0, 0x30), 0x7515: (0xfc, 0x00),
@@ -628,7 +628,28 @@ VALUES_AT_THE_END = {
     # into Rwabs, each its low word)
     0x14c2: (0x14, 0xd9), 0x14c3: (0x7e, 0x3e), 0x14fc: (0x13, 0xda), 0x14fd: (0x30, 0x4c),
 }
-assert set(VALUES_AT_THE_END) == APART_AT_THE_END, "the values pin names exactly the 27 bytes"
+assert set(B3_LEFTOVER_SHIFTS) | set(FLOPPY_VALUES_AT_THE_END) == APART_AT_THE_END, "the values pin names exactly the 27 bytes"
+JSR_PC_RELATIVE = 0x4eba                # `jsr (d16,pc)`, GCC's call within a blob
+
+
+@functools.cache
+def b3_return_left():
+    """The return B3's frames leave at `$74fe..$7501` on OUR shore: past the bench blob's `jsr (d16,pc)` from
+    `mfp_timer_program` to `mfp_timer_clear` (B3's timer set-up, its deepest call), read off the product's symbols."""
+    product = blob()
+    lo, hi = _symbol_extent("mfp_timer_program")
+    for at in range(lo, hi, boot.WORD_BYTES):
+        opcode, displacement = struct.unpack_from(">Hh", product.blob, at - product.base)
+        if opcode == JSR_PC_RELATIVE and at + boot.WORD_BYTES + displacement == product.symbols["mfp_timer_clear"]:
+            return at + 2 * boot.WORD_BYTES
+    raise AssertionError("no `jsr` from mfp_timer_program to mfp_timer_clear in the bench blob")
+
+
+def values_at_the_end():
+    """THE VALUES TOO, NOT ONLY WHERE (review RP5a's REQ-1): every byte of the 27, `(the ROM's, ours)` — ONE set on all
+    eight chains, held exactly by `differences`: the floppy's measured, B3's derived."""
+    return {**{at: (0, b3_return_left() >> shift & 0xff) for at, shift in B3_LEFTOVER_SHIFTS.items()},
+            **FLOPPY_VALUES_AT_THE_END}
 # The frame span of B4's last Floprd on GEMDOS's stack: our deeper store at its floor, the ROM's last return at its top.
 B4_LAST_FLOPRD_FRAMES = (0x14a8, 0x14be)
 # ...AND THE ONE STORE OURS MAKES THAT THE ROM'S DOES NOT (R-P5a-1, named): our Floprd's path from floprw stands four bytes
@@ -651,7 +672,7 @@ def residue(chain, name):
     return FRAMES_APART_FROM, boot_late.STACK_RESIDUE[1]
 
 
-APART = {B4: VALUES_AT_THE_END}          # the bytes a step's end is apart in and their two values, EXACTLY, outside its residue
+APART = {B4: values_at_the_end}          # the bytes a step's end is apart in and their two values, EXACTLY, outside its residue
 
 
 LINKED = {**boot_sysvars.LINKED, **boot_hwinit.LINKED}
@@ -754,9 +775,9 @@ def differences(rom, mine, chain):
         found.append(f"registers apart {sorted(apart)}, the carries named {sorted(CARRIED[mine.name])}")
     span = residue(chain, mine.name)
     rom_ram, our_ram = _outside(rom.machine.ram, span), _outside(ram_held(mine), span)
-    if rom_ram != our_ram or APART.get(mine.name):
+    expected = APART[mine.name]() if mine.name in APART else {}
+    if rom_ram != our_ram or expected:
         apart = {at: (one, other) for at, (one, other) in enumerate(zip(rom_ram, our_ram)) if one != other}
-        expected = APART.get(mine.name, {})
         if apart != expected:
             found.append(f"ram, first at {min(set(apart.items()) ^ set(expected.items()))[0]:#x}")
     theirs_stored, our_stored = _stored_outside(rom, span), _stored_outside(mine, span)

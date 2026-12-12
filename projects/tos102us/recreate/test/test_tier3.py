@@ -108,6 +108,9 @@ import test_desk_disk                                      # noqa: E402  (unit N
 import test_desk_util                                      # noqa: E402  (unit M: the printer's not-ready alert)
 # ---- end of slice F4's ----
 import test_boot_snapshot                                 # noqa: E402
+# ---- boot BX1a: the BX row kind's relay (its Tier 3 row priced here, where the registry is imported at collection) ----
+import bx                                                  # noqa: E402
+import test_bx                                             # noqa: E402
 
 
 RomBench = tier3.RomBench               # the project's own: the kit's, the fork queue's codes relocated for our shore
@@ -4071,3 +4074,25 @@ def test_that_rule_reds_on_a_case_at_another_stub_nobody_listed(monkeypatch):
     monkeypatch.setattr(test_boot_snapshot, "UNPRICED_CASES", (*test_boot_snapshot.UNPRICED_CASES, planted))
     with pytest.raises(AssertionError, match="no Line-F caller, and unlisted"):
         test_every_other_unpriced_row_is_a_line_f_case_of_a_routine_the_table_prices()
+
+
+# ---- THE BX ROW KIND (boot BX1a, R-BX1-6): EACH SHORE ITS OWN, THE JUMP INCLUDED --------------------------------------------------
+NOP, NOP_CYCLES = bytes.fromhex("4e71"), 4      # `nop`: one instruction, 4 cycles, no surface — ours costlier than the ROM's
+RELAY_WITH_A_NOP = test_bx.RELAY_CODE[:-len(NOP)] + NOP + test_bx.RELAY_CODE[-len(NOP):]
+
+
+def test_the_table_prices_a_bx_row_each_shore_its_own_in_its_own_column_and_has_none_at_bx1a(monkeypatch):
+    """R-BX1-6's pricing in the table, before any port: no row at BX1a (nothing ported, no new verdict); and a row of the
+    kind — the relay, a `nop` in it, registered as the case's port — is measured by `tier3.measure` at `bx.priced`'s costs,
+    EACH IN ITS OWN COLUMN (review RBX1a's RQ-3): ours one instruction and `NOP_CYCLES` over the ROM's, the original first."""
+    assert not [row for row in tier3.ROWS if tier3.is_a_bx_call(row)]
+    monkeypatch.setattr(bx, "PORTED", test_bx.RELAY_PORTED)
+    monkeypatch.setattr(bx, "product", lambda: test_bx.relay(RELAY_WITH_A_NOP))
+    assert bx.priced_calls() == tuple(name for name, call in bx.CALLS.items() if call.driver == test_bx.AUX)
+    row = tier3._bx_call_row(bx.AUX_NO_FLOW)
+    assert tier3.is_a_bx_call(row) and row.symbol == test_bx.RELAY_SYMBOL
+    priced, measured = bx.priced(bx.AUX_NO_FLOW), tier3.measure(row, RomBench())
+    (original_insns, original_own), (recreate_insns, recreate_own) = tier3._costs(measured)
+    assert (original_insns, original_own) == (priced.the_rom_s.instructions, priced.own[1])
+    assert (recreate_insns, recreate_own) == (original_insns + 1, original_own + NOP_CYCLES)
+    assert measured.boot_rest == priced.rest

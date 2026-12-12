@@ -1,0 +1,40 @@
+/* bios/bx.h — where THE BX PRODUCT is laid (boot BX1a; rulings R-BX1-5 "a new BX product, its own link rule, a measured
+ * span, sized for the whole BX phase" and R-BX1-6 "the new row kind", the user, 2026-12-11).
+ *
+ * THE PRODUCT: the rest of the BIOS / XBIOS ported in the ROM-entry form (R-UD-14, `src/boot/floppy/upper.c`'s), each
+ * routine a C function that IS the ROM entry, reached through a 6-byte `jmp` laid at the ROM's entry (R-P4-2) — so the
+ * dispatch tables, the device tables in RAM and every harness answer keyed by the entry reach ours unchanged.
+ * `src/bios/bx/`, LINKED HERE by its own Makefile rule (`build/bx/`), laid by the harness (`test/bx.py`). BX1a lays it
+ * EMPTY: the link rule, the span and the row kind before any port (BX1b).
+ *
+ * WHERE IT IS LAID: `[$fcdc00, $fcf800)`, the VDI's / Line-A's TEXT code past the floppy driver's span (which ends at
+ * `$fcdc00`, inside v_gtext): v_gtext's tail, text_init, the vst_* / vqt_* attribute calls, d_justified, the font loaders,
+ * act_siz, and linea_textblt's `$a008` entry with the head of the BLITTER TextBlt body — the limit cuts that body in two
+ * (`$fcee66..$fcf963`: nine of its branches past `$fcf800` lead back inside). It IS text runs execute: every VDI text call,
+ * GEM's init (v_opnwk's text_init), and every Line-A TextBlt — the CPU one's body (`$fd1df6`) calls act_siz in it, the
+ * blitter one runs from it.
+ *
+ * THE RULE THAT MAKES IT SAFE (ruling R-BX1a-1, the user 2026-12-11, "keep the span"): THE PRODUCT IS LAID ONLY ON RUNS THAT
+ * NEVER EXECUTE THE ROM'S VDI / LINE-A TEXT — the Bconin rows, and (from BX1c) the boot chain up to gem_entry. Enforced by
+ * name on every run that lays it (`bx.run`: a cycle in `[LINEA_ROM_DISPATCH $fc9f0c, VDI_OPCODE_TABLE $fd372c)` — the
+ * Line-A dispatcher to the VDI's opcode tables, both ends pinned — refused). What holds the rest (`test_bx.py`):
+ * every ROM reference into the span, absolute or PC-relative, is the VDI's or the Line-A's own (pinned exactly; no BIOS,
+ * XBIOS or GEMDOS text among them); and each Bconin call is the ROM's own run with the whole span filled and without it.
+ * MEASURED, NOT YET HELD: the ROM's boot, reset to gem_entry, runs not a cycle of it on the chain's eight machines (its VDI-
+ * range text before gem_entry: v_clrwk, console_reinit and the Line-A vector set, all below `$fcc000`) — the chain's
+ * fill proof lands at BX1c, the first slice that lays the product on the chain.
+ *
+ * 7 KB, for the phase's ~5 KB (the C slices' ROM bytes, BX1 to PB3: ~5.7 KB, 6.3 KB at R-BX-10's 1.10 ceiling — inside
+ * it). It stays in $fc0000..$fcffff ON PURPOSE, the floppy's reason (`boot/floppy.h`): a return into our body that a dead
+ * frame keeps holds the ROM's own high byte `$fc`.
+ *
+ * ASSEMBLER-SAFE (plain integer `#define`s, as `addrs.h`); read by `layouts.parse_constants` (`test/bx.py`) and by the
+ * Makefile (`laid_at`), so each value is spelt once.
+ */
+#ifndef TOS102US_BIOS_BX_H
+#define TOS102US_BIOS_BX_H
+
+#define BX_LAID_AT     0xfcdc00   /* the product's first byte: the floppy's FLOPPY_LAID_LIMIT, the VDI's text past it */
+#define BX_LAID_LIMIT  0xfcf800   /* ...7 KB of it, cutting the blitter TextBlt body ($fcee66): R-BX1a-1 */
+
+#endif /* TOS102US_BIOS_BX_H */

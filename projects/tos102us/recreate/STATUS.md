@@ -8806,8 +8806,8 @@ logged in `scratchpad/gatespeed/FIX/sweep.log`, restored by copy and `cmp`):
 
 ## Suite
 
-`make gates` (BOOT D4 UD3b, the orchestrator's from-empty gate, build/ and every `__pycache__` moved aside; `make guarded`
-collects the same ids): **36,495 passed**, 8 skipped (the `RUN_SLOW`-gated
+`make gates` (BOOT BX1a, the orchestrator's from-empty gate, build/ and every `__pycache__` moved aside; `make guarded`
+collects the same ids): **36,536 passed**, 8 skipped (the `RUN_SLOW`-gated
 placement search; Crawio's read arm, a parameter its own case drives; and, since slice C, the six `RUN_SLOW` chunks
 of the dispatcher's-own-calls rule over every other row), **0 xfailed**, 0 failed.
 - BOOT D4 P4a, THE FLOPPY'S LOWER DRIVER's PROBE IN C (2026-11-02, the user's rulings: R-P4-1 "Yes, staged calls" (P4b),
@@ -9413,6 +9413,76 @@ of the dispatcher's-own-calls rule over every other row), **0 xfailed**, 0 faile
     against the tree's STATUS (this text clears them).
   - The count above is the orchestrator's gate: 36,495 passed, 8 skipped.
   - **NEXT:** the orchestrator's call: the floppy's upper driver is whole (D4's port of the driver done).
+- BOOT BX1a, THE BX PRODUCT AND ITS ROW KIND — the rest of the BIOS / XBIOS, before any port (2026-12-11).
+  - **Phase rulings (user, 2026-12-11, design `scratchpad/bx/design.md` §7: every recommendation accepted):**
+    - **R-BX-1** Order BX1 → BX4b → PB1-3 → BX6 → BX7 → BIND-1..3 (the design's §4).
+    - **R-BX-2** New C in the existing host core form `(image, entry_d0, args)`; ROM entries by BIND's generated adapters
+      (REVISED by R-BX1-1).
+    - **R-BX-3** ROM-bytes `.S` + C twins for the five RS-232 handlers, the crash (bombs) entry and the blitter probe; the
+      bomb drawer, Blitmode and `$fc4dde` in C. This settles AWAITING (5).
+    - **R-BX-4** The kit's third declared-I/O column "a register a store does not reach", as its own kit commit; fallback:
+      the probe answered at its entry (R-B4-2).
+    - **R-BX-5** The IKBD clock wait: a LABELLED Phase-8 scheduled write, its bytes derived from the ROM's own
+      clock-packet (`$fc1f08`) run over a declared 6301 packet.
+    - **R-BX-6** Mega ST rows on a declared RP5C15 (GEMDOS's `served()` reading) accepted, labelled.
+    - **R-BX-7** Prtblk: small blocks through the real driver; full screens through a staged recording prv_lst / prv_aux
+      output vector (labelled staging).
+    - **R-BX-8** Prtblk's Alt-Help abort: a Phase-8 scheduled write of `$4ee` at its test.
+    - **R-BX-9** Prtblk sliced PB1/PB2/PB3, split points fixed by PB1's read and reported before coding.
+    - **R-BX-10** Aim = ROM bytes, ceiling 1.10x at -O2, -Os reported; over the ceiling reported, not accepted.
+    - **R-BX-11** A ported routine the boot calls in place is re-bound to ours in the same slice.
+    - **R-BX-12** BIND in this phase, BIND-1/2/3, adapters ≤ 12 B each, the chain's mapping list extended by name.
+    - **R-BX-13** R-UD-12's thunk `$fc0c2e` + bounce copy `$fc0c0c` (42 B) folded into BX1; boot residue J to a later
+      boot slice; `alcyon_lmul` dropped at link; the VT52 blitter stays deferred.
+    - **R-BX-14** Puntaes' reboot arm kept faithfully in C, UNPINNED BY NAME.
+    - **R-BX-15** acia_take_byte, the MFP timer programmer and Scrdmp priced at BIND-1.
+  - **BX1 rulings (user, 2026-12-11):**
+    - **R-BX1-1** (revises R-BX-2): BX ports in the R-UD-14 ROM-entry form; the existing host cores stay until BIND; BX1's
+      new ports (Bconin AUX: / PRT:, `$fc21c2`, the shared rts, Puntaes, Dbmsg, the etv default) re-formed with laid
+      jumps, held on both shores; console / MIDI back to their pins (FRAME_DIET("no-optimize-sibling-calls") accepted if
+      needed); over-bar never accepted.
+    - **R-BX1-2** The floppy call-site rebind (thunk, bounce, critical caller) is its own slice, in the ROM-entry form.
+    - **R-BX1-3** One new labelled isr.py trampoline slot accepted for the rte stub.
+    - **R-BX1-4** The five tiny leaves (the rts and rte stubs, the etv_critic default, Dbmsg, Puntaes) ship at BIND; the
+      rte isr.py slot of R-BX1-3 moves with them.
+    - **R-BX1-5** A new BX product: its own link rule (`make bx`, `build/bx/`), a measured span, sized for the whole BX
+      phase — `include/bios/bx.h`: `[$fcdc00, $fcf800)`, 7 KB of VDI / Line-A text past the floppy's span (its safety
+      restated by R-BX1a-1).
+    - **R-BX1-6** The new row kind: both shores image runs entered at the call's ROM entry (Bconin), our product laid on
+      one, compared under the floppy's rules (`boot_floppy.slice_differences`); no host twin; Tier 3 prices each shore
+      on its own cycles, the jump included (`bx.priced`, `tier3.bx_call_on`).
+    - **Split:** BX1 → BX1a (the harness: the product + the row kind), BX1b (AUX:, PRT:, `$fc21c2` in the R-UD-14 form),
+      BX1c (the floppy call-site rebind: thunk, bounce, critical caller). The host-core BX1 work was reverted (kept in
+      the session scratch, `bx/bx1/hostcore/`); boot_chain's B3 derivation (`b3_return_left`, `values_at_the_end`) kept.
+  - **Review ruling (user, 2026-12-11, review RBX1a), R-BX1a-1 "keep the span":** keep `[$fcdc00, $fcf800)`, with this
+    rule: the BX product is laid ONLY on runs that never execute the ROM's VDI / Line-A text, i.e. the Bconin rows and the
+    boot chain up to gem_entry. The rule is enforced by test; the chain proof (the fill method) lands at BX1c, not BIND.
+    Enforced: `bx.run` refuses by name a laid run that spends a cycle in `[LINEA_ROM_DISPATCH $fc9f0c, VDI_OPCODE_TABLE
+    $fd372c)` (the Line-A dispatcher to the VDI's opcode tables, both ends pinned, a refusal at each end and inside).
+    `$fcf800` cuts the blitter TextBlt body (`$fcee66..$fcf963`), acceptable under the rule (said in `bx.h`).
+  - **Harness:** `make bx` (`build/bx/bx.bin`, empty at BX1a; `-Wframe-larger-than=0`), a prerequisite of the suites and
+    the table (`test_makefile.py`, its red real). `test/bx.py`: five Bconin calls (AUX: no flow / XON idle / XON busy /
+    RTS, PRT: BUSY) as Tier 1 machines entered at `$fc098c`, the ROM's shore and ours; `boot_floppy.slice_differences`
+    extracted from `differences`, behaviour-neutral. The span held: every ROM reference into it, absolute or PC-relative,
+    pinned exactly (VDI / Line-A text only; `$fcb7ac` a named false positive, an operand word); each call is the ROM's
+    own run with the whole span filled with `illegal` and without it, on every surface. Each call's arm proved by its
+    path (profile, GPIP read); each call's depth pinned on both shores, the applied mask pinned and a byte under it named
+    on ram / stored; each ledger named. The relay (test-only bytes, a `nop` in it for Tier 3) priced each shore its own;
+    D0 one off named on the registers alone; a jump back into the ROM's driver text refused by name. Tier 3: no row at
+    BX1a (`tier3.is_a_bx_call`; the priced row's test in `test_tier3.py`).
+  - **Review RBX1a:** round 1 0 BLOCKER / 4 REQUIRED (the PC-relative census; the mask unpinned; Tier 3's shores
+    indistinguishable; test_bx not standalone) / 6 NIT; round 2 0 BLOCKER / 1 REQUIRED (the refused range short of the
+    Line-A dispatcher, its ends unpinned) / 3 NIT; all closed. Mutants: MB, MB2, MD, MJ, MF, MR, MR2, MR3, MR4 killed
+    (MD / MJ by the floppy battery and test_bx both).
+  - **Suite:** the author's `make test PYTEST_ARGS="-n 8"`: 36,536 passed / 8 skipped / 0 failed (+41: test_bx 39,
+    test_tier3 +1, test_makefile +1).
+  - The count above is the orchestrator's gate: 36,536 passed, 8 skipped.
+  - **OPEN:** R-BX1a-1's chain clause conflicts with B5's VDI/Line-A calls; BX1c must bring a ruling (exemption list or
+    narrower rule). The frames mask is per driver (the deepest of its calls): a port may store up to
+    `CALL_FRAMES[driver]` deep on a shallower row of the same driver unseen — dead bytes below SP; each call's depth is
+    pinned on both shores beside it.
+  - **NEXT:** BX1b, AUX:, PRT: and `$fc21c2` in the R-UD-14 form (`bx.PORTED` entries and their rows; each port's fixed
+    registers in BX_CFLAGS).
 
 - BOOT D4, THE FLOPPY THROUGH THE KIT'S FDC/DMA MODEL (2026-11-01, rulings R-D4-1..4): P2 80fc801 (the kit; tos102us
   35,287 unchanged from empty) and P3 (this): +28 tests (test_boot_late.py, test_boot_chain.py, test_boot_sysvars.py);
