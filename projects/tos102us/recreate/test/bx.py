@@ -9,8 +9,8 @@ product's body and its jumps, the ROM's every cycle in the ROM text a port repla
 routines both still run — held equal beside them.
 
 THE RULINGS IT STANDS ON: R-BX1-5 (the product, its own link rule, a measured span sized for the phase); R-BX1-6 (this
-kind); R-BX1a-1 (the span kept, the product laid ONLY on runs that never execute the ROM's VDI / Line-A text: enforced by
-`run`, by name); R-P4-2 "Jump at ROM entries"; "ROM-window overlay" (2026-10-29).
+kind); R-BX1a-1 as R-BX1c-5 narrows it (the span kept; a run that lays the product executes no ROM byte INSIDE the span:
+enforced by `run`, by name); R-P4-2 "Jump at ROM entries"; "ROM-window overlay" (2026-10-29).
 
 WHAT IS PORTED (`PORTED`): BX1b's three — Bconin(PRT:) `$fc2104`, Bconin(AUX:) `$fc2150` and rs232_prime_if_idle `$fc21c2`
 (`src/bios/bx/bx.c`). The nine calls: Bconin(AUX:) down each of its four arms and three ring boundaries (R-BX1b-4),
@@ -32,7 +32,6 @@ import case
 import iorec
 import layouts
 import transcription
-import vdi
 from test_bios_bconout import GPIP_BUSY, PSG_MIXER_ON_ENTRY, PSG_PORT_A_ON_ENTRY, TSR_EMPTY, TSR_SENDING
 
 RECREATE = Path(__file__).resolve().parents[1]
@@ -91,8 +90,9 @@ def never_run(ported):
 # `Call`: the ROM `entry` the call is made at (the dispatcher's, Bconin), its entry registers, the case's `pokes` (the
 # arguments at `abi.FIRST_ARG` among them), the hardware it declares, and the ROM `driver` the device table in RAM reaches
 # — and the PORT the row is priced under (`port`: by default the driver itself; Bconout(AUX:)'s row, R-BX1b-2, prices the
-# port its driver FALLS INTO, `$fc21c2`).
-Call = namedtuple("Call", "entry registers pokes driver psg_seed hw_seed io_seed port", defaults=(None, None, None, None))
+# port its driver FALLS INTO, `$fc21c2`); and (R-BX1c-5's end probes) where the run `stop`s, if not at its return.
+Call = namedtuple("Call", "entry registers pokes driver psg_seed hw_seed io_seed port stop",
+                  defaults=(None, None, None, None, None))
 
 
 def port_of(call):
@@ -186,30 +186,32 @@ def machine_of(name, calls=None):
                             CALL_LABEL.format(returns=RETURNS_TO, entry=call.entry))
 
 
-# THE ROM'S VDI AND LINE-A TEXT: the Line-A exception's dispatcher (`$fc9f0c`, linea_init past it) to the VDI's opcode
-# tables — every Line-A body (the CPU TextBlt among them, whose `bsr.w` reaches act_siz in our span), the VDI's entry,
-# dispatcher and handlers, vq_color the last. The Line-A tables at `$fc9f4a..$fc9f9e` inside it are data, never run.
-# R-BX1a-1: no run that lays the product runs a cycle of it. (The chain's B5 runs three routines in it before gem_entry —
-# v_clrwk, console_reinit, the Line-A vector set: BX1c, which first lays the product on the chain, brings a ruling.)
-THE_ROM_S_VDI_TEXT = (addrs.LINEA_ROM_DISPATCH, vdi.VDI_OPCODE_TABLE)
-
-
-def _spent_in_the_rom_s_vdi_text(laid):
-    """Cycles the last run spent in `THE_ROM_S_VDI_TEXT`, less those in our own pieces laid over it (they replace the ROM's
-    bytes there: their cycles are ours). Each piece clipped to the range, the pieces disjoint (`boot.overlays`), so the
-    excluded part is a part of the whole."""
-    low, high = THE_ROM_S_VDI_TEXT
+# THE SPAN'S ROM BYTES (R-BX1a-1 as R-BX1c-5 narrows it, the user 2026-12-13): a run that lays the product executes no ROM
+# byte inside `SPAN` — the VDI's / Line-A's text our body lies over, and past our body to `BX_LAID_LIMIT` the text it does
+# not yet (laid there, ours would run in its place). The rest of the VDI / Line-A text is no hazard: the chain's B5 runs
+# v_clrwk, console_reinit and the Line-A vector set below the span, and the chain's fill proof (`test_bx.py`) shows the
+# whole boot to gem_entry neither runs nor reads the span.
+def _spent_in_the_span_s_rom_bytes(laid):
+    """Cycles the last run spent in `SPAN`, less those in our own pieces laid in it (their cycles are ours). Each piece
+    clipped to the span, the pieces disjoint (`boot.overlays`), so the excluded part is a part of the whole."""
+    low, high = SPAN
     ours_in_it = [(max(piece.at, low), min(piece.at + len(piece.code), high)) for piece in boot.pieces_of(laid)]
     spent = emu.prof_cycles(low, high) - _cycles_in((lo, hi) for lo, hi in ours_in_it if lo < hi)
-    assert spent >= 0, f"{spent} cycles: our pieces' cycles counted past the range's own"
+    assert spent >= 0, f"{spent} cycles: our pieces' cycles counted past the span's own"
     return spent
+
+
+def stop_of(call):
+    """Where `call`'s run stops: its return (`RETURNS_TO`), or — a probe of one ROM instruction (`stop`, R-BX1c-5's end
+    probes) — the instruction after it."""
+    return RETURNS_TO if call.stop is None else call.stop
 
 
 def _profiled_run(name, laid, calls):
     """`boot.run` profiles a run that lays something; the ROM's shore is profiled here (its own cycles read off it)."""
     call = (CALLS if calls is None else calls)[name]
     def go():
-        return boot.run(machine_of(name, calls), {RETURNS_TO}, budget=CALL_INSNS, laid=laid,
+        return boot.run(machine_of(name, calls), {stop_of(call)}, budget=CALL_INSNS, laid=laid,
                         psg_seed=call.psg_seed, hw_seed=call.hw_seed, io_seed=call.io_seed)
     if laid:
         return go()
@@ -223,13 +225,13 @@ def _profiled_run(name, laid, calls):
 
 def run(name, laid=None, calls=None):
     """One shore's run of `name`'s call, from its machine to the return (`laid`: the overlays laid on that shore), PROFILED
-    (both shores: the own cycles read off it) — and, laid, REFUSED BY NAME if it ran a cycle of the ROM's VDI / Line-A text
-    (R-BX1a-1)."""
+    (both shores: the own cycles read off it) — and, laid, REFUSED BY NAME if it ran a cycle of the ROM's bytes inside the
+    span (R-BX1a-1, R-BX1c-5)."""
     done = _profiled_run(name, laid, calls)
-    spent = _spent_in_the_rom_s_vdi_text(laid) if laid else 0
+    spent = _spent_in_the_span_s_rom_bytes(laid) if laid else 0
     if spent:
-        raise boot.Refused(f"{name}: a run that lays the BX product ran {spent} cycles of the ROM's VDI / Line-A text "
-                           f"[{THE_ROM_S_VDI_TEXT[0]:#x}, {THE_ROM_S_VDI_TEXT[1]:#x}) — the span lies over it (R-BX1a-1)")
+        raise boot.Refused(f"{name}: a run that lays the BX product ran {spent} cycles of the ROM's bytes inside its span "
+                           f"[{SPAN[0]:#x}, {SPAN[1]:#x}) (R-BX1a-1, R-BX1c-5)")
     return done
 
 

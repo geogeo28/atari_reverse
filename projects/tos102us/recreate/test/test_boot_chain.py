@@ -57,9 +57,10 @@ def cold_pair():
 # boot entries) — typed here once, as the pin: B2's and B3's entries, the display's two paths and its sync-wait jump; and
 # since D4 P4a our lower floppy driver's jumps laid at the ROM entries it ports (the probe; P4b Floprd, Flopver; P4c Flopwr,
 # Flopfmt),
-# each to its glue entry (R-P4-2); since D4 UD1 the upper driver's, hdv_init and hdv_boot, each to its C (R-UD-3).
+# each to its glue entry (R-P4-2); since D4 UD1 the upper driver's, hdv_init and hdv_boot, each to its C (R-UD-3); since
+# BX1c the body's own critical call's tail jump to the default handler `$fc07ee` (R-BX1c-3).
 EVERY_JMP_INTO_THE_ROM = {"head": {}, "blob": {0xfc03b6: 1, 0xfc03e0: 1}, "display": {0xfc0452: 2, 0xfc0e1a: 1},
-                          "late": {0xfc047a: 1}, "launch": {0xfc0030: 1}, "floppy": {},
+                          "late": {0xfc047a: 1}, "launch": {0xfc0030: 1}, "floppy": {0xfc07ee: 1},
                           "floppy jump 0xfc0f44": {0xfcd3d4: 1}, "floppy jump 0xfc1560": {0xfcd43c: 1},
                           "floppy jump 0xfc0fca": {0xfcd52a: 1}, "floppy jump 0xfc117a": {0xfcd6cc: 1},
                           "floppy jump 0xfc11e4": {0xfcd746: 1}, "floppy jump 0xfc12b6": {0xfcd9e8: 1},
@@ -626,16 +627,17 @@ def test_a_foreign_xbios_vector_is_still_refused(what):
 # and Mediach too: ours +3,688, the ROM's +3,974 (the log-in's Getbpb and the reads' Mediach calls), in every chain. Since
 # D4 UD3a B4 runs our Rwabs and checkmedia too: ours +668, the ROM's +662 (the blank disk's one Rwabs past its Mediach,
 # floprw the ROM's on both shores and in neither column), in every chain. Since D4 UD3b B4 runs our floprw (and getiword's
-# jump is laid): ours +1,236, the ROM's +1,254 (the blank disk's one floprw of one sector), in every chain.
+# jump is laid): ours +1,236, the ROM's +1,254 (the blank disk's one floprw of one sector), in every chain. Since BX1c
+# hdv_boot's thunk `$fc0c2e` is each shore's own (ours the ROM's instructions, R-BX1c-4): +44 on both, in every chain.
 OWN = {
-    "boot chain, WARM": (2616276, 2651046),
-    "boot chain, COLD": (5534352, 5569122),
-    "boot chain, WARM, mono, ST low, blitter ABSENT": (2616336, 2651102),
-    "boot chain, WARM, colour, ST low, blitter PRESENT": (2616276, 2651046),
-    "boot chain, WARM, colour, ST medium, blitter ABSENT": (2616306, 2651072),
-    "boot chain, COLD, mono, ST low, blitter ABSENT": (5534412, 5569178),
-    "boot chain, COLD, colour, ST low, blitter PRESENT": (5534352, 5569122),
-    "boot chain, COLD, colour, ST medium, blitter ABSENT": (5534382, 5569148),
+    "boot chain, WARM": (2616320, 2651090),
+    "boot chain, COLD": (5534396, 5569166),
+    "boot chain, WARM, mono, ST low, blitter ABSENT": (2616380, 2651146),
+    "boot chain, WARM, colour, ST low, blitter PRESENT": (2616320, 2651090),
+    "boot chain, WARM, colour, ST medium, blitter ABSENT": (2616350, 2651116),
+    "boot chain, COLD, mono, ST low, blitter ABSENT": (5534456, 5569222),
+    "boot chain, COLD, colour, ST low, blitter PRESENT": (5534396, 5569166),
+    "boot chain, COLD, colour, ST medium, blitter ABSENT": (5534426, 5569192),
 }
 
 

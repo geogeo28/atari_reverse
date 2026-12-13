@@ -89,15 +89,28 @@ PORTED_SPANS = {PROBE: PROBE_SPAN, FLOPRD: (FLOPRD, FLOPWR), FLOPWR: (FLOPWR, FL
 # still calls it), so it is ROM text ours could still run — priced as the ROM's own where it does (`ROM_TEXT_STILL_RUN`).
 SUM_WORDS = (CONSTANTS["ROM_FLOPPY_SUM_WORDS"], GETIWORD_ENTRY)
 UPPER_DRIVER_TEXT = (*(PORTED_SPANS[entry] for entry in UPPER_PORTED), SUM_WORDS)
+# ...AND (BX1c, R-BX1c-1) THE THREE BIOS-REGION ROUTINES ONLY THE DRIVER CALLS, ported into our body and called by name —
+# no jump laid at their entries: every caller the ROM has of them lies in the driver text ours replaces whole. Each one's
+# ROM text: the critical-error call to the handler's default it FALLS INTO (`$fc07ee`, unported until BIND: R-BX1-4 — ours
+# a tail jump there, R-BX1c-3), the bounce to the thunk, the thunk to the `\AUTO\` string. Priced in the call's whole
+# (R-BX1c-4), outside the upper driver's own column.
+CRITICAL_CALL, BOUNCE = CONSTANTS["ROM_FLOPPY_CRITICAL_CALL"], CONSTANTS["ROM_FLOPPY_BOUNCE"]
+HDV_INIT_THUNK = CONSTANTS["ROM_HDV_INIT_THUNK"]
+HELPERS = {CRITICAL_CALL: "floppy_critical_call", BOUNCE: "floppy_bounce", HDV_INIT_THUNK: "floppy_hdv_init_thunk"}
+HELPER_SPANS = {CRITICAL_CALL: (CRITICAL_CALL, CONSTANTS["ROM_ETV_CRITIC_DEFAULT"]), BOUNCE: (BOUNCE, HDV_INIT_THUNK),
+                HDV_INIT_THUNK: (HDV_INIT_THUNK, CONSTANTS["ROM_HDV_INIT_THUNK_END"])}
+CRITICAL_TAIL = "floppy_critical_tail"  # our critical call's tail `jmp $fc07ee`: the cycles R-BX1c-3 nets
+CRITICAL_MOVE_CYCLES = 28               # the ROM's critical call whole, a call: its `move.l etv_critic,-(sp)`
 # THE ROM'S DRIVER TEXT OURS PORTS, all of it: what a price reads as the ROM's own (`the_rom_s`, `boot_late.priced`,
 # `boot_chain.replaced_calls`).
-ROM_DRIVER_TEXT = (LOWER_DRIVER, *UPPER_DRIVER_TEXT)
+ROM_DRIVER_TEXT = (LOWER_DRIVER, *UPPER_DRIVER_TEXT, *HELPER_SPANS.values())
 PRIMITIVES = (CONSTANTS["ROM_FLOPPY_PRIMITIVES"], CONSTANTS["ROM_FLOPPY_LOWER_END"])
 STUB_BYTES = CONSTANTS["FLOPPY_ENTRY_JUMP_BYTES"]
 # THE ROM'S TEXT OUR SHORE MUST NEVER RUN: each ported routine's own text past the jump laid over its first instruction,
 # and — since P4b, when no routine of the ROM's that calls them runs on our shore (Flopwr and Flopfmt are called by no run
-# that lays the driver) — the primitives.
-NEVER_RUN = (*(tuple((entry + STUB_BYTES, PORTED_SPANS[entry][1]) for entry in sorted(PORTED))), PRIMITIVES)
+# that lays the driver) — the primitives; since BX1c each helper's text whole (no jump over it).
+NEVER_RUN = (*(tuple((entry + STUB_BYTES, PORTED_SPANS[entry][1]) for entry in sorted(PORTED))), PRIMITIVES,
+             *HELPER_SPANS.values())
 # ...AND THE ROM'S DRIVER TEXT OURS STILL RUNS: all of it but the jumps laid over it (none of it on any run of ours since
 # P4b; Flopwr's and Flopfmt's until P4c) — what a slice's price reads OFF the ROM's own driver cycles to leave the calls
 # ours replaces (`boot_late.priced`, `boot_chain.priced`).
@@ -137,12 +150,42 @@ def product():
     return Product(base, code, symbols, elf)
 
 
+def helper_extents():
+    """{ROM entry: (lo, hi)} of each of OUR helpers (BX1c): linked last, in `upper.c`'s order, the last ending at the body's
+    end — each to the next one's start."""
+    body = product()
+    starts = sorted((body.symbols[name], entry) for entry, name in HELPERS.items())
+    ends = [start for start, _entry in starts[1:]] + [body.base + len(body.code)]
+    assert starts[0][0] > max(body.symbols[name] for name in PORTED.values()), f"{body.elf}: a helper is not linked last"
+    return {entry: (start, end) for (start, entry), end in zip(starts, ends)}
+
+
+def critical_tail():
+    """Our critical call's tail jump (`CRITICAL_TAIL`): the span R-BX1c-3 nets."""
+    at = product().symbols[CRITICAL_TAIL]
+    return at, at + STUB_BYTES
+
+
+def helper_faults(rom, mine):
+    """What breaks R-BX1c-4's exact own pins between two `Shore`s, named: the thunk's or the bounce's cycles not the
+    ROM's, the critical call's not the ROM's and our tail jumps (`tail`), or the tail not one jump a call the ROM's made
+    (R-BX1c-3: what is netted is the jump, measured, never more)."""
+    found = [f"${entry:x}: ours {mine.helpers[entry]}, the ROM's {rom.helpers[entry]}"
+             for entry in (HDV_INIT_THUNK, BOUNCE) if mine.helpers[entry] != rom.helpers[entry]]
+    calls, left = divmod(rom.helpers[CRITICAL_CALL], CRITICAL_MOVE_CYCLES)
+    if left or mine.tail != calls * JMP_CYCLES or mine.helpers[CRITICAL_CALL] != rom.helpers[CRITICAL_CALL] + mine.tail:
+        found.append(f"${CRITICAL_CALL:x}: ours {mine.helpers[CRITICAL_CALL]} (tail {mine.tail}), "
+                     f"the ROM's {rom.helpers[CRITICAL_CALL]}")
+    return found
+
+
 def upper_spans():
-    """Where OUR UPPER DRIVER runs: its text (linked last, from its first entry to the body's end) and the jump at each of
-    its entries — what its own column reads (R-UD-6)."""
+    """Where OUR UPPER DRIVER runs: its text (linked last, from its first entry to the helpers BX1c links past it) and the
+    jump at each of its entries — what its own column reads (R-UD-6); the helpers are the call's whole alone (R-BX1c-4)."""
     body = product()
     first = min(body.symbols[name] for name in UPPER_PORTED.values())
-    return ((first, body.base + len(body.code)), *((entry, entry + STUB_BYTES) for entry in sorted(UPPER_PORTED)))
+    helpers = min(lo for lo, _hi in helper_extents().values())
+    return ((first, helpers), *((entry, entry + STUB_BYTES) for entry in sorted(UPPER_PORTED)))
 
 
 def stub(entry, symbols=None):
@@ -302,7 +345,7 @@ ARRIVALS.update({f"STAGED (R-P4-1): {name}": staged for name, staged in STAGED.i
 FLOPFMT_MAGIC = CONSTANTS["FLOPFMT_MAGIC"]
 
 # ---- THE UPPER DRIVER'S ROWS (D4 UD1; R-UD-6 "price the arrival rows on the whole call", R-UD-7 the stagings) ------------
-# hdv_boot's call — and the hdv_init call inside it, through the ROM's thunk — as B6's ROM run makes them, on COLD with each
+# hdv_boot's call — and the hdv_init call inside it, through the thunk (ours since BX1c) — as B6's ROM run makes them, on COLD with each
 # drive arm and on WARM with the capture's drives; each run whole through the lower driver (ours under ours, R-UD-3).
 UpperCall = namedtuple("UpperCall", "boot drive_arm entry")
 # ...AND hdv_boot STAGED (R-UD-7, the R-P4-1 kind) from B6's COLD machine at its hdv_boot arrival on the arm named: `_bootdev`
@@ -374,9 +417,13 @@ StagedRwabs = namedtuple("StagedRwabs",
                          defaults=(None, False, None, None, None, None, False, None, None, None, None, False, False, None,
                                    False))
 StagedRwabs.entry = RWABS
-STAGED_B4_LABEL = ("AN UPPER CALL STAGED — A LABELLED STAGING (ruling R-UD-7): B4's machine at the call's arrival, the "
-                   "boot sector's fields (a writable copy), the drive argument, a write-protect latch, a critical "
-                   "handler, the media mode, its latch copy or the clock LAID")
+STAGED_D0_CHECKMEDIA = ("STAGED (R-BX1c-8): Rwabs of drive B: (empty), mode 1, the clock past the delay, a bare `rts` handler "
+                        "(checkmedia's: D0 as entered, -1)")
+STAGED_D0_FLOPRW = "STAGED (R-BX1c-8): Rwabs of drive B: (empty), a bare `rts` handler (floprw's: D0 as entered, -1)"
+STAGED_B4_LABEL = ("AN UPPER CALL STAGED — A LABELLED STAGING (rulings R-UD-7, R-BX1c-8): B4's machine at the call's "
+                   "arrival, the boot sector's fields (a writable copy), the drive argument, a write-protect latch, a "
+                   "critical handler (RETRY then an answer, or a bare `rts`: D0 as entered), the media mode, its latch "
+                   "copy or the clock LAID")
 ZERO_DIVIDE_VECTOR = 5 * boot.LONG_BYTES
 # ...laid in a band of the free RAM above the oracle's stack band, CLAIMED (zero at the log-in's and Rwabs's arrivals, the
 # bases every staging laying it starts from: the tests) — not in the Tier-3 blob's room `[$30000, $75000)`, which the
@@ -400,13 +447,20 @@ CRITICAL_HANDLER_AT = staging.HIGH_BANDS.claim(0xE4000, CRITICAL_HANDLER_BYTES,
 CRITICAL_ANSWERS = {"IGNORE": 0, "an error": -1}
 CRITICAL_HANDLER_COUNT = 0x22           # the count's offset in it
 CRITICAL_HANDLER_ARGS = 0x24            # ...and the long it was handed
+# ...AND (R-BX1c-8) A SECOND STAGED HANDLER CLASS, LABELLED as the first: a bare `rts`, which answers D0 AS THE CRITICAL CALL
+# ENTERS IT — the -1 the ROM's call hands every handler (its fall into `$fc07ee`'s `moveq #-1,d0`), so that -1 is the
+# call's answer on a held surface on both shores, not only in the cycles.
+D0_AS_ENTERED = "D0 as entered"
+RTS = 0x4e75
 
 
 def critical_handler(second):
-    """The staged critical handler's bytes: RETRY, then `CRITICAL_ANSWERS[second]`."""
+    """The staged critical handler's bytes: RETRY, then `CRITICAL_ANSWERS[second]`; or (`D0_AS_ENTERED`) a bare `rts`."""
+    if second == D0_AS_ENTERED:
+        return struct.pack(">H", RTS)
     count, args = CRITICAL_HANDLER_AT + CRITICAL_HANDLER_COUNT, CRITICAL_HANDLER_AT + CRITICAL_HANDLER_ARGS
     return struct.pack(">HHIHIHHIHIHBbHHI", 0x23ef, boot.LONG_BYTES, args, 0x4a79, count, 0x660e, 0x5279, count, 0x203c,
-                       CONSTANTS["CRITICAL_RETRY"], 0x4e75, 0x70, CRITICAL_ANSWERS[second], 0x4e75, 0, 0)
+                       CONSTANTS["CRITICAL_RETRY"], RTS, 0x70, CRITICAL_ANSWERS[second], RTS, 0, 0)
 
 
 SPC_AT = CONSTANTS["BOOT_SPC_AT"]
@@ -521,6 +575,10 @@ B4_ARRIVALS = {
         StagedRwabs(drive=1, handler="IGNORE", no_delay=True),
     "STAGED (R-UD-7): Rwabs of drive B: (empty), flag 2, RETRY then an error (no media check at floprw's retry)":
         StagedRwabs(drive=1, flag=RWABS_NO_MEDIA_CHECK, handler="an error"),
+    # (R-BX1c-8) the bare-`rts` handler at each of the upper driver's two critical calls: checkmedia's and floprw's
+    STAGED_D0_CHECKMEDIA: StagedRwabs(drive=1, mode=CONSTANTS["FLOPPY_MEDIA_MAYBE"], clock=MEDIA_CLOCK_PAST,
+                                      handler=D0_AS_ENTERED),
+    STAGED_D0_FLOPRW: StagedRwabs(drive=1, handler=D0_AS_ENTERED),
 }
 UPPER_ARRIVALS.update(B4_ARRIVALS)
 # EVERY ROW, the lower driver's and the upper's: what the tier-3 table prices (`priced`).
@@ -735,9 +793,11 @@ def lower_arrivals(arrival, laid=None, entries=tuple(LOWER_PORTED)):
         standing, carry = through.machine, boot_late.carried(through, carry)
 
 
-Shore = namedtuple("Shore", "slice own images upper lower", defaults=(None, None))
+Shore = namedtuple("Shore", "slice own images upper lower helpers tail", defaults=(None, None, None, 0))
 Shore.__doc__ = """One shore's call: its `Slice`, its OWN cycles (the whole call's: R-UD-6), the disks it left; for an upper
-call, the cycles of the UPPER driver alone (`upper`, the column R-UD-6 bars) and the lower driver's arrivals (`lower`)."""
+call, the cycles of the UPPER driver alone (`upper`, the column R-UD-6 bars) and the lower driver's arrivals (`lower`);
+`helpers`: {ROM entry: cycles} in each BX1c helper (the ROM's text, or ours), and ours `tail`: the cycles in our critical
+call's tail jump (R-BX1c-3)."""
 
 
 def _cycles_in(spans):
@@ -745,19 +805,21 @@ def _cycles_in(spans):
 
 
 def the_rom_s(name):
-    """The ROM's own call at `name`'s arrival: its own cycles every cycle in its driver text ours ports (the
-    critical-error handler the single-drive alert calls and hdv_boot's thunk — the OS both run — in neither column)."""
+    """The ROM's own call at `name`'s arrival: its own cycles every cycle in its driver text ours ports — since BX1c the
+    critical-error call, the bounce and hdv_boot's thunk among it (the critical-error HANDLER they reach, the OS both run,
+    in neither column)."""
     arrival = arrival_of(name)          # (made before the profile opens: B6's run to it is no part of the call)
     emu.prof_enable(True)
     emu.prof_reset()
     try:
         called, images = _call(arrival)
         own, upper = _cycles_in(ROM_DRIVER_TEXT), _cycles_in(UPPER_DRIVER_TEXT)
+        helpers = {entry: _cycles_in((span,)) for entry, span in HELPER_SPANS.items()}
     finally:
         emu.prof_enable(False)
     if not is_upper(name):
-        return Shore(called, own, images)
-    return Shore(called, own, images, upper, lower_arrivals(arrival))
+        return Shore(called, own, images, helpers=helpers)
+    return Shore(called, own, images, upper, lower_arrivals(arrival), helpers)
 
 
 def ours(name, code=None):
@@ -771,9 +833,11 @@ def ours(name, code=None):
     if ran:
         raise boot.Refused(f"{name}: our call executed the ROM's driver text {'; '.join(ran)}")
     own, upper = _cycles_in(our_spans(laid)), _cycles_in(upper_spans())
+    helpers = {entry: _cycles_in((span,)) for entry, span in helper_extents().items()}
+    tail = _cycles_in((critical_tail(),))
     if not is_upper(name):
-        return Shore(called, own, images)
-    return Shore(called, own, images, upper, lower_arrivals(arrival, boot.overlays(*laid)))
+        return Shore(called, own, images, helpers=helpers, tail=tail)
+    return Shore(called, own, images, upper, lower_arrivals(arrival, boot.overlays(*laid)), helpers, tail)
 
 
 # ---- WHAT IS HELD -------------------------------------------------------------------------------------------------------------
@@ -859,16 +923,17 @@ def slice_differences(one, other, spans):
     return found
 
 
-Priced = namedtuple("Priced", "the_rom_s ours own rest upper", defaults=(None,))
+Priced = namedtuple("Priced", "the_rom_s ours own rest upper helpers tail", defaults=(None, None, 0))
 Priced.__doc__ = """A call priced: the two `Slice`s, `own` (ours, the ROM's: the whole call, R-UD-6), the `rest` both run, and
 for an upper call `upper` (ours, the ROM's): the UPPER DRIVER's own cycles, outside the lower driver's — the column the bar
-holds too (R-UD-6)."""
+holds too (R-UD-6); `helpers`: {ROM entry: (ours, the ROM's)} cycles in each BX1c helper, inside `own` (R-BX1c-4), and
+`tail`: ours in the critical call's tail jump (R-BX1c-3)."""
 
 
 def priced(name):
     """The call at `name`'s arrival PRICED: both shores run, every held surface equal (refused by name otherwise); each
     shore's own cycles — ours every cycle in our jump and our body, the ROM's every cycle in its lower driver — and THE
-    REST, each call's other cycles (the critical-error handler the single-drive alert calls: the OS both run), held equal.
+    REST, each call's other cycles (the critical-error handler the critical call reaches: the OS both run), held equal.
     With `ours` refused by name where it spent a cycle in the ROM's driver text, that is what keeps the slices' price in
     place honest (review RP4a's N6)."""
     rom, mine = the_rom_s(name), ours(name)
@@ -877,4 +942,5 @@ def priced(name):
     rest = (mine.slice.cycles - mine.own, rom.slice.cycles - rom.own)
     assert rest[0] == rest[1], f"{name}: beside its own, ours spent {rest[0]} cycles, the ROM's {rest[1]}"
     upper = (mine.upper, rom.upper) if is_upper(name) else None
-    return Priced(rom.slice, mine.slice, (mine.own, rom.own), rest[0], upper)
+    helpers = {entry: (mine.helpers[entry], rom.helpers[entry]) for entry in HELPERS}
+    return Priced(rom.slice, mine.slice, (mine.own, rom.own), rest[0], upper, helpers, mine.tail)

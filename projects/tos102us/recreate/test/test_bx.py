@@ -1,11 +1,13 @@
-"""THE BX PRODUCT, ITS ROW KIND AND ITS PORTS (boot BX1a, BX1b; rulings R-BX1-5, R-BX1-6, R-BX1a-1, R-BX1b-1, R-BX1b-2).
+"""THE BX PRODUCT, ITS ROW KIND AND ITS PORTS (boot BX1a, BX1b, BX1c; rulings R-BX1-5, R-BX1-6, R-BX1a-1, R-BX1b-1,
+R-BX1b-2, R-BX1c-5).
 
 THE PRODUCT (`include/bios/bx.h`, `make bx`): linked at `BX_LAID_AT` over a span of the VDI's / Line-A's text past
 the floppy driver's, in the ROM's `$fc` page. That text IS run — by every VDI text call and Line-A TextBlt — so the span is
-safe by a RULE (R-BX1a-1): the product is laid only on runs that never execute the ROM's VDI / Line-A text (`bx.run`
-refuses one that does, by name). What is held beside it: every ROM reference into the span, absolute or PC-relative, is
-the VDI's or the Line-A's own (pinned exactly, its one false positive named); and each call — every run that lays the
-product — is the ROM's own run with the WHOLE span filled with `illegal` and without it, on every surface.
+safe by a RULE (R-BX1a-1, narrowed by R-BX1c-5): a run that lays the product executes no ROM byte inside the span (`bx.run`
+refuses one that does, by name, at both ends). What is held beside it: every ROM reference into the span, absolute or
+PC-relative, is the VDI's or the Line-A's own (pinned exactly, its one false positive named); each call — every run that
+lays the product — is the ROM's own run with the WHOLE span filled with `illegal` and without it, on every surface; and so
+is our whole boot to gem_entry (the chain's fill proof, with its sensitivity: one word it runs filled is named).
 
 THE PORTS (BX1b, `src/bios/bx/bx.c`): Bconin(PRT:), Bconin(AUX:) and `$fc21c2`, each its byte aim (R-BX1b-1: the ROM's bytes
 and the widening of each call out of `bsr`'s reach, derived from the ROM's text and pinned) within 1.10.
@@ -16,6 +18,7 @@ Its NEGATIVES: the relay with D0 one off is named on the registers alone; a laid
 own driver text is refused by name off the run's profile (the false green R-P4-2's guard exists for); each held surface
 changed alone is named, the dead frames' mask is pinned and a byte under it is named. Its Tier 3 row: `test_tier3.py`.
 """
+import functools
 import re
 import struct
 
@@ -24,6 +27,7 @@ import pytest
 from harness import BASE_IMAGE, addrs, emu
 
 import boot
+import boot_chain
 import boot_display
 import boot_floppy
 import boot_hwinit
@@ -174,39 +178,96 @@ def test_every_pc_relative_reference_into_the_span_is_the_vdi_s_or_the_line_a_s(
     assert min(found) >= addrs.VDI_ROM_ENTRY
 
 
-# ---- R-BX1a-1: THE PRODUCT LAID ONLY WHERE THE ROM'S VDI / LINE-A TEXT NEVER RUNS ------------------------------------------------
-LINEA_INIT_BY_ITS_TRAP = "$a000 (linea_init), trapped from RAM: through the Line-A dispatcher, the range's first text"
-LINEA_SET = "the Line-A vector set, entered"
-VQ_COLOR_S_RTS = "vq_color's `rts`, entered: the range's last VDI body"
+# ---- R-BX1a-1 AS R-BX1c-5 NARROWS IT: NO ROM BYTE INSIDE THE SPAN RUN ON A LAID RUN -------------------------------------------
+# THE ENDS, EXACT (review RBX1c's 4): a probe of ONE ROM instruction, stopped at the next — inside the span at each end
+# (the first instruction of the ROM's past our body, the last wholly under BX_LAID_LIMIT) and just outside it at each end
+# (the last instruction under BX_LAID_AT, the one AT BX_LAID_LIMIT), so the refusal narrowed or widened by one instruction
+# at either end is named; read off the ROM's instruction stream from a known instruction start under each end. Beside
+# them, calls entered at a ROM `rts` (each returns to the call's own address at once): just outside each end, and the VDI /
+# Line-A text below the span the old rule refused.
+LOW_ROUTINE_TEXT = 0xfcdbbe             # a loop's head (its closing `blt.w` at `$fcdcfc` returns here): under BX_LAID_AT
+HIGH_ROUTINE_TEXT = 0xfcf736            # `$fcf676`'s `bne.w` target past the credit string: the span's last routine's text
+PROBE_REACH = 0x10                      # how far past an end the stream is read: the instruction after it
+CARRY = 0x0001                          # SR's C: `bcc.s` at BX_LAID_LIMIT then falls through to its next instruction
+BELOW_THE_SPAN_RTS = 0xfcd754           # the routine before v_gtext's, under the floppy's span: below BX_LAID_AT
+ABOVE_THE_SPAN_RTS = 0xfcf962           # the blitter TextBlt body's `rts` past BX_LAID_LIMIT
+INSIDE_LOW = "the ROM's first instruction in the span past our body, alone"
+INSIDE_HIGH = "the ROM's last instruction wholly in the span, alone"
+UNDER_LOW = "the ROM's last instruction under the span, alone"
+AT_HIGH = "the ROM's instruction at the span's limit, alone"
+BELOW, ABOVE = "an `rts` just below the span", "an `rts` just past the span"
+LINEA_INIT_BY_ITS_TRAP = "$a000 (linea_init), trapped from RAM: through the Line-A dispatcher"
+LINEA_SET = "the Line-A vector set, entered: B5's call"
+VQ_COLOR_S_RTS = "vq_color's `rts`, entered: the last VDI body"
 # The trap's caller: `dc.w $a000 / rts` in the snapshot's empty TPA, under the return address (`m68k-elf-as -m68000`).
 LINEA_CALLER_AT = bx.RETURNS_TO - 0x100
 LINEA_INIT_CALLER = bytes.fromhex("a000" "4e75")
-VQ_COLOR_RTS_AT = 0xfd2ed0              # vq_color ($fd2e84)'s one `rts`: entered, it returns to the call's own address
-VDI_TEXT_CALLS = {
-    LINEA_INIT_BY_ITS_TRAP: bx.Call(LINEA_CALLER_AT, {}, {LINEA_CALLER_AT: LINEA_INIT_CALLER}, None),
-    LINEA_SET: bx.Call(boot_display.CONSTANTS["ROM_LINEA_SET_VECTORS"], {}, {}, None),
-    VQ_COLOR_S_RTS: bx.Call(VQ_COLOR_RTS_AT, {}, {}, None),
-}
+VQ_COLOR_RTS_AT = 0xfd2ed0              # vq_color ($fd2e84)'s one `rts`
+REFUSED = (INSIDE_LOW, INSIDE_HIGH)
+OUTSIDE = (UNDER_LOW, AT_HIGH, BELOW, ABOVE, LINEA_INIT_BY_ITS_TRAP, LINEA_SET, VQ_COLOR_S_RTS)
 
 
-def test_the_refused_range_is_the_line_a_dispatcher_to_the_vdi_s_opcode_tables():
-    """BOTH ENDS PINNED: from the Line-A exception's handler (what the snapshot's vector `$28` names) to the VDI's opcode
-    tables — linea_init, the CPU TextBlt and vq_color, the last VDI body, inside; the BIOS's text below it outside."""
-    low, high = bx.THE_ROM_S_VDI_TEXT
-    vector = struct.unpack_from(">I", bx.machine_of(LINEA_SET, VDI_TEXT_CALLS).ram, addrs.VECTOR_LINE_A)[0]
-    assert (low, high) == (addrs.LINEA_ROM_DISPATCH, vdi.VDI_OPCODE_TABLE) and vector == low
-    assert all(low <= at < high for at in (addrs.LINEA_ROM_INIT, addrs.LINEA_ROM_CPU_TEXTBLT, addrs.VDI_ROM_VQ_COLOR,
-                                           VQ_COLOR_RTS_AT))
-    assert _rom_word(VQ_COLOR_RTS_AT) == RTS and max(AUX_TEXT[1], PRT_TEXT[1]) < low
+def _stream(lo, hi):
+    return [at for at, _text in rom_data.instructions(lo, hi)]
 
 
-@pytest.mark.parametrize("name", VDI_TEXT_CALLS)
-def test_a_run_that_lays_the_product_and_runs_the_rom_s_vdi_text_is_refused_by_name(name):
-    """THE RULE, ENFORCED, at each end of the range and inside it: a run into the ROM's VDI / Line-A text with the product
-    laid is refused, naming the text it ran — and the same run unlaid returns."""
-    with pytest.raises(boot.Refused, match=r"ran \d+ cycles of the ROM's VDI / Line-A text .*R-BX1a-1"):
-        bx.ours(name, calls=VDI_TEXT_CALLS)
-    assert bx.run(name, calls=VDI_TEXT_CALLS).stop == bx.RETURNS_TO
+@functools.cache
+def end_probes():
+    """`{name: (instruction, the next)}` of the four one-instruction probes, read off the ROM and our body's end."""
+    body = bx.product()
+    body_end = body.base + len(body.code)
+    low, high = _stream(LOW_ROUTINE_TEXT, body_end + PROBE_REACH), _stream(HIGH_ROUTINE_TEXT, bx.SPAN[1] + PROBE_REACH)
+
+    def alone(stream, at):
+        return at, stream[stream.index(at) + 1]
+
+    return {INSIDE_LOW: alone(low, next(at for at in low if at >= body_end)),
+            UNDER_LOW: alone(low, max(at for at in low if at < bx.SPAN[0])),
+            INSIDE_HIGH: alone(high, max(at for at in high if at < bx.SPAN[1])),
+            AT_HIGH: alone(high, bx.SPAN[1])}
+
+
+@functools.cache
+def span_calls():
+    probes = {name: bx.Call(at, {"sr": bx.CALLER_SR | CARRY}, {}, None, stop=after)
+              for name, (at, after) in end_probes().items()}
+    return {**probes,
+            BELOW: bx.Call(BELOW_THE_SPAN_RTS, {}, {}, None),
+            ABOVE: bx.Call(ABOVE_THE_SPAN_RTS, {}, {}, None),
+            LINEA_INIT_BY_ITS_TRAP: bx.Call(LINEA_CALLER_AT, {}, {LINEA_CALLER_AT: LINEA_INIT_CALLER}, None),
+            LINEA_SET: bx.Call(boot_display.CONSTANTS["ROM_LINEA_SET_VECTORS"], {}, {}, None),
+            VQ_COLOR_S_RTS: bx.Call(VQ_COLOR_RTS_AT, {}, {}, None)}
+
+
+def test_the_span_s_ends_are_bx_h_s_and_each_probe_lies_where_named():
+    """The ends from bx.h; each one-instruction probe at the end it names (the last inside one ending AT the limit, the
+    first past our body the first at or after its end); each `rts` where named."""
+    body, probes = bx.product(), end_probes()
+    assert bx.SPAN == (bx.CONSTANTS["BX_LAID_AT"], bx.CONSTANTS["BX_LAID_LIMIT"])
+    assert probes[UNDER_LOW][0] < bx.SPAN[0] <= probes[UNDER_LOW][1]
+    assert body.base + len(body.code) <= probes[INSIDE_LOW][0] < body.base + len(body.code) + PROBE_REACH
+    assert probes[INSIDE_HIGH] == (probes[INSIDE_HIGH][0], bx.SPAN[1]) and probes[AT_HIGH][0] == bx.SPAN[1]
+    assert BELOW_THE_SPAN_RTS < bx.SPAN[0] and bx.SPAN[1] <= ABOVE_THE_SPAN_RTS
+    assert all(_rom_word(at) == RTS for at in (BELOW_THE_SPAN_RTS, ABOVE_THE_SPAN_RTS, VQ_COLOR_RTS_AT))
+    assert addrs.LINEA_ROM_DISPATCH < VQ_COLOR_RTS_AT and not bx.SPAN[0] <= VQ_COLOR_RTS_AT < bx.SPAN[1]
+
+
+@pytest.mark.parametrize("name", REFUSED)
+def test_a_laid_run_of_the_rom_s_bytes_inside_the_span_is_refused_by_name_at_both_ends(name):
+    """THE RULE, ENFORCED at each end of the span: the product laid, one ROM instruction run inside it is refused, naming
+    the span — and the same run unlaid stops where it should."""
+    call = span_calls()[name]
+    with pytest.raises(boot.Refused, match=r"ran \d+ cycles of the ROM's bytes inside its span .*R-BX1c-5"):
+        bx.run(name, laid=bx.pieces(), calls=span_calls())
+    assert bx.run(name, calls=span_calls()).stop == bx.stop_of(call)
+
+
+@pytest.mark.parametrize("name", OUTSIDE)
+def test_a_laid_run_of_the_rom_s_text_outside_the_span_is_no_refusal(name):
+    """...and outside it: the one instruction under each end and at the limit, the `rts` past each end, the text
+    R-BX1a-1 refused and R-BX1c-5 does not (the Line-A dispatcher and vector set, B5's; the last VDI body) — laid, each
+    stops where it should."""
+    assert bx.run(name, laid=bx.pieces(), calls=span_calls()).stop == bx.stop_of(span_calls()[name])
 
 
 def _filled_span():
@@ -228,6 +289,70 @@ def test_a_run_that_steps_into_the_filled_span_is_not_the_same_run():
     """...the premise's own red: a call whose driver is a jump into the span runs the filled words and is refused."""
     with pytest.raises(boot.Refused):
         bx.run(bx.AUX_NO_FLOW, laid=boot.overlays(_filled_span(), boot.overlaid(AUX, bx.stub(bx.SPAN[0]))))
+
+
+# ---- THE CHAIN'S FILL PROOF (R-BX1c-5; BX1a deferred it here) --------------------------------------------------------------
+# OUR WHOLE BOOT, the reset to gem_entry (`boot_chain.ours`), on EVERY chain, run with an overlay laid beside its own on
+# EVERY run of it — each slice's `boot.run` and B4's `boot_launch.run` (review RBX1c's 1: B4 runs through the launch's own
+# run, which a patch of `boot.run` alone never reaches). The span filled with `illegal`: the boot neither runs nor reads
+# it, so the BX product may lie there on a chain run. Its SENSITIVITY, a word each leg does run filled: v_clrwk's first
+# (B5's, through `boot.run`) and GEMDOS's trap entry's first (B4's alone, through `boot_launch.run`).
+V_CLRWK_S_FIRST_WORD = boot.overlaid(addrs.VDI_ROM_V_CLRWK, struct.pack(">H", ILLEGAL))
+GEMDOS_TRAP_S_FIRST_WORD = boot.overlaid(addrs.GEMDOS_TRAP1, struct.pack(">H", ILLEGAL))
+COLD_CHAIN = boot_chain.SLICES["boot chain, COLD"]
+
+
+def _beside(laid, overlay):
+    return boot.overlays(*(boot.pieces_of(laid) if laid else ()), overlay)
+
+
+def _our_chain_beside(monkeypatch, chain, overlay, legs=("slices", "launch")):
+    """Our `chain` with `overlay` laid on every run of each leg named — the slices' `boot.run`, B4's `boot_launch.run` —
+    beside each run's own pieces; the cached chain untouched."""
+    run, launch = boot.run, boot_chain.boot_launch.run
+
+    def run_beside(machine, until, *args, laid=None, **kwargs):
+        return run(machine, until, *args, laid=_beside(laid, overlay), **kwargs)
+
+    def launch_beside(machine, disk_image, until, spans, laid=None, **kwargs):
+        return launch(machine, disk_image, until, spans, laid=_beside(laid, overlay), **kwargs)
+
+    with monkeypatch.context() as patched:
+        if "slices" in legs:
+            patched.setattr(boot, "run", run_beside)
+        if "launch" in legs:
+            patched.setattr(boot_chain.boot_launch, "run", launch_beside)
+        return boot_chain.ours.__wrapped__(chain)
+
+
+@pytest.mark.parametrize("name", boot_chain.SLICES)
+def test_our_chain_with_the_span_filled_is_the_same_boot_on_every_surface(monkeypatch, name):
+    """Every step of the boot — its machine, stop, ledgers, answers, carry and its own cycles read off each run — equal."""
+    chain = boot_chain.SLICES[name]
+    assert _our_chain_beside(monkeypatch, chain, _filled_span()) == boot_chain.ours(chain)
+
+
+def _named_apart(monkeypatch, overlay, legs):
+    """The steps of the COLD chain `overlay` changes on `legs` — or the refusal's text, which names it."""
+    try:
+        filled = _our_chain_beside(monkeypatch, COLD_CHAIN, overlay, legs)
+    except boot.Refused as refused:
+        return str(refused)
+    return [plain.name for plain, other in zip(boot_chain.ours(COLD_CHAIN), filled) if plain != other]
+
+
+def test_our_chain_with_a_word_b5_runs_filled_is_not_the_same_boot(monkeypatch):
+    """...the proof's sensitivity on the slices' leg: v_clrwk's first word filled (below the span; the boot's B5 runs it)
+    is named — the boot refused, or a step apart."""
+    assert not bx.SPAN[0] <= addrs.VDI_ROM_V_CLRWK < bx.SPAN[1]
+    assert _named_apart(monkeypatch, V_CLRWK_S_FIRST_WORD, ("slices",)), "v_clrwk filled and the boot the same"
+
+
+def test_our_chain_with_a_word_b4_runs_filled_is_not_the_same_boot(monkeypatch):
+    """...and on B4's leg: GEMDOS's trap entry's first word filled, laid through `boot_launch.run` alone (so no slice
+    before B4 sees it), is named — B4 refused, or B4 apart and only B4."""
+    apart = _named_apart(monkeypatch, GEMDOS_TRAP_S_FIRST_WORD, ("launch",))
+    assert apart and (isinstance(apart, str) or apart == [boot_chain.B4]), apart
 
 
 # ---- THE CALLS' MACHINES -------------------------------------------------------------------------------------------------------

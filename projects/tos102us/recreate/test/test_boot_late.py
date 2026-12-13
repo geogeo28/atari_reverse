@@ -279,14 +279,15 @@ def _clobbers(statement, macros):
 def test_every_asm_that_leaves_for_good_clobbers_memory():
     """A `jmp` out of the boot's C leaves the function for good (`__builtin_unreachable()` follows it: a noreturn function
     that falls off its end is an error under -Werror), so GCC may sink or drop any store before it unless the asm says it
-    reads memory. Owed by review RCH on late.c's exit to `$fc047a`; display.c's exit is the second site held."""
+    reads memory. Owed by review RCH on late.c's exit to `$fc047a`; display.c's exit is the second site held; upper.c's
+    critical call's tail jump to `$fc07ee` (BX1c, R-BX1c-3) the third."""
     exits = {}
     for source in sorted(BOOT_SOURCES.rglob("*.c")):
         text = _BLOCK_COMMENT.sub("", source.read_text())
         macros = dict(_STRING_MACRO.findall(text))
         for statement in _ASM_EXIT.findall(text):
             exits.setdefault(source.relative_to(BOOT_SOURCES).as_posix(), []).append('"memory"' in _clobbers(statement, macros))
-    assert exits == {"late/late.c": [True], "display/display.c": [True]}
+    assert exits == {"late/late.c": [True], "display/display.c": [True], "floppy/upper.c": [True]}
 
 
 @pytest.mark.parametrize("machine", bl.MACHINES)
@@ -631,8 +632,9 @@ def test_with_our_driver_the_slice_is_priced_on_each_shore_s_own_cycles(machine)
 
 
 # ours, the ROM's: OWN_CYCLES + the driver's calls in place — the two probes and, since P4b, hdv_boot's Floprd (ours
-# 30,780, the ROM's 31,152); since UD1 hdv_boot and hdv_init's own (ours 17,044, the ROM's 25,536 with its `sum_words`).
-OWN_CYCLES_WITH_OUR_DRIVER = (163_746, 193_234)
+# 30,780, the ROM's 31,152); since UD1 hdv_boot and hdv_init's own (ours 17,044, the ROM's 25,536 with its `sum_words`);
+# since BX1c hdv_boot's thunk `$fc0c2e` (44 on both: ours the ROM's instructions, R-BX1c-4).
+OWN_CYCLES_WITH_OUR_DRIVER = (163_790, 193_278)
 
 
 def test_with_our_driver_the_end_surface_is_still_the_capture_but_d1():

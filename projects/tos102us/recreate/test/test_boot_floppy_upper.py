@@ -35,8 +35,9 @@ B4_ARRIVAL_SPS = {bf.GETBPB: GETBPB_ARRIVAL_SP, bf.MEDIACH: MEDIACH_ARRIVAL_SP, 
 B4_FLOPRD_ARRIVAL_SP = GETBPB_ARRIVAL_SP - 56      # Getbpb's Floprd: its return (4), link (4 + 12), five saved (20), pushes (16)
 OUR_LOWER_DRIVER_DEEPER = 4             # our Floprd's path stores this much deeper than the ROM's (R-P5a-1)
 WORD_SIGN = 0x8000                      # a word's sign bit: an error word is negative
-CRITICAL_CALL_CYCLES = 278              # `$fc07e8`'s `move.l etv_critic,-(sp) / rts` and the staged handler, twice: both run
-HDV_BOOT_THUNK_CYCLES = 44              # `$fc0c2e`'s `move.l hdv_init,-(sp) / rts` arm both run (R-UD-12), in neither column
+CRITICAL_HANDLER_CYCLES = 222           # `$fc07ee`'s `moveq #-1,d0 / rts` our critical call jumps to and the staged handler, twice
+CRITICAL_CALLS = 2                      # ...the critical rows' calls of `$fc07e8`: the first failure's and the retry's
+HDV_BOOT_THUNK_CYCLES = 44              # `$fc0c2e`'s `move.l hdv_init,-(sp) / rts`: ours the ROM's own (R-BX1c-4), in the whole call
 
 STAGED_BOOTDEV_1 = "STAGED (R-UD-7): hdv_boot, `_bootdev` 1 (drive B:, empty: the read fails)"
 STAGED_BOOTDEV_2 = "STAGED (R-UD-7): hdv_boot, `_bootdev` 2 (no floppy: no read)"
@@ -51,23 +52,23 @@ CAPTURE_BOOT = "hdv_boot, the capture's drives, COLD"
 PROBES = (bf.PROBE, bf.PROBE)
 READ = (*PROBES, bf.FLOPRD)
 PINS = {
-    "hdv_boot, the capture's drives, COLD": ((47864, 56728), (17084, 25576), 0x4, READ),
-    "hdv_boot, drive B: absent, COLD": ((54332, 63378), (17038, 25522), 0x4, READ),
-    "hdv_boot, no drive at all, COLD": ((18121032, 18121980), (840, 968), 0x2, PROBES),
-    "hdv_boot, drive A: empty, COLD": ((66392588, 66394226), (1112, 1232), 0x3, READ),
-    "hdv_boot, drive A: absent, B: present, COLD": ((54329648, 54331304), (1112, 1232), 0x3, READ),
-    "hdv_boot, the capture's drives, WARM": ((47864, 56728), (17084, 25576), 0x4, READ),
+    "hdv_boot, the capture's drives, COLD": ((47908, 56772), (17084, 25576), 0x4, READ),
+    "hdv_boot, drive B: absent, COLD": ((54376, 63422), (17038, 25522), 0x4, READ),
+    "hdv_boot, no drive at all, COLD": ((18121076, 18122024), (840, 968), 0x2, PROBES),
+    "hdv_boot, drive A: empty, COLD": ((66392632, 66394270), (1112, 1232), 0x3, READ),
+    "hdv_boot, drive A: absent, B: present, COLD": ((54329692, 54331348), (1112, 1232), 0x3, READ),
+    "hdv_boot, the capture's drives, WARM": ((47908, 56772), (17084, 25576), 0x4, READ),
     "hdv_init, the capture's drives, COLD": ((19228, 19734), (774, 870), 0x0, PROBES),
     "hdv_init, drive B: absent, COLD": ((25618, 26306), (728, 816), 0xfffffffa, PROBES),
     "hdv_init, no drive at all, COLD": ((18120874, 18121774), (682, 762), 0xfffffffa, PROBES),
     "hdv_init, drive A: empty, COLD": ((18120902, 18121748), (728, 816), 0xfffffffa, PROBES),
     "hdv_init, drive A: absent, B: present, COLD": ((18114484, 18115202), (728, 816), 0x0, PROBES),
     "hdv_init, the capture's drives, WARM": ((19228, 19734), (774, 870), 0x0, PROBES),
-    STAGED_BOOTDEV_1: ((48290840, 48292140), (1158, 1286), 0x3, READ),
-    STAGED_BOOTDEV_2: ((19408, 19976), (954, 1112), 0x1, PROBES),
-    STAGED_EXECUTABLE: ((47872, 56736), (17092, 25584), 0x0, READ),
-    STAGED_LATCH: ((66392590, 66394240), (1114, 1246), 0xffff0001, READ),
-    STAGED_B_WITH_A_S_LATCH: ((48290842, 48292154), (1160, 1300), 0xffff0001, READ),
+    STAGED_BOOTDEV_1: ((48290884, 48292184), (1158, 1286), 0x3, READ),
+    STAGED_BOOTDEV_2: ((19452, 20020), (954, 1112), 0x1, PROBES),
+    STAGED_EXECUTABLE: ((47916, 56780), (17092, 25584), 0x0, READ),
+    STAGED_LATCH: ((66392634, 66394284), (1114, 1246), 0xffff0001, READ),
+    STAGED_B_WITH_A_S_LATCH: ((48290886, 48292198), (1160, 1300), 0xffff0001, READ),
 }
 # (UD2) Getbpb's and Mediach's rows, B4's: the log-in on each captured disk, checkmedia's first Mediach, and the stagings.
 LOGIN = bf.LOGIN_BLANK
@@ -110,8 +111,8 @@ PINS.update({
     DIVS_OVERFLOW: ((15406, 15606), (3080, 3318), bf.CONSTANTS["DRIVE_BPB_RECORDS"], (bf.FLOPRD,)),
     RESERVED_AND_FATS: LOGGED_IN,
     GETBPB_LATCH: ((15398, 15618), (3072, 3330), bf.CONSTANTS["DRIVE_BPB_RECORDS"], (bf.FLOPRD,)),
-    RETRY_IGNORE: ((96545946, 96547694), (3490, 3714), 0x7590, (bf.FLOPRD, bf.FLOPRD)),   # (B:'s record: built anyway)
-    RETRY_ERROR: ((96543378, 96544908), (922, 928), 0x0, (bf.FLOPRD, bf.FLOPRD)),
+    RETRY_IGNORE: ((96546026, 96547750), (3490, 3714), 0x7590, (bf.FLOPRD, bf.FLOPRD)),   # (B:'s record: built anyway)
+    RETRY_ERROR: ((96543458, 96544964), (922, 928), 0x0, (bf.FLOPRD, bf.FLOPRD)),
     MODE_CHANGED: ((234, 248), (234, 248), 0x2, ()),
     SEEN: ((372, 396), (372, 396), 0x0, ()),
     CLOCK_BEHIND: ((362, 386), (362, 386), 0xffff0000, ()),
@@ -160,7 +161,7 @@ WRITE_VERIFIED_TWICE = (bf.FLOPWR, bf.FLOPVER) * 2
 FAILED_TWICE = (bf.FLOPRD, bf.FLOPRD)
 RWABS_NULL_PINS = ((278, 306), (278, 306), 0x0, ())
 E_CHNG = C["RWABS_MEDIA_CHANGED"] & 0xffffffff
-AN_ERROR = 0xffffffff                   # the staged handler's second answer, -1
+AN_ERROR = 0xffffffff                   # the staged handler's second answer, -1 (and the -1 a bare `rts` hands back)
 PINS.update({
     **{bf.B4_RWABS.format(disk=disk): RWABS_READ for disk in bf.boot_launch.CAPTURED},
     RWABS_NULL.format(count=2): RWABS_NULL_PINS,
@@ -174,29 +175,34 @@ PINS.update({
     RWABS_LATCHED: ((27386, 27416), (2734, 2840), 0x0, (bf.FLOPRD, bf.FLOPRD)),
     RWABS_SERIAL.format(at=SERIAL_BYTES[0]): ((13510, 13556), (1184, 1268), E_CHNG, (bf.FLOPRD,)),
     RWABS_SERIAL.format(at=SERIAL_BYTES[1]): ((13658, 13724), (1332, 1436), E_CHNG, (bf.FLOPRD,)),
-    RWABS_CHECKMEDIA_CRITICAL.format(second="IGNORE"): ((96543912, 96545528), (1456, 1548), E_CHNG, (bf.FLOPRD, bf.FLOPRD)),
-    RWABS_CHECKMEDIA_CRITICAL.format(second="an error"): ((96543852, 96545432), (1396, 1452), AN_ERROR, (bf.FLOPRD, bf.FLOPRD)),
-    RWABS_FLOPRW_CRITICAL.format(second="IGNORE"): ((96545824, 96547428), (3368, 3448), 0x0, FAILED_TWICE),
-    RWABS_FLOPRW_CRITICAL.format(second="an error"): ((96545694, 96547316), (3238, 3336), AN_ERROR, FAILED_TWICE),
+    RWABS_CHECKMEDIA_CRITICAL.format(second="IGNORE"): ((96543992, 96545584), (1456, 1548), E_CHNG, (bf.FLOPRD, bf.FLOPRD)),
+    RWABS_CHECKMEDIA_CRITICAL.format(second="an error"): ((96543932, 96545488), (1396, 1452), AN_ERROR, (bf.FLOPRD, bf.FLOPRD)),
+    RWABS_FLOPRW_CRITICAL.format(second="IGNORE"): ((96545904, 96547484), (3368, 3448), 0x0, FAILED_TWICE),
+    RWABS_FLOPRW_CRITICAL.format(second="an error"): ((96545774, 96547372), (3238, 3336), AN_ERROR, FAILED_TWICE),
     RWABS_NEGATIVE_FLAG: ((782, 824), (782, 824), E_CHNG, ()),
     RWABS_NULL_ON_B: RWABS_NULL_PINS,
     RWABS_MULTI_PASS: ((94126, 92648), (4074, 4138), 0x0, (bf.FLOPRD,) * 3),
     RWABS_WRITE_VERIFIED: ((59186, 59280), (3894, 4004), 0x0, WRITE_VERIFIED_TWICE),
     RWABS_WRITE_UNVERIFIED: ((29934, 29920), (3234, 3320), 0x0, (bf.FLOPWR,) * 2),
-    RWABS_ODD_READ: ((27876, 27856), (3224, 3280), 0x0, (bf.FLOPRD,) * 2),
-    RWABS_ODD_WRITE: ((59240, 59340), (3948, 4064), 0x0, WRITE_VERIFIED_TWICE),
-    RWABS_ODD_FAILED: ((96545794, 96547422), (3338, 3442), AN_ERROR, FAILED_TWICE),
-    RWABS_NEVER_LOGGED_IN: ((96545694, 96547316), (3238, 3336), AN_ERROR, FAILED_TWICE),
-    RWABS_NEGATIVE_RECORD: ((73880, 75328), (3194, 3310), AN_ERROR, FAILED_TWICE),
-    RWABS_NO_DELAY: ((96545662, 96547316), (3206, 3336), E_CHNG, FAILED_TWICE),
-    RWABS_FLAG_2_FAILED: ((96544418, 96545936), (1962, 1956), AN_ERROR, FAILED_TWICE),
+    RWABS_ODD_READ: ((41564, 41544), (3224, 3280), 0x0, (bf.FLOPRD,) * 2),
+    RWABS_ODD_WRITE: ((72928, 73028), (3948, 4064), 0x0, WRITE_VERIFIED_TWICE),
+    RWABS_ODD_FAILED: ((96559562, 96561166), (3338, 3442), AN_ERROR, FAILED_TWICE),
+    RWABS_NEVER_LOGGED_IN: ((96545774, 96547372), (3238, 3336), AN_ERROR, FAILED_TWICE),
+    RWABS_NEGATIVE_RECORD: ((73960, 75384), (3194, 3310), AN_ERROR, FAILED_TWICE),
+    RWABS_NO_DELAY: ((96545742, 96547372), (3206, 3336), E_CHNG, FAILED_TWICE),
+    RWABS_FLAG_2_FAILED: ((96544498, 96545992), (1962, 1956), AN_ERROR, FAILED_TWICE),
+    # (R-BX1c-8) the bare-`rts` handler: the ROM's -1 the answer, through checkmedia and through floprw
+    bf.STAGED_D0_CHECKMEDIA: ((48272438, 48273240), (1170, 1222), AN_ERROR, (bf.FLOPRD,)),
+    bf.STAGED_D0_FLOPRW: ((48273514, 48274336), (2246, 2318), AN_ERROR, (bf.FLOPRD,)),
 })
-# ...and beside them (measured): THE REST — the critical handler's calls and the odd buffer's bounces ($fc0c0c, the ROM's
-# on both shores, R-UD-12); where each lower call arrives (floprw's, or checkmedia's own: its frame shallower); and how deep
-# each shore stores under the entry SP (`(the ROM's, ours)`, ours 4 deeper through floprw's Floprd: R-P5a-1).
+# ...and beside them (measured): THE REST — the critical handler the critical calls reach (both run), how many critical
+# calls and how many bounces the odd buffer makes ($fc07e8 and $fc0c0c, ours since BX1c: in the whole call, R-BX1c-4);
+# where each lower call arrives (floprw's, or checkmedia's own: its frame shallower); and how deep each shore stores under
+# the entry SP (`(the ROM's, ours)`, ours 4 deeper through floprw's Floprd: R-P5a-1).
 FLOPRW_S_TRANSFER_SP = 0x14c0           # Rwabs's frame (16), floprw's return, link and locals, saves and pushes
 CHECKMEDIA_S_FLOPRD_SP = 0x14d8         # Rwabs's frame (16), checkmedia's return, link, saves and pushes
-BOUNCE_CYCLES = 6844                    # one bounce of 512 bytes, its call and return (64 x 8 `move.b`)
+BOUNCE_CYCLES = 6844                    # one bounce of 512 bytes, its call and return (64 x 8 `move.b`), ours the ROM's own
+ODD_BOUNCES = 2                         # ...the odd-buffer rows': one a record, two records
 RWABS_READ_DEPTHS = (0x6c, 0x70)        # through floprw's Floprd
 RWABS_WRITE_DEPTHS = (0x6c, 0x74)       # ...and its Flopwr (ours 8 deeper: our lower driver's write path)
 RWABS_OWN_DEPTHS = (0x10, 0x10)         # Rwabs's own frame and saves
@@ -207,9 +213,11 @@ RWABS_FLOPRW_TIMEOUT_DEPTHS = (0x74, 0x74)      # ...and floprw's
 RWABS_NO_MEDIA_CHECK_TIMEOUT_DEPTHS = (0x70, 0x70)  # ...floprw's at flag 2 (no checkmedia at its retry)
 RWABS_RETRY_CHECKMEDIA_DEPTHS = (0x8c, 0x8c)    # ...through floprw's retry checkmedia's own Floprd (the delay laid 0)
 FLOPRW_S_CHECKMEDIA_S_FLOPRD_SP = 0x14a4        # ...that Floprd's arrival, under checkmedia's frame under floprw's
-RwabsRow = namedtuple("RwabsRow", "rest lower_sps depths")
+BARE_RTS_HANDLER_CYCLES = 36            # (R-BX1c-8) `$fc07ee`'s `moveq #-1,d0 / rts` (20) and the bare `rts` (16), once
+RwabsRow = namedtuple("RwabsRow", "rest lower_sps depths bounces critical_calls", defaults=(0, 0))
 RWABS_READ_ROW = RwabsRow(0, (FLOPRW_S_TRANSFER_SP,), RWABS_READ_DEPTHS)
-RWABS_FAILED_ROW = RwabsRow(CRITICAL_CALL_CYCLES, (FLOPRW_S_TRANSFER_SP,) * 2, RWABS_FLOPRW_TIMEOUT_DEPTHS)
+RWABS_FAILED_ROW = RwabsRow(CRITICAL_HANDLER_CYCLES, (FLOPRW_S_TRANSFER_SP,) * 2, RWABS_FLOPRW_TIMEOUT_DEPTHS,
+                            critical_calls=CRITICAL_CALLS)
 RWABS_UNMOVED_ROW = RwabsRow(0, (), RWABS_OWN_DEPTHS)
 RWABS_ROWS = {
     **{bf.B4_RWABS.format(disk=disk): RWABS_READ_ROW for disk in bf.boot_launch.CAPTURED},
@@ -224,7 +232,8 @@ RWABS_ROWS = {
     RWABS_LATCHED: RwabsRow(0, (CHECKMEDIA_S_FLOPRD_SP, FLOPRW_S_TRANSFER_SP), RWABS_READ_DEPTHS),
     **{RWABS_SERIAL.format(at=at): RwabsRow(0, (CHECKMEDIA_S_FLOPRD_SP,), RWABS_SERIAL_DEPTHS) for at in SERIAL_BYTES},
     **{RWABS_CHECKMEDIA_CRITICAL.format(second=second):
-       RwabsRow(CRITICAL_CALL_CYCLES, (CHECKMEDIA_S_FLOPRD_SP,) * 2, RWABS_CHECKMEDIA_TIMEOUT_DEPTHS)
+       RwabsRow(CRITICAL_HANDLER_CYCLES, (CHECKMEDIA_S_FLOPRD_SP,) * 2, RWABS_CHECKMEDIA_TIMEOUT_DEPTHS,
+                critical_calls=CRITICAL_CALLS)
        for second in bf.CRITICAL_ANSWERS},
     **{RWABS_FLOPRW_CRITICAL.format(second=second): RWABS_FAILED_ROW for second in bf.CRITICAL_ANSWERS},
     RWABS_NEGATIVE_FLAG: RwabsRow(0, (), RWABS_CHANGED_DEPTHS),
@@ -232,14 +241,18 @@ RWABS_ROWS = {
     RWABS_MULTI_PASS: RwabsRow(0, (FLOPRW_S_TRANSFER_SP,) * 3, RWABS_READ_DEPTHS),
     RWABS_WRITE_VERIFIED: RwabsRow(0, (FLOPRW_S_TRANSFER_SP,) * 4, RWABS_WRITE_DEPTHS),
     RWABS_WRITE_UNVERIFIED: RwabsRow(0, (FLOPRW_S_TRANSFER_SP,) * 2, RWABS_WRITE_DEPTHS),
-    RWABS_ODD_READ: RwabsRow(2 * BOUNCE_CYCLES, (FLOPRW_S_TRANSFER_SP,) * 2, RWABS_READ_DEPTHS),
-    RWABS_ODD_WRITE: RwabsRow(2 * BOUNCE_CYCLES, (FLOPRW_S_TRANSFER_SP,) * 4, RWABS_WRITE_DEPTHS),
-    RWABS_ODD_FAILED: RWABS_FAILED_ROW._replace(rest=CRITICAL_CALL_CYCLES + 2 * BOUNCE_CYCLES),
+    RWABS_ODD_READ: RwabsRow(0, (FLOPRW_S_TRANSFER_SP,) * 2, RWABS_READ_DEPTHS, ODD_BOUNCES),
+    RWABS_ODD_WRITE: RwabsRow(0, (FLOPRW_S_TRANSFER_SP,) * 4, RWABS_WRITE_DEPTHS, ODD_BOUNCES),
+    RWABS_ODD_FAILED: RWABS_FAILED_ROW._replace(bounces=ODD_BOUNCES),
     RWABS_NEVER_LOGGED_IN: RWABS_FAILED_ROW,
     RWABS_NEGATIVE_RECORD: RWABS_FAILED_ROW,
-    RWABS_NO_DELAY: RwabsRow(CRITICAL_CALL_CYCLES, (FLOPRW_S_TRANSFER_SP, FLOPRW_S_CHECKMEDIA_S_FLOPRD_SP),
-                             RWABS_RETRY_CHECKMEDIA_DEPTHS),
+    RWABS_NO_DELAY: RwabsRow(CRITICAL_HANDLER_CYCLES, (FLOPRW_S_TRANSFER_SP, FLOPRW_S_CHECKMEDIA_S_FLOPRD_SP),
+                             RWABS_RETRY_CHECKMEDIA_DEPTHS, critical_calls=CRITICAL_CALLS),
     RWABS_FLAG_2_FAILED: RWABS_FAILED_ROW._replace(depths=RWABS_NO_MEDIA_CHECK_TIMEOUT_DEPTHS),
+    bf.STAGED_D0_CHECKMEDIA: RwabsRow(BARE_RTS_HANDLER_CYCLES, (CHECKMEDIA_S_FLOPRD_SP,), RWABS_CHECKMEDIA_TIMEOUT_DEPTHS,
+                                      critical_calls=1),
+    bf.STAGED_D0_FLOPRW: RwabsRow(BARE_RTS_HANDLER_CYCLES, (FLOPRW_S_TRANSFER_SP,), RWABS_NO_MEDIA_CHECK_TIMEOUT_DEPTHS,
+                                  critical_calls=1),   # (no retry, so no checkmedia under it: as deep as flag 2's)
 }
 B4_NAMES = tuple(bf.B4_ARRIVALS)
 CRITICAL_ROWS = (RETRY_IGNORE, RETRY_ERROR)
@@ -348,14 +361,63 @@ def test_each_b4_row_stores_exactly_its_pinned_depth_under_its_sp(a_call):
 def _rest(name):
     if name in RWABS_ROWS:
         return RWABS_ROWS[name].rest
-    if bf.entry_of(name) == bf.HDV_BOOT:
-        return HDV_BOOT_THUNK_CYCLES
-    return CRITICAL_CALL_CYCLES if name in CRITICAL_ROWS else 0
+    return CRITICAL_HANDLER_CYCLES if name in CRITICAL_ROWS else 0
+
+
+def _helpers(name):
+    """{ROM entry: the ROM's cycles} in each BX1c helper `name`'s call runs: the thunk under hdv_boot, the odd buffer's
+    bounces, the critical calls' `move.l` under every row the handler is reached from."""
+    critical_calls = RWABS_ROWS[name].critical_calls if name in RWABS_ROWS else CRITICAL_CALLS if name in CRITICAL_ROWS else 0
+    return {bf.HDV_INIT_THUNK: HDV_BOOT_THUNK_CYCLES if bf.entry_of(name) == bf.HDV_BOOT else 0,
+            bf.BOUNCE: RWABS_ROWS[name].bounces * BOUNCE_CYCLES if name in RWABS_ROWS else 0,
+            bf.CRITICAL_CALL: critical_calls * bf.CRITICAL_MOVE_CYCLES}
+
+
+def test_each_helper_runs_the_rom_s_cycles_the_critical_call_one_tail_jump_more(a_call):
+    """R-BX1c-4's exact own pins: the thunk's and the bounce's cycles ours the ROM's, the critical call's the ROM's and
+    one tail jump a call (R-BX1c-3) — measured off the profile, so a netting of more than the jump differs here."""
+    name, rom, mine = a_call
+    expected = _helpers(name)
+    assert rom.helpers == expected and not bf.helper_faults(rom, mine)
+    assert mine.tail == expected[bf.CRITICAL_CALL] // bf.CRITICAL_MOVE_CYCLES * bf.JMP_CYCLES
+
+
+def test_each_helper_is_the_rom_s_bytes_the_critical_call_one_tail_jump_more():
+    """R-BX1c-1/3's byte aim, byte for byte: the thunk and the bounce the ROM's own bytes (both position-independent), the
+    critical call the ROM's and one 6-byte `jmp` to the neighbour its text falls into (`$fc07ee`, the span's end), its
+    last bytes."""
+    body = bf.product()
+
+    def ours(entry):
+        lo, hi = bf.helper_extents()[entry]
+        return body.code[lo - body.base:hi - body.base]
+
+    rom = {entry: bytes(harness.BASE_IMAGE[lo:hi]) for entry, (lo, hi) in bf.HELPER_SPANS.items()}
+    falls_into = bf.HELPER_SPANS[bf.CRITICAL_CALL][1]
+    assert {entry: ours(entry) for entry in bf.HELPERS} == {
+        **rom, bf.CRITICAL_CALL: rom[bf.CRITICAL_CALL] + struct.pack(">HI", bf.JMP_ABSOLUTE_LONG, falls_into)}
+    assert bf.critical_tail()[1] == bf.helper_extents()[bf.CRITICAL_CALL][1]
+
+
+def test_a_bare_rts_handler_answers_the_rom_s_minus_one_through_checkmedia_and_floprw():
+    """R-BX1c-8: the staged handler class that is a bare `rts` (labelled as the first) — D0 as the critical call enters
+    it, the -1 the ROM's fall into `$fc07ee` sets — is each call's answer on both shores, on a held surface."""
+    for name in (bf.STAGED_D0_CHECKMEDIA, bf.STAGED_D0_FLOPRW):
+        machine = bf.arrival_of(name).machine
+        handler = machine.ram[bf.CRITICAL_HANDLER_AT:bf.CRITICAL_HANDLER_AT + boot.WORD_BYTES]
+        assert struct.unpack(">H", handler)[0] == bf.RTS and bf.STAGED_B4_LABEL in machine.label, name
+        assert struct.unpack_from(">I", machine.ram, C["SYSVAR_ETV_CRITIC"])[0] == bf.CRITICAL_HANDLER_AT, name
+        assert PINS[name][2] == AN_ERROR and RWABS_ROWS[name].critical_calls == 1, name
+
+
+def test_every_helper_runs_under_some_row():
+    """Each pin above bites: every helper runs (non-zero) under at least one row."""
+    assert all(any(_helpers(name)[entry] for name in NAMES) for entry in bf.HELPERS)
 
 
 def test_every_call_is_priced_whole_and_upper_own_under_the_bar():
-    """R-UD-6: the whole call and the upper driver's own, each (ours, the ROM's) pinned and under the bar; hdv_boot's
-    thunk, both run, the rest beside them."""
+    """R-UD-6: the whole call and the upper driver's own, each (ours, the ROM's) pinned and under the bar; the critical
+    handler, both run, the rest beside them."""
     for name in NAMES:
         priced = bf.priced(name)
         own, upper = PINS[name][:2]
@@ -836,7 +898,7 @@ def test_a_write_crosses_a_side_verified_each_pass_where_fverify_is_set():
 
 def test_an_odd_buffer_goes_through_16da_a_sector_a_pass():
     """An odd buffer: one record a pass (two passes for two records on one side), each through $16da — read then copied
-    out; copied in then written — the bounce `$fc0c0c` both shores run (R-UD-12)."""
+    out; copied in then written — each shore's own bounce `$fc0c0c` (ours since BX1c, R-BX1c-1)."""
     disk = bf.boot_launch.disk(BLANK).image
     assert _passes(RWABS_ODD_READ) == [(1, 9, 0, 0), (1, 1, 1, 0)]
     buffer, ram = _buffer_of(RWABS_ODD_READ), _left(RWABS_ODD_READ)

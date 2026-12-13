@@ -145,12 +145,13 @@ BLOB_BOOT_ENTRIES = {boot_sysvars.ENTRY_SYMBOL: (),
 # `jmp $fc03b6`, B3's called entry its `jmp $fc03e0`; the display's `jmp $fc0452` on each of its two paths (colour, mono)
 # and its `jmp $fc0e1a` into the sync wait (the mono switch's, R-B5-1: no slice start); the late C's `jmp $fc047a`; the
 # launch's `jmp $fc0030` (the ROM's own, after a GEM that returned: no chain's). The head holds none: it is the ROM's
-# head transcribed to its last byte and FALLS THROUGH at its end. Our floppy driver's body none (it returns by `rts`; its
-# one call into the ROM, the single-drive alert's `jsr ($fc07e8).l`, is a `jsr` — the ROM-data census pins it, CODE);
+# head transcribed to its last byte and FALLS THROUGH at its end. Our floppy driver's body one: its critical call's tail
+# `jmp $fc07ee` into the default handler it falls into in the ROM (R-BX1c-3, unported until BIND) — no slice start;
 # each jump laid at a ROM entry it ports, its one `jmp` to the glue's entry — inside the ROM window, our body laid there.
 EXPECTED_EXITS = {"head": {}, "blob": {boot.HARDWARE_INIT_CALLED: 1, boot.IKBD_RESET_DONE: 1},
                   "display": {boot.INTERRUPTS_OPENED: 2, boot_display.SYNC_WAIT: 1}, "late": {boot.MIDBOOT: 1},
-                  "launch": {boot.RESET_PC: 1}, "floppy": {},
+                  "launch": {boot.RESET_PC: 1},
+                  "floppy": {boot_floppy.CONSTANTS["ROM_ETV_CRITIC_DEFAULT"]: 1},
                   **{floppy_jump_name(entry): {boot_floppy.product().symbols[symbol]: 1}
                      for entry, symbol in boot_floppy.PORTED.items()}}
 

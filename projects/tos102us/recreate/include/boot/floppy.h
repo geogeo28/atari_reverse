@@ -42,7 +42,9 @@
 #define ROM_FLOPPY_FLOPVER        0xfc1ae2   /* XBIOS 19 ... */
 #define ROM_FLOPPY_VBL            0xfc1bc4   /* ...its verify core ($fc1afe) ending here, at the floppy's VBL service */
 #define ROM_FLOPPY_PRIMITIVES     0xfc1c48   /* the common entry: from here to the driver's end, the shared primitives */
-#define ROM_FLOPPY_CRITICAL_CALL  0xfc07e8   /* `move.l etv_critic,-(sp) / rts`: the single-drive alert's call */
+#define ROM_FLOPPY_CRITICAL_CALL  0xfc07e8   /* `move.l etv_critic,-(sp)`, FALLING INTO the handler's default ($fc07ee:
+                                              * `moveq #-1,d0 / rts`) — the critical-error call. Ours since BX1c
+                                              * (R-BX1c-1, `upper.c`'s floppy_critical_call), called by name */
 #define FLOPPY_ENTRY_JUMP_BYTES   6          /* `jmp abs.l`: the stub laid at a ported entry (R-P4-2) */
 
 /* ---- its RAM --------------------------------------------------------------------------------------------------------- */
@@ -183,7 +185,9 @@
 #define ROM_FLOPPY_PROTOBT        0xfc15f8   /* XBIOS 18: hdv_boot's end */
 #define ROM_FLOPPY_SUM_WORDS      0xfc16e4   /* the word sum hdv_boot calls (and the ROM's Protobt, which keeps it) ... */
 #define ROM_FLOPPY_GETIWORD       0xfc1714   /* ...ending at the little-endian word read */
-#define ROM_HDV_INIT_THUNK        0xfc0c2e   /* `move.l hdv_init,-(sp) / rts`: hdv_boot's way to hdv_init (kept the ROM's) */
+#define ROM_HDV_INIT_THUNK        0xfc0c2e   /* `move.l hdv_init,-(sp) / rts`: hdv_boot's way to hdv_init — ours since BX1c
+                                              * (R-BX1c-1, `upper.c`'s floppy_hdv_init_thunk), called by name ... */
+#define ROM_HDV_INIT_THUNK_END    0xfc0c36   /* ...its text ending at the `\AUTO\` path's string */
 
 /* ---- its RAM ------------------------------------------------------------------------------------------------------------ */
 #define FLOPPY_MEDIA_DELAY        0x2a46     /* long: the ticks Mediach answers "unchanged" for after an access ... */
@@ -260,8 +264,10 @@
 
 /* ==== ...AND (D4 UD3b) floprw (`upper.c`): Rwabs's transfer, one pass a track's side ================================== */
 #define ROM_FLOPPY_RANDOM         0xfc1510   /* XBIOS 17: floprw's end */
-#define ROM_FLOPPY_BOUNCE         0xfc0c0c   /* the odd buffer's 512-byte copy, `from` then `to` on the stack (kept the
-                                              * ROM's, called by address: R-UD-12) */
+#define ROM_FLOPPY_BOUNCE         0xfc0c0c   /* the odd buffer's 512-byte copy, `from` then `to` on the stack — ours
+                                              * since BX1c (R-BX1c-1, `upper.c`'s floppy_bounce), called by name */
+#define FLOPPY_BOUNCE_UNROLLED    8          /* its loop's `move.b (a0)+,(a1)+` a pass ... */
+#define FLOPPY_BOUNCE_PASSES      (FLOPPY_SECTOR_BYTES / FLOPPY_BOUNCE_UNROLLED)  /* ...and its passes (`move.w #63,d0` +1) */
 /* ---- floprw's frame (`link a6,#-6 / movem.l d2-d7/a5,-(sp)`: D2's slot, never restored, each call's last argument) --- */
 #define FLOPRW_LOCALS             6
 #define FLOPRW_ODD_SLOT           (-2)       /* word: 1 where the caller's buffer is odd — every pass through $16da */

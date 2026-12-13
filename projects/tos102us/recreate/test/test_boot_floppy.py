@@ -35,7 +35,9 @@ ROM_RECORD_TRACK_TEST, ROM_RECOVERY = 0xfc1ca4, (0xfc1caa, 0xfc1cca)
 RECOVERY_ROW = f"Floprd of the boot sector, {boot_late.A_ABSENT_B_PRESENT}, COLD"
 ROM_RECOVERY_OWN_CYCLES = 132           # the ROM's cycles in the recovery's own text on that row (measured, review RP4b)
 ALERT_ROW = "STAGED (R-P4-1): Floprd of drive B: on one drive (the single-drive alert)"
-ALERT_HANDLER_CYCLES = 68               # `$fc07e8`'s `move.l etv_critic,-(sp) / rts`, the default's `moveq #-1,d0 / rts`
+# The default handler `$fc07ee`'s `moveq #-1,d0 / rts`, twice: the critical call's fall-in, then the handler it reaches
+# (since BX1c the call's own `move.l etv_critic,-(sp)` is each shore's own: ours, R-BX1c-1, with its tail jump).
+ALERT_HANDLER_CYCLES = 40
 STAGED_DISK_OFFSET = (5 * 2 + 1) * 9 * 512   # track 5, side 1, sector 1 of an 80x2x9 `.ST`: where the 9-sector read starts
 PORT_A_SIDE_0 = 0x01                    # port A bit 0: LOW selects side 1
 WD1772_RESTORE_RATE = boot_late.WD1772_RESTORE  # (the commands as the ledger has them, the step rate or'd in)
@@ -159,7 +161,10 @@ def test_the_jump_at_each_ported_entry_is_a_jmp_to_its_glue():
                             (bf.FLOPWR + bf.STUB_BYTES, C["ROM_FLOPPY_FLOPFMT"]),
                             (bf.FLOPFMT + bf.STUB_BYTES, C["ROM_FLOPPY_FLOPVER"]),
                             (bf.FLOPVER + bf.STUB_BYTES, C["ROM_FLOPPY_VBL"]),
-                            (C["ROM_FLOPPY_PRIMITIVES"], C["ROM_FLOPPY_LOWER_END"]))
+                            (C["ROM_FLOPPY_PRIMITIVES"], C["ROM_FLOPPY_LOWER_END"]),
+                            (C["ROM_FLOPPY_CRITICAL_CALL"], C["ROM_ETV_CRITIC_DEFAULT"]),
+                            (C["ROM_FLOPPY_BOUNCE"], C["ROM_HDV_INIT_THUNK"]),
+                            (C["ROM_HDV_INIT_THUNK"], C["ROM_HDV_INIT_THUNK_END"]))
     entries = (bf.PROBE, bf.FLOPRD, bf.FLOPWR, bf.FLOPFMT, bf.FLOPVER, C["ROM_FLOPPY_LOWER_END"])
     assert bf.ROM_TEXT_STILL_RUN == (*((one + bf.STUB_BYTES, other) for one, other in zip(entries, entries[1:])),
                                      bf.SUM_WORDS)                # (`sum_words`: the ROM's Protobt still calls it)
@@ -239,12 +244,22 @@ def test_ours_is_the_rom_s_on_every_held_surface(a_call):
 
 
 def test_our_call_spends_every_cycle_in_our_driver_but_the_handler_both_run_and_is_under_the_bar(a_call):
-    """Each shore's own: ours every cycle in our jump and body, the ROM's in its driver — the rest, the critical-error
-    handler the single-drive alert calls (the one row that reaches it), equal on both."""
+    """Each shore's own: ours every cycle in our jump and body, the ROM's in its driver (the critical call among them since
+    BX1c) — the rest, the critical-error handler the single-drive alert reaches (the one row that reaches it), equal on
+    both."""
     name, rom, mine = a_call
     rest = mine.slice.cycles - mine.own
     assert rest == rom.slice.cycles - rom.own == (ALERT_HANDLER_CYCLES if name == ALERT_ROW else 0)
     assert mine.own / rom.own <= BAR
+
+
+def test_the_alert_s_critical_call_is_the_rom_s_and_one_tail_jump_no_other_helper_runs(a_call):
+    """R-BX1c-4's exact own pins on the lower rows: the single-drive alert's one critical call the ROM's `move.l` and our
+    tail jump (R-BX1c-3, measured: a netting of more differs here); no row of the lower driver's runs the bounce or thunk."""
+    name, rom, mine = a_call
+    calls = 1 if name == ALERT_ROW else 0
+    assert rom.helpers == {bf.CRITICAL_CALL: calls * bf.CRITICAL_MOVE_CYCLES, bf.BOUNCE: 0, bf.HDV_INIT_THUNK: 0}
+    assert mine.tail == calls * bf.JMP_CYCLES and not bf.helper_faults(rom, mine)
 
 
 def test_the_caller_s_registers_are_saved_at_a28_and_given_back(a_call):
@@ -380,7 +395,7 @@ OWN = {
     'STAGED (R-P4-1): Floprd, sector 0 (record not found)': (39286, 39640),
     'STAGED (R-P4-1): Floprd, track 80 (the seek-verify fails)': (32960, 33544),
     "STAGED (R-P4-1): Floprd of drive B:, empty (the seek-verify's timeouts)": (48271268, 48272030),
-    'STAGED (R-P4-1): Floprd of drive B: on one drive (the single-drive alert)': (12530, 12490),
+    'STAGED (R-P4-1): Floprd of drive B: on one drive (the single-drive alert)': (12570, 12518),
     'STAGED (R-P4-1): Flopver, track 0 side 0, 9 sectors': (46432, 45754),
     'STAGED (R-P4-1): Flopver, sectors 8 to 10 (one listed)': (39518, 39452),
     'STAGED (R-P4-1): Flopver, sectors 10 and 11 (both listed)': (52664, 52760),
@@ -423,7 +438,40 @@ def test_the_table_prices_every_call_on_each_shore_s_whole_call_under_the_bar():
         own_ours, own_the_rom_s = priced.own
         assert tier3._costs(measured) == ((priced.the_rom_s.instructions, own_the_rom_s), (priced.ours.instructions, own_ours))
         assert measured.boot_rest == priced.rest and measured.ratio <= BAR
+        assert measured.bx_jump == priced.tail
         assert tier3.verdict(row, measured, 0, None) == "ok"
+
+
+ROM_OWN_AT_THE_EDGE = 100               # a row's ROM own cycles: the bar's edge then falls on a whole cycle
+
+
+@pytest.mark.parametrize("over_the_edge, expected", ((0, "jump"), (1, "OVER")))
+def test_a_floppy_row_over_the_bar_is_jump_exactly_net_of_its_measured_tail_and_over_one_cycle_past(over_the_edge, expected):
+    """R-BX1c-3: the verdict nets EXACTLY the critical call's measured tail jump off our side (`bx_jump`, `priced.tail`):
+    ours at the bar plus the tail is `jump`, one cycle more is OVER — a net of more than the tail would call that `jump`."""
+    tier3 = harness.bench_tier3()
+    row = next(row for row in tier3.ROWS if row.registered == ALERT_ROW)
+    tail = tier3.measure(row, tier3.RomBench()).bx_jump
+    assert tail == bf.JMP_CYCLES
+    ours = round(ROM_OWN_AT_THE_EDGE * tier3.TIER3_FUNCTION_BAR) + tail + over_the_edge
+    measured = tier3.Measurement((1, ROM_OWN_AT_THE_EDGE), (1, ours), (0, 0))
+    measured.bx_jump = tail
+    assert tier3.verdict(row, measured, None, None) == expected
+
+
+@pytest.mark.parametrize("pinned, expected", ((False, "OVER"), (True, "accepted")))
+def test_a_floppy_row_over_the_bar_even_net_is_accepted_only_where_pinned(monkeypatch, pinned, expected):
+    """review RBX1c's 8: past the bar net of the tail, the `jump` branch reaches the pin — `accepted` at its pinned ratio,
+    OVER unpinned — as every row past the bar does; it does not answer OVER before the pin is read."""
+    tier3 = harness.bench_tier3()
+    row = next(row for row in tier3.ROWS if row.registered == ALERT_ROW)
+    tail = bf.JMP_CYCLES
+    ours = round(ROM_OWN_AT_THE_EDGE * tier3.TIER3_FUNCTION_BAR) + tail + 1
+    measured = tier3.Measurement((1, ROM_OWN_AT_THE_EDGE), (1, ours), (0, 0))
+    measured.bx_jump = tail
+    if pinned:
+        monkeypatch.setitem(tier3.PERF_ACCEPTED, (row.symbol, row.case), (measured.ratio, "an edge test's pin"))
+    assert tier3.verdict(row, measured, None, None) == expected
 
 
 # ---- THE FLOOR, INDEPENDENT OF THE HARNESS (review RP4a's N2) --------------------------------------------------------------

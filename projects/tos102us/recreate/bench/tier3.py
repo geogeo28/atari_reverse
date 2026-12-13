@@ -4402,14 +4402,16 @@ def boot_late_slice_on(name):
 def boot_floppy_call_on(name):
     """A FLOPPY DRIVER CALL AT ITS ARRIVAL's `Measurement`: every held surface equal (`boot_floppy.priced`, refused by
     name otherwise), each shore its own (ours our jump and body, the ROM's its driver text ours ports); the critical-error
-    handler the single-drive alert calls and hdv_boot's thunk, both run, beside it (`boot_rest`); an upper call's
-    upper-driver cycles alone (ours, the ROM's) in `upper_own` (R-UD-6)."""
+    handler the critical calls reach, both run, beside it (`boot_rest`); an upper call's upper-driver cycles alone (ours,
+    the ROM's) in `upper_own` (R-UD-6); our critical call's tail jump (R-BX1c-3) in `bx_jump`, netted as a BX call's
+    entry jumps are (`ratio_net_of_the_jump`)."""
     price = boot_floppy.priced(name)
     OUR_RUN.append(OurRun(boot_floppy.PORTED[boot_floppy.entry_of(name)], _cycles_in(AES_OWN_SPANS), False, 0))
     ours, the_rom_s = price.own
     measured = Measurement((price.the_rom_s.instructions, the_rom_s), (price.ours.instructions, ours), (0, 0))
     measured.boot_rest = price.rest
     measured.upper_own = price.upper
+    measured.bx_jump = price.tail
     return measured
 
 
@@ -4430,7 +4432,8 @@ def bx_call_on(name):
 def ratio_net_of_the_jump(measured):
     """R-BX1b-3: a BX call's own ratio with OUR cycles in the jumps laid at the ROM entries taken off our side alone — the
     ROM-entry form's cost (R-P4-2) until BIND removes the jumps, as (T→G) takes the thunks off; measured off the run's
-    profile (`bx.priced`), never a typed count."""
+    profile (`bx.priced`), never a typed count. (R-BX1c-3) A floppy call's the same, net of our critical call's tail jump
+    into the ROM's unported `$fc07ee` (`boot_floppy.priced`'s `tail`)."""
     return (measured.recreate_net - measured.bx_jump) / measured.original_net
 
 
@@ -4456,14 +4459,17 @@ BOOT_CHAIN_LINE = ("{indent}  the whole boot, reset to gem_entry, on its own cyc
 
 
 BOOT_FLOPPY_CALL_LINE = ("{indent}  a call of the lower floppy driver at its arrival, each shore its own (ours: the jump laid "
-                         "at the ROM's entry and our body; the ROM's: its driver); the critical-error handler both run "
-                         "{rest} cycles, held equal, in neither column; through the kit's FDC/DMA model (D4), the polls "
+                         "at the ROM's entry and our body, the critical call among it; the ROM's: its driver and its "
+                         "critical call); the critical-error handler both run {rest} cycles, held equal, in neither column; "
+                         "our critical call's tail jump {tail} cycles, netted at the bar (R-BX1c-3); through the kit's FDC/DMA model (D4), the polls "
                          "counted; held: every register, the megabyte and the stores above the chain's floor `$74ff`, every "
                          "ledger, the chip, the disks (`boot_floppy.differences`)")
 BOOT_FLOPPY_UPPER_CALL_LINE = ("{indent}  a call of the upper floppy driver at its arrival, the whole call each shore's own (ours: "
                                "the jump laid at the ROM's entry and our body, the lower driver's calls inside it ours; the "
-                               "ROM's: its driver text ours ports); hdv_boot's thunk, the critical-error handler and the odd buffer's "
-                               "bounce, which both shores run: {rest} cycles, held equal, in neither column; the upper driver's own {upper_ours} / "
+                               "ROM's: its driver text ours ports; each shore's hdv_boot's thunk, odd buffer's bounce and "
+                               "critical call among it, R-BX1c-4); the critical-error handler both shores run: {rest} cycles, "
+                               "held equal, in neither column; our critical call's tail jump {tail} cycles, netted at the bar "
+                               "(R-BX1c-3); the upper driver's own {upper_ours} / "
                                "{upper_rom} cycles, under the bar too (R-UD-6); held: every register (no scratch named, "
                                "R-UD-4), the megabyte and the stores outside the call's own frames (above the chain's floor "
                                "`$74ff` for B6's calls; under the entry SP on GEMDOS's stack, `B4_CALL_FRAMES` (each entry its own), for B4's), "
@@ -5705,7 +5711,9 @@ def verdict(row, measured, dispatch, measurement_of):
     (mechanism (V)), whatever its whole run, and still at or under it with its glue counted back; under the bar only
     net of that glue, the row is `glue` as (T→G) labels it, pinned or not; over the bar on its own cycles, OVER unless
     an entry accepts it or its routine's `.S` carries it (T). "jump" — a BX call (R-BX1b-3) over the bar as measured and at
-    or under it NET OF OUR CYCLES IN THE JUMPS LAID AT THE ROM ENTRIES (`ratio_net_of_the_jump`); over it even net, OVER.
+    or under it NET OF OUR CYCLES IN THE JUMPS LAID AT THE ROM ENTRIES (`ratio_net_of_the_jump`); over it even net, OVER;
+    a floppy driver call the same, net of its critical call's tail jump (R-BX1c-3); over the bar even net, `accepted`
+    where it is pinned (the pin drifted is DRIFTED above), OVER where not.
     A row whose run arrives at a REBOUND entry is held on
     TWO counts — that own ratio, and its CALLER's own net of the rebound entries' calls (`caller_own_ratio`): over
     the bar on either, it is over the bar; under it on both only net of thunks — all of them on the first count, the
@@ -5736,8 +5744,10 @@ def verdict(row, measured, dispatch, measurement_of):
         if is_transcribed_c_row(row):
             return "transcribed" if ships_within_bar(row, measurement_of) else "OVER"
         return "OVER"
-    if is_a_bx_call(row) and measured.ratio > TIER3_FUNCTION_BAR:
-        return "jump" if ratio_net_of_the_jump(measured) <= TIER3_FUNCTION_BAR else "OVER"
+    if (is_a_bx_call(row) or is_a_boot_floppy_call(row)) and measured.ratio > TIER3_FUNCTION_BAR:
+        if ratio_net_of_the_jump(measured) <= TIER3_FUNCTION_BAR:
+            return "jump"
+        return "accepted" if pin else "OVER"        # ...over even net: carried by its pin alone, as any row past the bar
     if not own_within_bar(row, measured):
         return "OVER"
     if measured.ratio <= TIER3_FUNCTION_BAR:
@@ -6161,9 +6171,10 @@ def table(bench, jobs=SERIAL):
         if is_a_boot_floppy_call(row) and getattr(m, "upper_own", None):
             upper_ours, upper_rom = m.upper_own
             lines.append(BOOT_FLOPPY_UPPER_CALL_LINE.format(indent=" " * (name_width + ADDRESS_WIDTH), rest=m.boot_rest,
-                                                            upper_ours=upper_ours, upper_rom=upper_rom))
+                                                            tail=m.bx_jump, upper_ours=upper_ours, upper_rom=upper_rom))
         elif is_a_boot_floppy_call(row):
-            lines.append(BOOT_FLOPPY_CALL_LINE.format(indent=" " * (name_width + ADDRESS_WIDTH), rest=m.boot_rest))
+            lines.append(BOOT_FLOPPY_CALL_LINE.format(indent=" " * (name_width + ADDRESS_WIDTH), rest=m.boot_rest,
+                                                      tail=m.bx_jump))
         if is_a_bx_call(row):
             indent = " " * (name_width + ADDRESS_WIDTH)
             whole_ours, whole_rom = m.bx_whole

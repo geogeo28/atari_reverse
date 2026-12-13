@@ -13,10 +13,11 @@
  * THE SETTLE (`floppy_settle`, the ROM's $fc1eac byte for byte): 33 `dbf`s around every access of the FDC's registers.
  *
  * THE SINGLE-DRIVE ALERT (`floppy_single_drive_alert`, the ROM's $fc1ebe..$fc1ef6 but for one instruction: its `bsr.w
- * $fc07e8` a `jsr ($fc07e8).l` from where it is laid), which Floprd and Flopver run FIRST, before the common entry saves
- * the caller's registers: the critical-error handler it calls may change any of them, and the save must see what it left
- * (P4b). On a one-drive machine asked for the other letter: `etv_critic(-17, drive)`, `$9fa` -1, the letter remembered;
- * then the CALLER's own drive argument rewritten to 0, as the ROM does.
+ * $fc07e8` a `jsr (floppy_critical_call).l` — ours since BX1c, in `upper.c`: the six bytes P4b laid), which Floprd and
+ * Flopver run FIRST, before the common entry saves the caller's registers: the critical-error handler it calls may change
+ * any of them, and the save must see what it left (P4b). On a one-drive machine asked for the other letter:
+ * `etv_critic(-17, drive)`, `$9fa` -1, the letter remembered; then the CALLER's own drive argument rewritten to 0, as the
+ * ROM does.
  */
 #include "addrs.h"
 #include "boot/sysvars.h"
@@ -135,7 +136,7 @@ floppy_single_drive_alert:
     beq.s   8f
     move.w  %d0,-(%sp)
     move.w  #FLOPPY_INSERT_DISK,-(%sp)
-    jsr     (ROM_FLOPPY_CRITICAL_CALL).l
+    jsr     (floppy_critical_call).l
     addq.w  #4,%sp
     move.w  #-1,(FLOPPY_WP_SEEN).l
     move.w  ALERT_DRIVE(%sp),(FLOPPY_SINGLE_DRIVE_LETTER).l

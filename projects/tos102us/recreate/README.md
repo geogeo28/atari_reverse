@@ -2147,8 +2147,8 @@ The recovery halt was the other P4b item: ported since (below).
 
 A jump is laid at each new entry (R-P4-2).
 
-**The single-drive alert** (`$fc1ebe`) ships as the ROM's bytes in `floppy_entry.S`, its `bsr $fc07e8` spelt
-`jsr (abs).l`. Floprd's and Flopver's glue runs it **before** the common entry's `movem`. The critical-error handler it
+**The single-drive alert** (`$fc1ebe`) ships as the ROM's bytes in `floppy_entry.S`, its `bsr $fc07e8` now a `jsr (floppy_critical_call).l` to
+ours (BX1c, R-BX1c-1: by name, the `.l` form so GAS keeps the ROM's 6 bytes and every address after it). Floprd's and Flopver's glue runs it **before** the common entry's `movem`. The critical-error handler it
 calls may change the caller's registers, and the save must see what the handler left.
 - On a one-drive machine, a request for the other letter gets `etv_critic(-17, drive)`, `$9fa` −1, the letter
   remembered.
@@ -2352,7 +2352,8 @@ laid at each ROM entry (R-UD-3). THE FORM (R-UD-14, "Accept the form": a C funct
 inline link/unlk/movem/exit asm reproducing the ROM's frame and `-Wframe-larger-than=0` as the guard — for UD1 and
 the later slices): no `.S` glue; `upper.c` is its own object under its own flags — D1-D7 / A1-A6 fixed, no spill
 allowed (the C never moves SP). The form holds at -O2 only: -Os outlines the exit and spills, and the guard refuses
-it. hdv_boot carries `sum_words` inline (R-UD-12); the thunk `$fc0c2e` stays the ROM's. Each call is held at its
+it. hdv_boot carries `sum_words` inline (R-UD-12); since BX1c it calls our thunk (`floppy_hdv_init_thunk`, `$fc0c2e`) by
+name. Each call is held at its
 arrival (`test/test_boot_floppy_upper.py`) on every register (no scratch named), the lower driver's arrivals (SP and
 the `$a28` registers) and the R-UD-7 / R-UD-15 stagings (bug 10 pinned by a held surface), and priced twice — the
 whole call and the upper driver's own cycles, each under 1.10 (R-UD-6, tier3's `upper_own_within_bar`). The laid
@@ -2383,8 +2384,7 @@ unmoved.
 **The upper driver, D4 UD3b (2026-12-10/11; R-UD3-1, R-UD3b-1..3).** floprw `$fc1340` in C in `src/boot/floppy/upper.c`,
 the form R-UD-14 (`link a6,#-6` / `movem.l d2-d7/a5`, the `tst.l (sp)+` exit, `ONE_EXIT`), with a `jmp` laid at `$fc1340`
 and at getiword's `$fc1714` (its body was ported in UD2). Our Rwabs now calls our floprw by name, and floprw calls our
-checkmedia and getiword by name. The lower driver's Floprd/Flopwr/Flopver are called by address at the ROM's depth, as
-are the bounce `$fc0c0c` and the critical handler `$fc07e8`, which stay the ROM's and are run by both shores.
+checkmedia and getiword by name. The lower driver's Floprd/Flopwr/Flopver are called by address at the ROM's depth.
 `ROM_TEXT_STILL_RUN` drops floprw, and the REST pricing of floprw is retired. D7 carries the register global
 `sector_bytes`, so floprw's long answer in D7 is read and written only through asm with declared operands (`D7_IS`,
 `asm goto`). The record's division and the advance's shift are asm too: in C the first fails the frame guard (an 8 B
@@ -2407,12 +2407,33 @@ failure stays unpinned by name (R-UD-13).
 
 ### THE BX PRODUCT AND ITS ROW KIND — the rest of the BIOS / XBIOS, ported at ROM entries (`src/bios/bx/`, `test/bx.py`, boot BX1a, BX1b)
 
+**The driver's three BIOS-region helpers** (BX1c, R-BX1c-1..4, R-BX-13): the critical-error call `$fc07e8`, the odd
+buffer's bounce `$fc0c0c` and hdv_boot's thunk `$fc0c2e` are ported into the floppy product, linked LAST in `upper.c`
+(`floppy_critical_call`, `floppy_bounce`, `floppy_hdv_init_thunk`), and called BY NAME with `jsr (sym).l` — no jump laid
+at their entries, because every ROM caller of them lies in the driver text ours replaces whole. The thunk (8 B) and the
+bounce (34 B) are the ROM's own instructions in asm (C cannot unroll the bounce identically). The critical call FALLS
+INTO `$fc07ee` in the ROM (the default handler, `moveq #-1,d0 / rts`), which stays the ROM's until BIND (R-BX1-4), so
+ours is `move.l etv_critic,-(sp)` / `jmp $fc07ee` (12 B = 6 + one 6-byte `jmp`, the R-BX1c-3 aim). That tail jump's 12
+cycles are netted from the row's own verdict (`boot_floppy.priced`'s `tail`, measured off the profile over the
+`floppy_critical_tail` label; tier3 nets it as `bx_jump`, verdict `jump`; past the bar even net, `accepted` only where
+pinned). The helpers' cycles are in each floppy row's WHOLE call on both shores (the ROM's helper spans are in
+`ROM_DRIVER_TEXT` and `NEVER_RUN`), and outside the upper driver's own column (R-BX1c-4). Exact own pins: thunk and
+bounce ours == the ROM's, the critical call the ROM's plus one jump a call (`boot_floppy.helper_faults`); their bytes
+compared with the ROM's. STATUS lists the three as verified, unpriced. The `moveq #-1,d0` the ROM's fall-in sets is
+pinned on a held surface by a second labelled staged handler class (R-BX1c-8, `boot_floppy.D0_AS_ENTERED`): a bare
+`rts`, so the -1 is the call's answer on both shores (two Rwabs rows, through checkmedia and through floprw).
+
 The rest of the BIOS / XBIOS (phase BX, rulings R-BX-1..15, R-BX1-1..6) is ported in the ROM-entry form (R-UD-14), each
 routine a C function that IS its ROM entry, reached through a 6-byte `jmp` laid there (R-P4-2). `src/bios/bx/` is linked
 by its own rule into `build/bx/` at `BX_LAID_AT` (`include/bios/bx.h`): the span `[$fcdc00, $fcf800)`, 7 KB of the VDI's /
 Line-A's text past the floppy's span. That text IS run by every VDI text call and Line-A TextBlt, so the span is safe by a
-RULE (R-BX1a-1): the product is laid ONLY on runs that never execute the ROM's VDI / Line-A text — `bx.run` refuses a laid
-run that spends a cycle in `[LINEA_ROM_DISPATCH $fc9f0c, VDI_OPCODE_TABLE $fd372c)`, by name. BX1a laid it empty; BX1b
+RULE (R-BX1a-1, narrowed by R-BX1c-5): a run that lays the product executes NO ROM BYTE INSIDE THE SPAN — `bx.run`
+refuses, by name, a laid run that spends a cycle in `bx.SPAN` (the ends `BX_LAID_AT` / `BX_LAID_LIMIT` from `bx.h`) outside
+our own pieces, pinned at each end by one-instruction probes (`bx.Call.stop`) read off the ROM's instruction stream. The
+rest of the VDI / Line-A text is no hazard. The CHAIN FILL PROOF (`test_bx.py`) runs our whole boot, reset to gem_entry,
+on all 8 chains, with the span filled with `illegal` on every run of it — each slice's `boot.run` and B4's
+`boot_launch.run` — and requires it equal on every surface; its sensitivity checks fill a word each leg runs (v_clrwk's
+first, B5's; GEMDOS's trap entry's first, B4's alone) and require a named difference. BX1a laid it empty; BX1b
 ports Bconin PRT: `$fc2104`, Bconin AUX: `$fc2150` and rs232_prime_if_idle `$fc21c2` (`bx.PORTED`).
 
 The row kind (R-BX1-6): a BIOS / XBIOS call on BOTH shores as image runs (no host twin) — a Tier 1 case's machine entered

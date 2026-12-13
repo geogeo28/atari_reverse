@@ -26,7 +26,7 @@ BOOT_DISPLAY = rom_data.Component(rom_data.RECREATE / "src" / "boot" / "display"
 # ...and B6's (`src/boot/late/`, linked by its own rule into `build/bootlate/`).
 BOOT_LATE = rom_data.Component(rom_data.RECREATE / "src" / "boot" / "late", rom_data.INCLUDE / "boot")
 # ...and the lower floppy driver's (D4 P4a: `src/boot/floppy/`, linked by its own rule into `build/bootfloppy/`): its jump
-# at each ROM entry is laid by the harness and its C reaches RAM and the chips alone; its glue calls one ROM routine (P4b).
+# at each ROM entry is laid by the harness and its C reaches RAM and the chips alone (its glue's one ROM call ours since BX1c).
 BOOT_FLOPPY = rom_data.Component(rom_data.RECREATE / "src" / "boot" / "floppy", rom_data.INCLUDE / "boot")
 SCOPES = (BOOT, BOOT_C, BOOT_LAUNCH, BOOT_DISPLAY, BOOT_LATE, BOOT_FLOPPY)
 ROM_ADDRESSES_AS_DATA = {
@@ -96,16 +96,14 @@ ROM_ADDRESSES_AS_DATA = {
     # nothing extracted).
     "late.c": {"ROM_CARTRIDGE_HOOKS": CODE, "ROM_GEMDOS_INIT": CODE, "GEMDOS_DSETDRV": CODE, "BIOS_RTC_PROBE": CODE,
                "ROM_RTC_READ": CODE, "ROM_ACSI_READ_BOOT_SECTOR": CODE, "ROM_LAUNCH": CODE, "ROM_OS_HEADER": TABLE},
-    # The lower floppy driver's glue (D4 P4b, `src/boot/floppy/floppy_entry.S`): the single-drive alert calls the
-    # critical-error handler through the BIOS's own `move.l etv_critic,-(sp) / rts` ($fc07e8), in place.
-    "floppy_entry.S": {"ROM_FLOPPY_CRITICAL_CALL": CODE},
+    # The lower floppy driver's glue (D4 P4b, `src/boot/floppy/floppy_entry.S`): since BX1c none — its single-drive alert
+    # calls OUR critical-error call by name (R-BX1c-1).
     # The upper floppy driver (D4 UD1, UD2, UD3, `src/boot/floppy/upper.c`): the lower driver's entries it calls (R-UD-3:
-    # ours under the jumps laid there), hdv_boot's thunk to hdv_init through `hdv_init` (R-UD-12), Getbpb's, checkmedia's
-    # and floprw's call of the critical-error handler through `move.l etv_critic,-(sp) / rts` ($fc07e8), and floprw's of
-    # the odd buffer's bounce ($fc0c0c, R-UD-12), in place.
-    "upper.c": {"ROM_FLOPPY_PROBE": CODE, "ROM_FLOPPY_FLOPRD": CODE, "ROM_HDV_INIT_THUNK": CODE,
-                "ROM_FLOPPY_CRITICAL_CALL": CODE, "ROM_FLOPPY_FLOPWR": CODE, "ROM_FLOPPY_FLOPVER": CODE,
-                "ROM_FLOPPY_BOUNCE": CODE},
+    # ours under the jumps laid there); and since BX1c, with the hdv_init thunk, the bounce and the critical-error call
+    # ours (R-BX1c-1), the one ROM routine that call reaches: the handler's default it FALLS INTO, `$fc07ee` (a tail jump
+    # until BIND ports it, R-BX1c-3).
+    "upper.c": {"ROM_FLOPPY_PROBE": CODE, "ROM_FLOPPY_FLOPRD": CODE, "ROM_FLOPPY_FLOPWR": CODE, "ROM_FLOPPY_FLOPVER": CODE,
+                "ROM_ETV_CRITIC_DEFAULT": CODE},
 }
 
 

@@ -1,13 +1,15 @@
 /* THE FLOPPY'S UPPER DRIVER in C (D4 phases UD1: hdv_init and hdv_boot; UD2: Getbpb, Mediach and getiword; UD3a:
  * checkmedia and Rwabs; UD3b: floprw) — the ROM's [$fc0f44, $fc0fc0), [$fc1560, $fc15f8), [$fc0fca, $fc1510) and
  * [$fc1714, $fc173a), each entry reached through a 6-byte `jmp` laid at its ROM entry (R-P4-2), so the vectors the head
- * installs ($46a, $472, $476, $47a, $47e) and the ROM's own thunk reach ours unchanged. Ours calls ours by name; the bounce
- * ($fc0c0c) and the critical-error handler ($fc07e8) stay the ROM's, called by address on both shores.
+ * installs ($46a, $472, $476, $47a, $47e) reach ours unchanged. Ours calls ours by name — since BX1c (R-BX1c-1) the three
+ * BIOS-region routines only the floppy driver calls too: the hdv_init thunk ($fc0c2e), the bounce ($fc0c0c) and the
+ * critical-error call ($fc07e8), at the end of this file, with no jump laid at their ROM entries (no ROM text that calls
+ * them runs on our shore).
  *
  *   $fc0f44  hdv_init: Mediach's delay 300 ticks, no drive counted, the one-drive letter A:; for drives 0 and 1 the
  *            media-change mode cleared, the drive PROBED (the lower driver, `$fc173a`), its answer kept at $8062[d];
  *            each drive that answers 0 counted, and `_drvbits` |= 3 (BOTH letters, whichever drive: a ROM bug, kept)
- *   $fc1560  hdv_boot: hdv_init again, through the ROM's thunk ($fc0c2e: `move.l hdv_init,-(sp) / rts`); no drive: 2;
+ *   $fc1560  hdv_boot: hdv_init again, through the thunk ($fc0c2e: `move.l hdv_init,-(sp) / rts`); no drive: 2;
  *            `_bootdev` no floppy: 1; else the boot sector read (Floprd, `$fc1782`) to $16da — a failed read answers 3,
  *            or 1 where DRIVE A:'S latch is set whatever drive was read (a ROM bug, kept), D0's high word Floprd's (bug
  *            11); a read sector answers 0 where its 256 words sum to $1234, else 4 (the ROM's `sum_words` $fc16e4,
@@ -53,6 +55,7 @@
 
 #include "addrs.h"
 #include "boot/sysvars.h"
+#include "boot/head.h"
 #include "boot/launch.h"
 #include "boot/floppy.h"
 #include "gemdos/fs.h"
@@ -125,10 +128,11 @@ uint32_t floppy_hdv_init(void)
     return leave_hdv_init(answer);
 }
 
-/* `$fc1568`: hdv_init through the ROM's thunk ($46a's routine — ours, by its jump), from hdv_boot's frame. */
+/* `$fc1568`: hdv_init through the thunk ($46a's routine — ours, by its jump), from hdv_boot's frame. (By name, as the
+ * ROM's absolute `jsr`: the same six bytes.) */
 static inline void hdv_init_through_the_thunk(void)
 {
-    __asm__ volatile ("jsr (%c0).l" : : "i"(ROM_HDV_INIT_THUNK) : "d0", ROM_CALL_CLOBBERS);
+    __asm__ volatile ("jsr (floppy_hdv_init_thunk).l" : : : "d0", ROM_CALL_CLOBBERS);
 }
 
 /* `$fc157c`, `$fc1590..$fc15b0`: D7's low word the answer so far (1: a drive counted — the ROM's `move.w d0,d7`, its
@@ -307,16 +311,16 @@ static inline uint32_t divided_by_field(uint32_t dividend, const volatile int16_
                       : ROM_CALL_CLOBBERS);                                                                               \
     answer_; })
 
-/* `$fc1020..$fc1030` (Getbpb's; checkmedia's `$fc1246..$fc1252`): the critical handler ($fc07e8: `etv_critic`'s) of the
+/* `$fc1020..$fc1030` (Getbpb's; checkmedia's `$fc1246..$fc1252`): the critical handler (`etv_critic`'s, through ours) of the
  * error — the drive (the caller's operand) in the slot where SP stands, the error a WORD pushed under it (R-UD-11 bug
  * 12), the `jsr`, the word dropped. D0 its answer. */
 #define CRITICAL_ANSWER_OF(drive, error) ({                                                                                \
     register uint32_t answer_ __asm__("d0") = (error);                                                                    \
     __asm__ volatile ("move.w " drive ",(%%sp)\n\t"                                                                        \
                       "move.w %0,-(%%sp)\n\t"                                                                             \
-                      "jsr (%c1).l\n\t"                                                                                   \
+                      "jsr (floppy_critical_call).l\n\t"                                                                    \
                       "addq.l #2,%%sp"                                                                                    \
-                      : "+d"(answer_) : "i"(ROM_FLOPPY_CRITICAL_CALL) : ROM_CALL_CLOBBERS);                               \
+                      : "+d"(answer_) : : ROM_CALL_CLOBBERS);                                                             \
     answer_; })
 /* ...the drive's operand, as asm text: Getbpb's argument slot (`ROM_ARGUMENT(a6)`), checkmedia's D6 */
 #define STRINGIFIED(value) #value
@@ -622,12 +626,12 @@ static inline void place_the_record(void)
                       : ROM_CALL_CLOBBERS);                                                                               \
     answer_; })
 
-/* `$fc13f2..$fc1400`, `$fc1490..$fc149e`: the ROM's bounce ($fc0c0c, kept: R-UD-12) of 512 bytes `from` -> `to` (asm
- * text), `to` laid where SP stands. */
+/* `$fc13f2..$fc1400`, `$fc1490..$fc149e`: the bounce (ours, `floppy_bounce`) of 512 bytes `from` -> `to` (asm text), `to`
+ * laid where SP stands. */
 #define BOUNCE(from, to) __asm__ volatile ("move.l " to ",(%%sp)\n\t"                                                    \
                                            "move.l " from ",-(%%sp)\n\t"                                                  \
-                                           "jsr (%c0).l\n\t"                                                              \
-                                           "addq.l #4,%%sp" : : "i"(ROM_FLOPPY_BOUNCE) : "d0", ROM_CALL_CLOBBERS)
+                                           "jsr (floppy_bounce).l\n\t"                                                        \
+                                           "addq.l #4,%%sp" : : : "d0", ROM_CALL_CLOBBERS)
 #define THE_BUFFER AT_A6(FLOPRW_BUFFER)
 #define THE_TRANSFER AT_A6(FLOPRW_TRANSFER_SLOT)
 #define THE_BOUNCE_BUFFER "#" AS_ASM_TEXT(BOOT_DISK_BUFFER)
@@ -652,11 +656,10 @@ static inline int32_t critical_answer_of_the_error(void)
     __asm__ volatile ("move.w %c2(%%a6),(%%sp)\n\t"
                       "move.l %1,%0\n\t"
                       "move.w %0,-(%%sp)\n\t"
-                      "jsr (%c3).l\n\t"
+                      "jsr (floppy_critical_call).l\n\t"
                       "addq.l #2,%%sp\n\t"
                       "move.l %0,%1"
-                      : "=d"(answer), "+d"(floprw_answer) : "i"(FLOPRW_DRIVE), "i"(ROM_FLOPPY_CRITICAL_CALL)
-                      : ROM_CALL_CLOBBERS);
+                      : "=d"(answer), "+d"(floprw_answer) : "i"(FLOPRW_DRIVE) : ROM_CALL_CLOBBERS);
     return answer;
 }
 
@@ -851,6 +854,46 @@ ONE_EXIT uint32_t floppy_rwabs(void)
     else
         answer = floprw_of_the_transfer();
     return leave_rwabs(answer);
+}
+
+/* ==== BX1c (R-BX1c-1): THE THREE BIOS-REGION ROUTINES ONLY THE FLOPPY DRIVER CALLS — ours, by name =====================
+ * Every caller the ROM has of them lies in the floppy driver's own text, which ours replaces whole, so no jump is laid at
+ * their entries: each is its ROM routine's instructions, the ROM's text in the harness's NEVER_RUN. LINKED LAST, past every
+ * routine above, so no address of the driver moved; priced inside the floppy rows' whole call (R-BX1c-4), outside the
+ * upper driver's own column. */
+
+/* $fc0c2e — the hdv_init thunk: `hdv_init`'s routine entered by the ROM's own push-and-return. */
+void floppy_hdv_init_thunk(void)
+{
+    __asm__ volatile ("move.l (%c0).l,-(%%sp)" : : "i"(SYSVAR_HDV_INIT) : "memory");
+}
+
+/* $fc0c0c — the bounce: 512 bytes from the first argument to the second, eight `move.b`s a pass, as the ROM's (C would
+ * neither unroll it so nor keep A1 the caller's scratch). */
+void floppy_bounce(void)
+{
+    __asm__ volatile ("movea.l 4(%%sp),%%a0\n\t"
+                      "movea.l 8(%%sp),%%a1\n\t"
+                      "move.w #%c0,%%d0\n"
+                      "1:\n\t"
+                      ".rept %c1\n\t"
+                      "move.b (%%a0)+,(%%a1)+\n\t"
+                      ".endr\n\t"
+                      "dbf %%d0,1b"
+                      : : "i"(FLOPPY_BOUNCE_PASSES - 1), "i"(FLOPPY_BOUNCE_UNROLLED) : "d0", "a0", "a1", "memory");
+}
+
+/* $fc07e8 — the critical-error call: `etv_critic`'s routine pushed, then the ROM's FALL-IN to the handler's default
+ * ($fc07ee, `moveq #-1,d0 / rts`: unported until BIND, R-BX1-4) a TAIL JUMP — R-BX1c-3: +6 bytes in the aim, its cycles
+ * netted from the routine's own until BIND, read off the profile at `floppy_critical_tail`. */
+void floppy_critical_call(void)
+{
+    __asm__ volatile ("move.l (%c0).l,-(%%sp)\n\t"
+                      ".globl floppy_critical_tail\n"
+                      "floppy_critical_tail:\n\t"
+                      "jmp (%c1).l"
+                      : : "i"(SYSVAR_ETV_CRITIC), "i"(ROM_ETV_CRITIC_DEFAULT) : "memory");
+    __builtin_unreachable();
 }
 
 #endif /* RECREATE_HOST_DIFFERENTIAL */

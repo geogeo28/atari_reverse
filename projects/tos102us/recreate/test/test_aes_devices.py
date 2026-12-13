@@ -1000,10 +1000,11 @@ JSR_ABSOLUTE_LONG = 0x4eb9
 
 
 def _after_our_swap_s_critical_call():
-    """The address after the `jsr ROM_FLOPPY_CRITICAL_CALL.l` of OUR one-drive swap (`floppy_single_drive_alert`, our
-    Floprd's entry glue), read off the product: where crit_err returns to when OUR SWAP calls it."""
+    """The address after the `jsr` of OUR critical-error call (`floppy_critical_call`, ours since BX1c) in OUR one-drive swap
+    (`floppy_single_drive_alert`, our Floprd's entry glue), read off the product: where crit_err returns to when OUR SWAP
+    calls it."""
     product = boot_floppy.product()
-    call = struct.pack(">HI", JSR_ABSOLUTE_LONG, FLOPPY["ROM_FLOPPY_CRITICAL_CALL"])
+    call = struct.pack(">HI", JSR_ABSOLUTE_LONG, product.symbols[boot_floppy.HELPERS[boot_floppy.CRITICAL_CALL]])
     at = product.code.index(call, product.symbols["floppy_single_drive_alert"] - product.base)
     return product.base + at + len(call)
 
