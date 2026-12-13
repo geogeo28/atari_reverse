@@ -555,12 +555,15 @@ test guarded gates: $(BOOTFLOPPY_BIN)
 # form (R-UD-14), `src/bios/bx/`, LAID over a copy of the image's ROM window at `BX_LAID_AT` (`include/bios/bx.h`, the one
 # spelling) and LINKED THERE by this rule alone; the jump at each ported ROM entry is laid by the harness (`test/bx.py`).
 # Its sources lie one directory below kit.mk's sweeps (no host twin, R-BX1-6). ITS FLAGS: the form's guard — no spill, the C
-# never moves SP (`-Wframe-larger-than=0`) — and no null page (`late.c`'s reason); each port's fixed registers are its own.
+# never moves SP (`-Wframe-larger-than=0`) — and no null page (`late.c`'s reason); each port's fixed registers are its own:
+# BX1b's three (Bconin AUX: / PRT:, `$fc21c2`) leave D1-D7 / A1-A6 as the ROM's callees and own instructions leave them, so
+# all of those are fixed — GCC has D0 and A0, the ROM's own scratch pair (`bx.c`).
 BX_DIR       := build/bx
 BX_ELF       := $(BX_DIR)/bx.elf
 BX_BIN       := $(BX_DIR)/bx.bin
 BX_SRC       := src/bios/bx/bx.c
-BX_CFLAGS    := $(BENCH_CFLAGS) -Wframe-larger-than=0 --param=min-pagesize=0
+BX_CFLAGS    := $(BENCH_CFLAGS) -Wframe-larger-than=0 --param=min-pagesize=0 \
+                $(foreach register,d1 d2 d3 d4 d5 d6 d7 a1 a2 a3 a4 a5 a6,-ffixed-$(register))
 BX_LAID_AT   := $(call laid_at,BX_LAID_AT,include/bios/bx.h)
 ifeq ($(BX_LAID_AT),)
 $(error include/bios/bx.h defines no BX_LAID_AT — the BX product's link address is read from there and nowhere else)

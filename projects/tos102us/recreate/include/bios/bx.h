@@ -37,4 +37,24 @@
 #define BX_LAID_AT     0xfcdc00   /* the product's first byte: the floppy's FLOPPY_LAID_LIMIT, the VDI's text past it */
 #define BX_LAID_LIMIT  0xfcf800   /* ...7 KB of it, cutting the blitter TextBlt body ($fcee66): R-BX1a-1 */
 
+/* ---- BX1b: the ports' ROM entries (each a 6-byte `jmp` laid there, R-P4-2) and the ROM text ours calls by address -------- */
+#define BX_ROM_XCONIN_PRT          0xfc2104   /* Bconin(PRT:): the mixer, the strobe, BUSY waited out, port B read */
+#define BX_ROM_XCONIN_RS232        0xfc2150   /* Bconin(AUX:): the input ring read, then its flow-control tail */
+#define BX_ROM_RS232_PRIME_IF_IDLE 0xfc21c2   /* the transmitter primed when TSR says empty (also Bconout(AUX:)'s fall-in) */
+#define BX_ROM_GIACCESS_BODY       0xfc2eac   /* Giaccess below its argument fetch: D0 the value, D1 the register */
+#define BX_ROM_PRINTER_STROBE_HIGH 0xfc20f8   /* `moveq #32,d2 / bra.w Ongibit's body` */
+#define BX_ROM_PRINTER_STROBE_LOW  0xfc20fe   /* `moveq #-33,d2 / bra.w Offgibit's body` */
+#define BX_ROM_RS232_RING_GET      0xfc2892   /* the byte at the ring A0 names: D0 (zero-extended), D1 the new head, A1 */
+#define BX_ROM_RS232_RTS_CLEAR     0xfc28ae   /* port A bit 3 cleared under IPL 7 (`rs232_rts_clear`) */
+#define BX_ROM_RS232_PRIME         0xfc2836   /* `rs232_prime_transmitter`: the pending XON/XOFF, else a ring byte */
+
+/* The RS232 input record's own fields past the ring's (`IOREC_RS232` + these: the ROM's `n(a0)` displacements). */
+#define BX_IOREC_LOW_WATER         10         /* word: the fill at or under which a held-off far end is resumed */
+#define BX_IOREC_LOCAL_STOPPED     30         /* byte: WE held the far end off */
+#define BX_IOREC_FLOW_MODE         32         /* byte: 0 none, bit 0 XON/XOFF, else RTS/CTS */
+#define BX_IOREC_PENDING           33         /* byte: the XON/XOFF to send ahead of the ring */
+#define BX_FLOW_XON_XOFF_BIT       0
+#define BX_MFP_TSR_OFFSET          0x2c       /* TSR off the MFP's base `$fffa01` (`44(a2)`) */
+#define BX_PSG_MIXER_PORT_B_INPUT  0x7f       /* `andi.b #$7f,d0`: mixer bit 7 clear, port B an input */
+
 #endif /* TOS102US_BIOS_BX_H */

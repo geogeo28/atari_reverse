@@ -2405,23 +2405,37 @@ checkmedia's Floprd timeout $44, equal on both shores). The chain's gem_entry se
 floprw's return into Rwabs and Floprd's return into floprw (`boot_chain.UPPER_DRIVER_S_DEAD_FRAMES`). The −16 verify
 failure stays unpinned by name (R-UD-13).
 
-### THE BX PRODUCT AND ITS ROW KIND — the rest of the BIOS / XBIOS, ported at ROM entries (`src/bios/bx/`, `test/bx.py`, boot BX1a)
+### THE BX PRODUCT AND ITS ROW KIND — the rest of the BIOS / XBIOS, ported at ROM entries (`src/bios/bx/`, `test/bx.py`, boot BX1a, BX1b)
 
 The rest of the BIOS / XBIOS (phase BX, rulings R-BX-1..15, R-BX1-1..6) is ported in the ROM-entry form (R-UD-14), each
 routine a C function that IS its ROM entry, reached through a 6-byte `jmp` laid there (R-P4-2). `src/bios/bx/` is linked
 by its own rule into `build/bx/` at `BX_LAID_AT` (`include/bios/bx.h`): the span `[$fcdc00, $fcf800)`, 7 KB of the VDI's /
 Line-A's text past the floppy's span. That text IS run by every VDI text call and Line-A TextBlt, so the span is safe by a
 RULE (R-BX1a-1): the product is laid ONLY on runs that never execute the ROM's VDI / Line-A text — `bx.run` refuses a laid
-run that spends a cycle in `[LINEA_ROM_DISPATCH $fc9f0c, VDI_OPCODE_TABLE $fd372c)`, by name. BX1a lays it EMPTY.
+run that spends a cycle in `[LINEA_ROM_DISPATCH $fc9f0c, VDI_OPCODE_TABLE $fd372c)`, by name. BX1a laid it empty; BX1b
+ports Bconin PRT: `$fc2104`, Bconin AUX: `$fc2150` and rs232_prime_if_idle `$fc21c2` (`bx.PORTED`).
 
 The row kind (R-BX1-6): a BIOS / XBIOS call on BOTH shores as image runs (no host twin) — a Tier 1 case's machine entered
 at its ROM entry (Bconin, for BX1's AUX: / PRT: calls), the ROM's run to the return and ours with the product laid,
 compared under the floppy's rules (`boot_floppy.slice_differences`: the stop, every register, the megabyte and the
 stores outside the driver's dead frames `bx.CALL_FRAMES`, every ledger); Tier 3 prices each shore on its own cycles
 (`bx.priced`, `tier3.bx_call_on`: ours the product's body and jumps, the ROM's the text its ports replace).
+Every row enters at SR $2300, the TRAP caller's level (`bx.CALLER_SR`, R-BX1b-5), so an IPL bracket's restore shows on
+the held surfaces.
+
+How a port is written and judged (BX1b):
+- **Fixed registers.** BX_CFLAGS passes `-ffixed-{d1..d7,a1..a6}`, so GCC allocates only D0 / A0 (the ROM's scratch
+  pair) and NEVER touches the fixed ones: whatever the ROM's callees leave there (ring_get's D1 / A1, the strobe's D2,
+  the RTS clear's D1 / A1) passes through to the call's return untouched, as the ROM's. `-Wframe-larger-than=0`
+  refuses a spill.
+- **Byte aim (R-BX1b-1).** The ROM's bytes + 2 per `bsr.w` / `bra.w` + 4 per `bsr.s` that reaches out-of-range ROM text
+  (it becomes `jsr` / `jmp` abs.l), derived from the ROM and pinned per site (`test_bx.WIDENED`); ceiling 1.10x.
+- **Verdict `jump` (R-BX1b-3).** A BX row is judged net of our cycles in the jump laid at its ROM entry, measured off
+  the profile (`bx.Shore.jump`); tier3 prints the jump line (ours with and without it, the whole call) under each BX
+  row. Until BIND removes the jumps.
 
 ```
-make bx                # build/bx/bx.{elf,bin} — the body at BX_LAID_AT ($fcdc00); empty at BX1a
+make bx                # build/bx/bx.{elf,bin} — the body at BX_LAID_AT ($fcdc00)
 ```
 
 ## Writing a case
@@ -5247,7 +5261,7 @@ recreate/
 │                       and their primitives in C, target only, its
 │                       own rule into `build/bootfloppy/` at FLOPPY_LAID_AT;
 │                       `src/bios/bx/` with `include/bios/bx.h`: the BX product (the rest of the BIOS /
-│                       XBIOS at ROM entries, boot BX1a: empty), target only, its own rule into `build/bx/`
+│                       XBIOS at ROM entries, boot BX1b: three ports), target only, its own rule into `build/bx/`
 │                       at BX_LAID_AT — laid only on runs that never execute the ROM's VDI / Line-A text)
 ├── atari/              what SHIPS: target.mk (the flags and include paths EVERY 68000 build uses),
 │                       shim_include/ (the target halves of the kit's off-target headers), the

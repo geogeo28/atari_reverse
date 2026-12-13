@@ -109,6 +109,7 @@ import test_desk_util                                      # noqa: E402  (unit M
 # ---- end of slice F4's ----
 import test_boot_snapshot                                 # noqa: E402
 # ---- boot BX1a: the BX row kind's relay (its Tier 3 row priced here, where the registry is imported at collection) ----
+import boot_floppy                                          # noqa: E402
 import bx                                                  # noqa: E402
 import test_bx                                             # noqa: E402
 
@@ -4081,11 +4082,17 @@ NOP, NOP_CYCLES = bytes.fromhex("4e71"), 4      # `nop`: one instruction, 4 cycl
 RELAY_WITH_A_NOP = test_bx.RELAY_CODE[:-len(NOP)] + NOP + test_bx.RELAY_CODE[-len(NOP):]
 
 
-def test_the_table_prices_a_bx_row_each_shore_its_own_in_its_own_column_and_has_none_at_bx1a(monkeypatch):
-    """R-BX1-6's pricing in the table, before any port: no row at BX1a (nothing ported, no new verdict); and a row of the
-    kind — the relay, a `nop` in it, registered as the case's port — is measured by `tier3.measure` at `bx.priced`'s costs,
-    EACH IN ITS OWN COLUMN (review RBX1a's RQ-3): ours one instruction and `NOP_CYCLES` over the ROM's, the original first."""
-    assert not [row for row in tier3.ROWS if tier3.is_a_bx_call(row)]
+def test_the_table_prices_a_bx_row_each_shore_its_own_in_its_own_column_and_one_for_each_priced_call(monkeypatch):
+    """R-BX1-6's pricing in the table: a row for each call `bx` prices (BX1b: all nine), at its port's entry under its port's
+    symbol; and a row of the kind — the relay, a `nop` in it, registered as the case's port — is measured by `tier3.measure`
+    at `bx.priced`'s costs, EACH IN ITS OWN COLUMN (review RBX1a's RQ-3): ours one instruction and `NOP_CYCLES` over the
+    ROM's, the original first. THE JUMP THE VERDICT NETS IS `bx.priced`'s and the whole call the two slices' (review
+    RBX1b's RQ-1), on a real row and on the relay's: a jump measured past `priced`'s would hide our cost under `jump`."""
+    rows = {row.registered: row for row in tier3.ROWS if tier3.is_a_bx_call(row)}
+    assert tuple(rows) == bx.priced_calls() == tuple(bx.CALLS)
+    assert all((row.entry, row.symbol) == (bx.port_of(bx.CALLS[name]), bx.PORTED[bx.port_of(bx.CALLS[name])].symbol)
+               for name, row in rows.items())
+    _assert_the_jump_and_the_whole_call_are_priced_s(rows[bx.AUX_NO_FLOW], bx.AUX_NO_FLOW)
     monkeypatch.setattr(bx, "PORTED", test_bx.RELAY_PORTED)
     monkeypatch.setattr(bx, "product", lambda: test_bx.relay(RELAY_WITH_A_NOP))
     assert bx.priced_calls() == tuple(name for name, call in bx.CALLS.items() if call.driver == test_bx.AUX)
@@ -4096,3 +4103,26 @@ def test_the_table_prices_a_bx_row_each_shore_its_own_in_its_own_column_and_has_
     assert (original_insns, original_own) == (priced.the_rom_s.instructions, priced.own[1])
     assert (recreate_insns, recreate_own) == (original_insns + 1, original_own + NOP_CYCLES)
     assert measured.boot_rest == priced.rest
+    _assert_the_jump_and_the_whole_call_are_priced_s(row, bx.AUX_NO_FLOW)
+
+
+def _assert_the_jump_and_the_whole_call_are_priced_s(row, name):
+    priced, measured = bx.priced(name), tier3.measure(row, RomBench())
+    assert measured.bx_jump == priced.jump == boot_floppy.JMP_CYCLES
+    assert measured.bx_whole == (priced.ours.cycles, priced.the_rom_s.cycles)
+
+
+# ---- R-BX1b-3: A BX ROW'S VERDICT NET OF THE JUMP LAID AT ITS ROM ENTRY ----------------------------------------------------------
+BX_ROM_OWN = 100                        # a row's ROM own cycles: the bar's edge then falls on a whole cycle
+
+
+@pytest.mark.parametrize("over_the_edge, expected", ((0, "jump"), (1, "OVER")))
+def test_a_bx_row_over_the_bar_is_jump_exactly_net_of_its_measured_jump_and_over_one_cycle_past(over_the_edge, expected):
+    """The verdict nets EXACTLY the measured jump off our side (`bx_jump`, `bx.priced`'s, off the profile): ours at the bar
+    plus the jump is `jump`, one cycle more is OVER — a net of more than the jump would call that cycle `jump` too."""
+    jump = bx.priced(bx.AUX_NO_FLOW).jump
+    row = tier3._bx_call_row(bx.AUX_NO_FLOW)
+    ours = round(BX_ROM_OWN * tier3.TIER3_FUNCTION_BAR) + jump + over_the_edge
+    measured = tier3.Measurement((1, BX_ROM_OWN), (1, ours), (0, 0))
+    measured.bx_jump = jump
+    assert tier3.verdict(row, measured, None, None) == expected

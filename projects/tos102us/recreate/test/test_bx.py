@@ -1,18 +1,22 @@
-"""THE BX PRODUCT AND ITS ROW KIND (boot BX1a; rulings R-BX1-5, R-BX1-6, R-BX1a-1, the user 2026-12-11) — before any port.
+"""THE BX PRODUCT, ITS ROW KIND AND ITS PORTS (boot BX1a, BX1b; rulings R-BX1-5, R-BX1-6, R-BX1a-1, R-BX1b-1, R-BX1b-2).
 
-THE PRODUCT (`include/bios/bx.h`, `make bx`): linked at `BX_LAID_AT`, EMPTY, over a span of the VDI's / Line-A's text past
+THE PRODUCT (`include/bios/bx.h`, `make bx`): linked at `BX_LAID_AT` over a span of the VDI's / Line-A's text past
 the floppy driver's, in the ROM's `$fc` page. That text IS run — by every VDI text call and Line-A TextBlt — so the span is
 safe by a RULE (R-BX1a-1): the product is laid only on runs that never execute the ROM's VDI / Line-A text (`bx.run`
 refuses one that does, by name). What is held beside it: every ROM reference into the span, absolute or PC-relative, is
-the VDI's or the Line-A's own (pinned exactly, its one false positive named); and each Bconin call — every run that lays
-the product at BX1a — is the ROM's own run with the WHOLE span filled with `illegal` and without it, on every surface.
+the VDI's or the Line-A's own (pinned exactly, its one false positive named); and each call — every run that lays the
+product — is the ROM's own run with the WHOLE span filled with `illegal` and without it, on every surface.
 
-THE ROW KIND (`bx.py`): a Tier 1 case's machine at Bconin, both shores image runs. Its POSITIVE: the product laid, each call is
-the ROM's on every surface — and a laid RELAY of the no-flow path (test-only bytes, below) is too, priced each shore its own.
+THE PORTS (BX1b, `src/bios/bx/bx.c`): Bconin(PRT:), Bconin(AUX:) and `$fc21c2`, each its byte aim (R-BX1b-1: the ROM's bytes
+and the widening of each call out of `bsr`'s reach, derived from the ROM's text and pinned) within 1.10.
+
+THE ROW KIND (`bx.py`): a Tier 1 case's machine at Bconin (and Bconout(AUX:), R-BX1b-2), both shores image runs. Its POSITIVE:
+the product laid, each call is the ROM's on every surface — and a laid RELAY of the no-flow path (test-only bytes, below) is too, priced each shore its own.
 Its NEGATIVES: the relay with D0 one off is named on the registers alone; a laid jump whose body falls back into the ROM's
 own driver text is refused by name off the run's profile (the false green R-P4-2's guard exists for); each held surface
 changed alone is named, the dead frames' mask is pinned and a byte under it is named. Its Tier 3 row: `test_tier3.py`.
 """
+import re
 import struct
 
 import pytest
@@ -24,15 +28,17 @@ import boot_display
 import boot_floppy
 import boot_hwinit
 import bx
+import rom_data
+import transcription
 import vdi
 
 DEVICE_DRIVERS = bx.DEVICE_DRIVERS
 AUX, PRT = DEVICE_DRIVERS[bx.DEVICE_RS232], DEVICE_DRIVERS[bx.DEVICE_PRINTER]
 ILLEGAL = 0x4afc                        # `illegal`: a step into the filled span traps, a read of it reads this
 RTS, BRA_W = 0x4e75, 0x6000
-# The ROM's two driver texts a port would replace: AUX: to its `rts` (`$fc2198`), PRT: to its tail `bra.w Giaccess`.
-AUX_TEXT = (AUX, 0xfc219a)
-PRT_TEXT = (PRT, 0xfc2124)
+# The ROM's two driver texts the ports replace: AUX: to its `rts` (`$fc2198`), PRT: to its tail `bra.w Giaccess`.
+AUX_TEXT, PRT_TEXT = bx.PORTED[AUX].rom_text, bx.PORTED[PRT].rom_text
+PRIME = bx.PRIME_IF_IDLE
 PHASE_NEEDS = 5 * 1024                  # the phase's ~5 KB (R-BX1-5: "sized for the whole BX phase")
 XON = addrs.CON_DC1                     # XON is DC1, ^Q: the ROM's `move.b #$11,33(a0)` ($fc218e)
 PSG_PORT_A_RTS = boot_hwinit.CONSTANTS["PSG_PORT_A_RTS"]
@@ -55,7 +61,8 @@ PC_RELATIVE_D16 = (0x4eba, 0x4efa, 0x487a)                   # jsr / jmp / pea (
 LEA_PC_MASK, LEA_PC = 0xf1ff, 0x41fa                          # lea (d16,pc),An
 # Each call's deepest store under its entry SP, on BOTH shores (the floppy's per-row pin): no-flow and the other two AUX:
 # arms stop at ring_get's frame, the idle XON goes on into the transmitter's prime, PRT: through Giaccess.
-DEPTHS = {bx.AUX_NO_FLOW: 0x8, bx.AUX_XON: 0xc, bx.AUX_XON_BUSY: 0x8, bx.AUX_RTS: 0x8, bx.PRT_BUSY: 0x28}
+DEPTHS = {bx.AUX_NO_FLOW: 0x8, bx.AUX_XON: 0xc, bx.AUX_XON_BUSY: 0x8, bx.AUX_RTS: 0x8, bx.PRT_BUSY: 0x28, bx.AUX_OUT: 0xe,
+          bx.AUX_WRAPPED: 0x8, bx.AUX_AT_THE_MARK: 0xc, bx.AUX_NOT_HELD_OFF: 0x8}
 AUX_FLOW_TAIL = (0xfc2162, 0xfc2196)    # AUX:'s flow tail, past `tst.b 32(a0) / beq` ($fc215c): mode 0 never enters it
 
 
@@ -73,10 +80,55 @@ def test_the_span_lies_past_the_floppy_s_in_the_rom_s_fc_page_and_is_sized_for_t
     assert bx.SPAN[1] - bx.SPAN[0] >= PHASE_NEEDS
 
 
-def test_the_product_is_linked_at_its_laid_address_and_empty_at_bx1a():
+def test_the_product_is_linked_at_its_laid_address_and_holds_the_three_ports():
+    """BX1b: each port's symbol in the product, its ROM text the entry to the next routine's; every call priced."""
     product = bx.product()
-    assert product.base == bx.SPAN[0] and product.code == b""
-    assert bx.PORTED == {} and bx.priced_calls() == ()
+    assert product.base == bx.SPAN[0]
+    assert set(bx.PORTED) == {PRT, AUX, PRIME} and all(port.symbol in product.symbols for port in bx.PORTED.values())
+    assert (bx.PORTED[PRIME].rom_text[1] - PRIME) == PRIME_TEXT_BYTES and bx.priced_calls() == tuple(bx.CALLS)
+
+
+# ---- R-BX1b-1: EACH PORT'S BYTE AIM — the ROM's bytes, plus the widening of each call out of `bsr`'s reach --------------------
+# The widening, DERIVED from the ROM's text (`rom_data.instructions`, objdump): each `bsr` / `bra` whose target is ROM text
+# outside every port (a ROM routine, out of reach of a `bsr` from the product: R-BX1b-1) becomes `jsr` / `jmp` abs.l — +2 B
+# from `.w`, +4 B from `.s`; one into another port stays in the product, by name. Pinned site by site, so the aim cannot drift.
+WIDENED = {
+    PRT: {0xfc2106: 2, 0xfc2110: 2, 0xfc2114: 4, 0xfc2116: 4, 0xfc211c: 4, 0xfc2120: 2},     # Giaccess x2, strobe, BUSY, ...
+    AUX: {0xfc2156: 2, 0xfc2188: 2},                                                         # ring_get, the RTS clear
+    PRIME: {0xfc21d4: 2},                                                                    # the transmitter's prime
+}
+AIMS = {PRT: 50, AUX: 78, PRIME: 28}
+PRIME_TEXT_BYTES = 26
+BAR = 1.10                              # R-BX-10's ceiling over the aim
+OURS_BYTES = {PRT: 50, AUX: 76, PRIME: 28}      # the product's, at -O2 (BX_CFLAGS)
+_WIDENING = {"w": 2, "s": 4}
+_BSR_OR_BRA = re.compile(r"b(?:sr|ra)([sw]) 0x([0-9a-f]+)$")
+# A `(d16,pc)` operand (`jsr` / `jmp` / `lea` / `pea` / any other) into ROM text would widen too (+2 B to abs.l), which
+# R-BX1b-1 does not count: no ported text holds one, and a port that does is refused here (review RBX1b's NIT) — a ruling.
+_PC_RELATIVE_OPERAND = re.compile(r"%pc@\(")
+
+
+def _widened(entry):
+    lo, hi = bx.PORTED[entry].rom_text
+    found = {}
+    for site, text in rom_data.instructions(lo, hi):
+        branch = _BSR_OR_BRA.match(text or "")
+        target = int(branch.group(2), 16) if branch else None
+        assert branch or not re.match(r"b[a-z]+[sw] 0x", text or "") or lo <= int(text.split("0x")[1], 16) < hi, (
+            f"{site:#x} {text}: a conditional branch out of the port's text — no `jsr` / `jmp` widens it")
+        assert not _PC_RELATIVE_OPERAND.search(text or ""), f"{site:#x} {text}: a (d16,pc) operand R-BX1b-1's aim does not count"
+        if branch and not any(port_lo <= target < port_hi for port_lo, port_hi in (p.rom_text for p in bx.PORTED.values())):
+            found[site] = _WIDENING[branch.group(1)]
+    return found
+
+
+@pytest.mark.parametrize("entry", (PRT, AUX, PRIME))
+def test_each_port_s_byte_aim_is_its_rom_bytes_and_its_widening_and_ours_is_within_the_bar(entry):
+    lo, hi = bx.PORTED[entry].rom_text
+    assert _widened(entry) == WIDENED[entry]
+    assert hi - lo + sum(WIDENED[entry].values()) == AIMS[entry]
+    sizes = {symbol.name: symbol.size for symbol in transcription.symbol_table(bx.PRODUCT_DIRECTORY / "bx.elf")}
+    assert sizes[bx.PORTED[entry].symbol] == OURS_BYTES[entry] <= int(BAR * AIMS[entry])
 
 
 def test_every_absolute_reference_into_the_span_is_the_vdi_s_or_the_line_a_s():
@@ -179,10 +231,12 @@ def test_a_run_that_steps_into_the_filled_span_is_not_the_same_run():
 
 
 # ---- THE CALLS' MACHINES -------------------------------------------------------------------------------------------------------
-def test_the_device_table_reaches_the_two_drivers_and_their_texts_end_where_named():
+def test_the_device_tables_reach_the_three_drivers_and_the_ports_texts_end_where_named():
     assert (AUX, PRT) == (0xfc2150, 0xfc2104)
     assert _rom_word(AUX_TEXT[1] - boot.WORD_BYTES) == RTS and _rom_word(PRT_TEXT[1] - boot.LONG_BYTES) == BRA_W
-    assert {call.driver for call in bx.CALLS.values()} == {AUX, PRT}
+    assert _rom_word(bx.PORTED[PRIME].rom_text[1] - boot.WORD_BYTES) == RTS
+    assert bx.bcon.table_entries(addrs.XCONOUT_TABLE)[bx.DEVICE_RS232] == addrs.XCONOUT_RS232
+    assert {call.driver for call in bx.CALLS.values()} == {AUX, PRT, addrs.XCONOUT_RS232}
 
 
 def test_each_call_returns_its_byte_down_its_own_arm():
@@ -202,6 +256,24 @@ def test_each_call_returns_its_byte_down_its_own_arm():
                                                bx.PSG_PORT_A_ON_ENTRY & ~PSG_PORT_A_RTS & 0xff)
     assert runs[bx.PRT_BUSY].hardware_reads == ((addrs.MFP_GPIP, bx.GPIP_BUSY),)
     assert runs[bx.PRT_BUSY].psg_events[-1] == (emu.os_map.OS_PSG_EVENT_READ, addrs.PSG_PORT_B, bx.A_BYTE)
+    assert runs[bx.AUX_OUT].hardware_writes == ((addrs.MFP_UDR, 1, bx.A_BYTE),)
+    # R-BX1b-4's three boundaries: over the mark past the wrap and never held off, nothing sent and the flag as staged; at
+    # the mark exactly, the XON sent and the flag cleared.
+    held_off = {name: runs[name].machine.ram[bx.RS232_LOCAL_STOPPED] for name in bx.CALLS}
+    assert runs[bx.AUX_WRAPPED].hardware_writes == runs[bx.AUX_NOT_HELD_OFF].hardware_writes == ()
+    assert (held_off[bx.AUX_WRAPPED], held_off[bx.AUX_NOT_HELD_OFF], held_off[bx.AUX_AT_THE_MARK]) == (0xff, 0, 0)
+    assert runs[bx.AUX_AT_THE_MARK].hardware_writes == ((addrs.MFP_UDR, 1, XON),)
+
+
+def test_bconout_aux_s_driver_falls_into_our_prime_on_our_shore_and_the_rom_s_on_its_own():
+    """R-BX1b-2: the ROM's Bconout(AUX:) text runs on BOTH shores to its fall-in at `$fc21c2` — on ours into our jump there
+    and our body, on the ROM's into its own prime."""
+    rom_driver = (addrs.XCONOUT_RS232, PRIME)
+    bx.run(bx.AUX_OUT)
+    the_rom_s = (emu.prof_cycles(*rom_driver), emu.prof_cycles(*bx.PORTED[PRIME].rom_text))
+    bx.ours(bx.AUX_OUT)
+    ours = (emu.prof_cycles(*rom_driver), emu.prof_cycles(PRIME, PRIME + bx.STUB_BYTES))
+    assert the_rom_s[0] == ours[0] > 0 and the_rom_s[1] > 0 and ours[1] == boot_floppy.JMP_CYCLES
 
 
 def _deepest(done):
@@ -256,6 +328,13 @@ def test_each_ledger_changed_alone_is_named(name, ledger):
     rom, mine = bx.the_rom_s(name), bx.ours(name)
     shorter = mine._replace(slice=mine.slice._replace(**{ledger: getattr(mine.slice, ledger)[:-1]}))
     assert bx.differences(name, rom, shorter) == [f"{ledger}: the ROM's and ours differ"]
+
+
+@pytest.mark.parametrize("name", bx.CALLS)
+def test_each_call_s_jump_is_one_laid_jump_off_the_profile(name):
+    """R-BX1b-3's netted cycles, MEASURED: each call enters exactly one laid jump (its driver's, or prime's from Bconout's
+    fall-in; our AUX: calls our prime by name), so its jump cycles are one `jmp` abs.l's."""
+    assert bx.priced(name).jump == boot_floppy.JMP_CYCLES
 
 
 # ---- THE ROW KIND: BOTH SHORES -------------------------------------------------------------------------------------------------

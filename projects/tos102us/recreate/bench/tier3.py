@@ -1868,16 +1868,17 @@ def is_a_boot_floppy_call(row):
 # A BX CALL ON BOTH SHORES (boot BX1a; ruling R-BX1-6 "the new row kind"): a Tier 1 case's machine entered at the call's ROM
 # entry (Bconin), both shores IMAGE RUNS to its return — the ROM's own, and ours with the BX product laid (its body over the
 # VDI's text, a `jmp` at each ROM entry it ports, R-P4-2) — each priced on its own cycles, the jump included; every surface
-# held under the floppy's rules (`bx.differences`). A row for each call whose driver a port replaces (`bx.priced_calls`):
-# none at BX1a, which ports nothing.
+# held under the floppy's rules (`bx.differences`). A row for each call whose port is ported (`bx.priced_calls`), at that
+# port's entry (`bx.port_of`: the driver, or the port it falls into — Bconout(AUX:)'s `$fc21c2`, R-BX1b-2).
 BX_CALL_FUNCTION = "BIOS/XBIOS, the BX product (C)"
 BX_CALL_CASE = "A BX CALL ON BOTH SHORES (R-BX1-6): ${driver:x}, {name}"
 
 
 def _bx_call_row(name):
     call = bx.CALLS[name]
-    return Row(BX_CALL_FUNCTION, BX_CALL_CASE.format(driver=call.driver, name=name), call.driver,
-               bx.PORTED[call.driver].symbol, (), None, {}, None, None, RETURNS_NOTHING, False, call.driver, registered=name)
+    port = bx.port_of(call)
+    return Row(BX_CALL_FUNCTION, BX_CALL_CASE.format(driver=call.driver, name=name), port,
+               bx.PORTED[port].symbol, (), None, {}, None, None, RETURNS_NOTHING, False, port, registered=name)
 
 
 def is_a_bx_call(row):
@@ -4417,11 +4418,20 @@ def bx_call_on(name):
     its own (ours our jumps and body, the ROM's the text its ports replace); the dispatcher and the ROM's routines both run
     beside it (`boot_rest`)."""
     price = bx.priced(name)
-    OUR_RUN.append(OurRun(bx.PORTED[bx.CALLS[name].driver].symbol, _cycles_in(AES_OWN_SPANS), False, 0))
+    OUR_RUN.append(OurRun(bx.PORTED[bx.port_of(bx.CALLS[name])].symbol, _cycles_in(AES_OWN_SPANS), False, 0))
     ours, the_rom_s = price.own
     measured = Measurement((price.the_rom_s.instructions, the_rom_s), (price.ours.instructions, ours), (0, 0))
     measured.boot_rest = price.rest
+    measured.bx_jump = price.jump
+    measured.bx_whole = (price.ours.cycles, price.the_rom_s.cycles)
     return measured
+
+
+def ratio_net_of_the_jump(measured):
+    """R-BX1b-3: a BX call's own ratio with OUR cycles in the jumps laid at the ROM entries taken off our side alone — the
+    ROM-entry form's cost (R-P4-2) until BIND removes the jumps, as (T→G) takes the thunks off; measured off the run's
+    profile (`bx.priced`), never a typed count."""
+    return (measured.recreate_net - measured.bx_jump) / measured.original_net
 
 
 def upper_own_within_bar(measured):
@@ -4464,6 +4474,9 @@ BX_CALL_LINE = ("{indent}  a BIOS / XBIOS call on both shores as image runs (R-B
                 "ROM's entry and the BX product's body; the ROM's: the text the port replaces); the dispatcher and the ROM's "
                 "routines both run {rest} cycles, held equal, in neither column; held: every register, the megabyte and the "
                 "stores outside the call's own frames (`bx.CALL_FRAMES`), every ledger (`bx.differences`)")
+BX_JUMP_LINE = ("{indent}  the jump laid (R-BX1b-3): {jump} of our cycles; ours net of it {net} / ROM {rom} = {net_ratio:.2f} "
+                "(the verdict's); with it {ours} = {ratio:.2f}; the whole call ours {whole_ours} / ROM {whole_rom} = "
+                "{whole_ratio:.2f}")
 
 
 BOOT_LATE_SLICE_LINE = ("{indent}  a slice of the boot in C on its own cycles (the overlay's on ours, the ROM's slice and the five "
@@ -5691,7 +5704,9 @@ def verdict(row, measured, dispatch, measurement_of):
     of a routine that reaches the VDI by `trap #2`, at or under the bar on its OWN cycles against the AES's
     (mechanism (V)), whatever its whole run, and still at or under it with its glue counted back; under the bar only
     net of that glue, the row is `glue` as (T→G) labels it, pinned or not; over the bar on its own cycles, OVER unless
-    an entry accepts it or its routine's `.S` carries it (T). A row whose run arrives at a REBOUND entry is held on
+    an entry accepts it or its routine's `.S` carries it (T). "jump" — a BX call (R-BX1b-3) over the bar as measured and at
+    or under it NET OF OUR CYCLES IN THE JUMPS LAID AT THE ROM ENTRIES (`ratio_net_of_the_jump`); over it even net, OVER.
+    A row whose run arrives at a REBOUND entry is held on
     TWO counts — that own ratio, and its CALLER's own net of the rebound entries' calls (`caller_own_ratio`): over
     the bar on either, it is over the bar; under it on both only net of thunks — all of them on the first count, the
     caller's own on the second (`caller_glue_cycles`) — it is `glue`. "DRIFTED" — pinned, and no longer that number,
@@ -5721,6 +5736,8 @@ def verdict(row, measured, dispatch, measurement_of):
         if is_transcribed_c_row(row):
             return "transcribed" if ships_within_bar(row, measurement_of) else "OVER"
         return "OVER"
+    if is_a_bx_call(row) and measured.ratio > TIER3_FUNCTION_BAR:
+        return "jump" if ratio_net_of_the_jump(measured) <= TIER3_FUNCTION_BAR else "OVER"
     if not own_within_bar(row, measured):
         return "OVER"
     if measured.ratio <= TIER3_FUNCTION_BAR:
@@ -6008,6 +6025,9 @@ def table(bench, jobs=SERIAL):
         f"each such call entering the `.S` through generated glue (build/bench_shipped/).",
         f"`glue`: over the bar as shipped, and <= {TIER3_FUNCTION_BAR:.2f} NET of the cycles spent inside the "
         f"generated thunks themselves (T→G); every row over the bar as shipped prints that net ratio below it.",
+        f"`jump`: a BX call (R-BX1b-3) over the bar as measured, and <= {TIER3_FUNCTION_BAR:.2f} NET of our cycles in "
+        f"the jump laid at its ROM entry (R-P4-2's form, until BIND removes the jumps); the jump, ours with and without "
+        f"it and the whole call print below every BX row.",
         f"`net`: C that reaches the VDI by `trap #2`, its ratio its OWN cycles against the ROM's in the AES's text and "
         f"Line-F handler (V) — the OS both run from the same bytes in neither — <= {TIER3_FUNCTION_BAR:.2f}, and so "
         f"with its thunks' cycles counted back; the whole run's ratio prints below it. A (V) row <= "
@@ -6145,7 +6165,13 @@ def table(bench, jobs=SERIAL):
         elif is_a_boot_floppy_call(row):
             lines.append(BOOT_FLOPPY_CALL_LINE.format(indent=" " * (name_width + ADDRESS_WIDTH), rest=m.boot_rest))
         if is_a_bx_call(row):
-            lines.append(BX_CALL_LINE.format(indent=" " * (name_width + ADDRESS_WIDTH), rest=m.boot_rest))
+            indent = " " * (name_width + ADDRESS_WIDTH)
+            whole_ours, whole_rom = m.bx_whole
+            lines.append(BX_CALL_LINE.format(indent=indent, rest=m.boot_rest))
+            lines.append(BX_JUMP_LINE.format(indent=indent, jump=m.bx_jump, net=m.recreate_net - m.bx_jump,
+                                             rom=m.original_net, net_ratio=ratio_net_of_the_jump(m), ours=m.recreate_net,
+                                             ratio=m.ratio, whole_ours=whole_ours, whole_rom=whole_rom,
+                                             whole_ratio=whole_ours / whole_rom))
         if state in FAILED:
             failed.append((row, state))
     if CHECKPOINTS:
