@@ -2405,7 +2405,7 @@ checkmedia's Floprd timeout $44, equal on both shores). The chain's gem_entry se
 floprw's return into Rwabs and Floprd's return into floprw (`boot_chain.UPPER_DRIVER_S_DEAD_FRAMES`). The −16 verify
 failure stays unpinned by name (R-UD-13).
 
-### THE BX PRODUCT AND ITS ROW KIND — the rest of the BIOS / XBIOS, ported at ROM entries (`src/bios/bx/`, `test/bx.py`, boot BX1a, BX1b, BX2)
+### THE BX PRODUCT AND ITS ROW KIND — the rest of the BIOS / XBIOS, ported at ROM entries (`src/bios/bx/`, `test/bx.py`, boot BX1a, BX1b, BX2, BX3)
 
 **The driver's three BIOS-region helpers** (BX1c, R-BX1c-1..4, R-BX-13): the critical-error call `$fc07e8`, the odd
 buffer's bounce `$fc0c0c` and hdv_boot's thunk `$fc0c2e` are ported into the floppy product, linked LAST in `upper.c`
@@ -2448,6 +2448,16 @@ PC alone, so IN THE `faults` LEDGER ONLY a frame whose PC is exactly our touch +
 ports (R-BX-11: the ROM's its text of them), the who-ran check covers `bx.never_run`, and the span refusal runs on every
 laid leg. A BX2 row is entered at its port's own jump, so the oracle's entry charge lands in that jump: tier3 nets the
 jump less `bench.overhead[1]`.
+
+**The console re-init** (BX3, R-BX3-1..3): console_reinit `$fca914` and its cell setup `$fca9b8` (the cells' table carried),
+each with its jump. Its rows are entered at the ROM's CALLER — Setscreen `$fc0ab8` or setres `$fca6d4`, the ROM's on both
+shores — and priced under the port (`bx.Call.port`; no entry charge netted). A call that waits carries a Phase-8 schedule
+(`bx.Call.schedule`, threaded through `boot.run`, which makes the kit's bench vet itself: every boot segment ends at a door,
+where the kit skips it): Vsync's one vertical blank, a read trigger on `_frclock`. A call that traps leaves the ROM
+dispatcher's register save below the staged `savptr`: a second dead window (`bx.TRAP_SAVE_AREAS`), exact, the gap above it
+held. The rows stage a console in use (`bx.CONSOLE_IN_USE`, R-BX3-1), since the snapshot's fresh one already holds every
+value the re-init resets. The host cores' halts stay until BIND (R-BX3-2). A port's byte aim widens only the calls OUT of a
+`bsr.w`'s reach from the span (`test_bx._widened`).
 
 The row kind (R-BX1-6): a BIOS / XBIOS call on BOTH shores as image runs (no host twin) — a Tier 1 case's machine entered
 at its ROM entry (Bconin, for BX1's AUX: / PRT: calls), the ROM's run to the return and ours with the product laid,
@@ -5296,7 +5306,8 @@ recreate/
 │                       own rule into `build/bootfloppy/` at FLOPPY_LAID_AT;
 │                       `src/bios/bx/` with `include/bios/bx.h`: the BX product (the rest of the BIOS /
 │                       XBIOS at ROM entries, boot BX1b: three ports; BX2: five more, `probe.S` the ROM's
-│                       bytes, `include/xbios/blitmode.h` shared with the VDI), target only, its own rule into
+│                       bytes, `include/xbios/blitmode.h` shared with the VDI; BX3: console_reinit and
+│                       its cells), target only, its own rule into
 │                       `build/bx/` at BX_LAID_AT — laid on the BX rows, B5 and the chain; no laid run executes
 │                       a ROM byte inside its span)
 ├── atari/              what SHIPS: target.mk (the flags and include paths EVERY 68000 build uses),

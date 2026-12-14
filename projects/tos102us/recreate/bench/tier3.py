@@ -4482,7 +4482,8 @@ BOOT_FLOPPY_UPPER_CALL_LINE = ("{indent}  a call of the upper floppy driver at i
 BX_CALL_LINE = ("{indent}  a BIOS / XBIOS call on both shores as image runs (R-BX1-6), each its own (ours: the jump laid at the "
                 "ROM's entry and the BX product's body; the ROM's: the text the port replaces); the dispatcher and the ROM's "
                 "routines both run {rest} cycles, held equal, in neither column; held: every register, the megabyte and the "
-                "stores outside the call's own frames (`bx.CALL_FRAMES`), every ledger (`bx.differences`)")
+                "stores outside the call's own frames (`bx.CALL_FRAMES`; a trapping call's register save, `bx.TRAP_SAVE_AREAS`), every "
+                "ledger (`bx.differences`)")
 BX_JUMP_LINE = ("{indent}  the jump laid (R-BX1b-3): {jump} of our cycles; ours net of it {net} / ROM {rom} = {net_ratio:.2f} "
                 "(the verdict's); with it {ours} = {ratio:.2f}; the whole call ours {whole_ours} / ROM {whole_rom} = "
                 "{whole_ratio:.2f}")

@@ -303,14 +303,28 @@ def port_a_after(slice_, before):
     return before
 
 
-def run(machine, until, budget=SLICE_INSNS, io_seed=None, hw_seed=None, psg_seed=None, faults=(), laid=None, fdc=None):
+
+def _schedule_vetted(schedule):
+    """The kit's bench vet of a schedule (`emu._vet_bench_schedule`), both halves, as text or None: a store that never came
+    due, or one refused for leaving the image. The bench door runs it only on a run's last NON-door segment, and every
+    segment here ends at a door — so it is made here, on the shim's own counts (private kit API, as aes_event's `emu._LIB`)."""
+    if not schedule:
+        return None
+    refused = emu._LIB.osh_sched_refused()
+    return emu._sched_never_came_due_text(len(schedule)) or (refused and (
+        f"{refused} of its scheduled store(s) could not be made — the store leaves the {emu.loader.IMAGE_SIZE:#x}-byte image"))
+
+
+def run(machine, until, budget=SLICE_INSNS, io_seed=None, hw_seed=None, psg_seed=None, faults=(), laid=None, fdc=None,
+        schedule=None):
     """THE ROM'S CODE RUN FROM `machine` (from its PC, with its whole register file) TO ITS FIRST ARRIVAL AT ANY ADDRESS
     OF `until` — a `Slice`, or REFUSED BY NAME (the module's docstring). `io_seed`, `hw_seed`, `psg_seed`: what the case
     declares the hardware held (the kit's own declarations, refused by the kit where read and undeclared); `faults`:
     the `bus_error.Fault`s the case declares. `laid`: an `Overlay` (`overlaid`), or several (`overlays`) — our code over a copy of the ROM
     window for this run; such a run is PROFILED, refused by name if it executed the ROM's own head, and leaves its
     profile for the caller to read (`emu.prof_cycles`). `fdc`: an `Fdc` — the FDC/DMA model ARMED for this run, its
-    ledger and the chip it left in the `Slice` — or None (unarmed: every access as before)."""
+    ledger and the chip it left in the `Slice` — or None (unarmed: every access as before). `schedule`: the kit's Phase-8
+    SCHEDULED WRITES (read triggers: the bench door's kind), each refused by name unless it came due."""
     stops, declared = frozenset(until), bus_error.stops_of(faults)
     if not stops:
         raise Refused("a slice names no stop: it would run for its whole budget")
@@ -327,7 +341,7 @@ def run(machine, until, budget=SLICE_INSNS, io_seed=None, hw_seed=None, psg_seed
         emu.fdc_arm(fdc.drive_a, fdc.drive_b, chip=fdc.chip)
     try:
         result = emu.run_bench(memory, entry, 0, aes_boot.OFF_THE_MACHINE, emu.SENTINEL, max_insns=budget,
-                               door={entry}, seed_regs=None, io_seed=io_seed or {})
+                               door={entry}, seed_regs=None, io_seed=io_seed or {}, schedule=schedule)
         assert result["status"] == emu.BENCH_DOOR and not result["ninsns"], "the run began before its registers were laid"
         stopped_cpu.enter(machine.registers)
         at = entry
@@ -344,6 +358,7 @@ def run(machine, until, budget=SLICE_INSNS, io_seed=None, hw_seed=None, psg_seed
             if at in stops:
                 break
         registers = stopped_cpu.registers_now()
+        undue = _schedule_vetted(schedule)
         writes, truncated = emu.bench_writes(memory)
         ledgers = (tuple(emu.hw_writes()), tuple(emu.io_events()), tuple(emu.hw_events()), tuple(emu.psg_events()),
                    tuple(emu.fdc_events()))
@@ -355,6 +370,8 @@ def run(machine, until, budget=SLICE_INSNS, io_seed=None, hw_seed=None, psg_seed
         if laid:
             emu.prof_enable(False)
     _vetted(machine, stops)
+    if undue:
+        raise Refused(f"{machine.label}: {undue}")
     if laid:
         _vet_kept_off_the_rom_s_head(machine, laid)
     if truncated:

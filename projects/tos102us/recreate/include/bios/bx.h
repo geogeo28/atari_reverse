@@ -68,4 +68,12 @@
 #define BX_BLITTER_REGISTERS_SHORT (-0x7600)  /* `tst.w $8a00(a0)`, A0 = 0: the blitter's first register, sign-extended */
 #define BX_BLITTER_PRESENT         2          /* `moveq #2,d0`: the probe's answer where the access did not fault */
 
+/* ---- BX3: the console re-initialised for sshiftmd's resolution (Setscreen's resolution arm, B5) ------------------------ */
+#define BX_ROM_CONSOLE_REINIT      0xfca914   /* the cells, the font, the console's state reset, then v_clrwk's clear */
+#define BX_ROM_CONSOLE_CELLS       0xfca9b8   /* D0 the mode: the cell geometry from its row of the table past it */
+#define BX_ROM_CONSOLE_CELLS_END   0xfca9de   /* ...the table's first row: three rows of four words (ours carry them) */
+#define BX_ROM_FONT_SETUP          0xfc4a48   /* A0 a font header: the console's cell metrics read from it (the ROM's) */
+#define BX_CONSOLE_CELL_WORDS      4          /* a row: the planes, the bytes a line, the height, the width */
+#define BX_CONSOLE_BLINK_VBLANKS   30         /* `moveq #30,d0`: the blink's rate and its first countdown */
+
 #endif /* TOS102US_BIOS_BX_H */

@@ -70,11 +70,12 @@ EVERY_JMP_INTO_THE_ROM = {"head": {}, "blob": {0xfc03b6: 1, 0xfc03e0: 1}, "displ
                           "floppy jump 0xfc173a": {0xfcc4b0: 1}, "floppy jump 0xfc1782": {0xfcc400: 1},
                           "floppy jump 0xfc1858": {0xfcc430: 1}, "floppy jump 0xfc1916": {0xfcc448: 1},
                           "floppy jump 0xfc1ae2": {0xfcc418: 1},
-                          "bx": {0xfc2eac: 1},
+                          "bx": {0xfc2eac: 1, 0xfca654: 1},
                           "bx jump 0xfc0ef6": {0xfcdd00: 1}, "bx jump 0xfc0f1a": {0xfcdc00: 1},
                           "bx jump 0xfc2104": {0xfcdc94: 1}, "bx jump 0xfc2150": {0xfcdc48: 1},
                           "bx jump 0xfc21c2": {0xfcdc2c: 1}, "bx jump 0xfc4dde": {0xfcdcce: 1},
-                          "bx jump 0xfc4e06": {0xfcdcc6: 1}, "bx jump 0xfca99e": {0xfcdcee: 1}}
+                          "bx jump 0xfc4e06": {0xfcdcc6: 1}, "bx jump 0xfca99e": {0xfcdcee: 1},
+                          "bx jump 0xfca914": {0xfcdd4a: 1}, "bx jump 0xfca9b8": {0xfcdd24: 1}}
 NOT_A_SLICE_START = 0xfc0454            # inside B6's own span: an exit there is no slice's start
 APPENDED_EXIT = 0xfc0460
 
@@ -638,16 +639,18 @@ def test_a_foreign_xbios_vector_is_still_refused(what):
 # jump is laid): ours +1,236, the ROM's +1,254 (the blank disk's one floprw of one sector), in every chain. Since BX1c
 # hdv_boot's thunk `$fc0c2e` is each shore's own (ours the ROM's instructions, R-BX1c-4): +44 on both, in every chain. Since BX2
 # B5 runs our Blitmode probe and Line-A vector set (R-BX2-1/2): ours +594, the ROM's +592 with no blitter; ours +610, the
-# ROM's +608 with one (the ROM's ported BX text, `bc.replaced_calls`) — moves reported, not accepted.
+# ROM's +608 with one (the ROM's ported BX text, `bc.replaced_calls`) — moves reported, not accepted. Since BX3 B5 runs our
+# console_reinit and its cells: ours +506, the ROM's +510 on a colour arm (ST low / medium: the 8x8 font); ours +514, the
+# ROM's +520 on a mono one (ST high: the 8x16) — moves reported, not accepted.
 OWN = {
-    "boot chain, WARM": (2616914, 2651682),
-    "boot chain, COLD": (5534990, 5569758),
-    "boot chain, WARM, mono, ST low, blitter ABSENT": (2616974, 2651738),
-    "boot chain, WARM, colour, ST low, blitter PRESENT": (2616930, 2651698),
-    "boot chain, WARM, colour, ST medium, blitter ABSENT": (2616944, 2651708),
-    "boot chain, COLD, mono, ST low, blitter ABSENT": (5535050, 5569814),
-    "boot chain, COLD, colour, ST low, blitter PRESENT": (5535006, 5569774),
-    "boot chain, COLD, colour, ST medium, blitter ABSENT": (5535020, 5569784),
+    "boot chain, WARM": (2617420, 2652192),
+    "boot chain, COLD": (5535496, 5570268),
+    "boot chain, WARM, mono, ST low, blitter ABSENT": (2617488, 2652258),
+    "boot chain, WARM, colour, ST low, blitter PRESENT": (2617436, 2652208),
+    "boot chain, WARM, colour, ST medium, blitter ABSENT": (2617450, 2652218),
+    "boot chain, COLD, mono, ST low, blitter ABSENT": (5535564, 5570334),
+    "boot chain, COLD, colour, ST low, blitter PRESENT": (5535512, 5570284),
+    "boot chain, COLD, colour, ST medium, blitter ABSENT": (5535526, 5570294),
 }
 
 

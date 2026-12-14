@@ -28,6 +28,8 @@
 
 #include "addrs.h"
 #include "bios/bx.h"
+#include "boot/display.h"
+#include "vdi/font.h"
 #include "vdi/linea.h"
 #include "xbios/blitmode.h"
 
@@ -139,8 +141,9 @@ register volatile uint32_t *body_vector __asm__("a1");   /* the fill's A1: left 
  * null would be a null dereference to GCC, which ends the function there with a `trap #7` (`staged_call.h`'s
  * target_image note), where the symbol keeps the ROM's absolute `move.w $2a44,d0`. */
 extern const uint8_t bx_memory[] __attribute__((aligned(2)));
-#define LINEA_LONG(address) (*(volatile uint32_t *)(address))
-#define LINEA_WORD(address) (*(volatile uint16_t *)(address))
+#define RAM_LONG(address) (*(volatile uint32_t *)(address))
+#define RAM_WORD(address) (*(volatile uint16_t *)(address))
+#define RAM_BYTE(address) (*(volatile uint8_t *)(address))
 #define BODY_VECTOR_DBF_COUNT (LINEA_VECTOR_COUNT - 1)  /* `moveq #9,d0` + `dbf`: ten passes */
 
 /* $fc4e06 — blit_mode_get. */
@@ -158,10 +161,10 @@ void bx_blit_mode_set(void)
     register const volatile uint32_t *set __asm__("a0");
 
     __asm__ volatile ("" : "=d"(mode));
-    LINEA_WORD(LINEA_BLIT_MODE) = mode;
-    set = (const volatile uint32_t *)LINEA_LONG(LINEA_CPU_SET_PTR);
+    RAM_WORD(LINEA_BLIT_MODE) = mode;
+    set = (const volatile uint32_t *)RAM_LONG(LINEA_CPU_SET_PTR);
     if (mode & LINEA_BLIT_MODE_BLITTER_MASK)
-        set = (const volatile uint32_t *)LINEA_LONG(LINEA_BLITTER_SET_PTR);
+        set = (const volatile uint32_t *)RAM_LONG(LINEA_BLITTER_SET_PTR);
     body_vector = (volatile uint32_t *)LINEA_VECTORS;
     __asm__ volatile ("moveq #%c2,%%d0\n"
                       "1:\tmove.l (%0)+,(%1)+\n\t"
@@ -172,8 +175,8 @@ void bx_blit_mode_set(void)
 /* $fca99e — the two sets named, then the mode set's fill with the caller's D0 (the boot's: the probe's answer). */
 void bx_linea_set_body_vectors(void)
 {
-    LINEA_LONG(LINEA_CPU_SET_PTR) = LINEA_CPU_SET;
-    LINEA_LONG(LINEA_BLITTER_SET_PTR) = LINEA_BLITTER_SET;
+    RAM_LONG(LINEA_CPU_SET_PTR) = LINEA_CPU_SET;
+    RAM_LONG(LINEA_BLITTER_SET_PTR) = LINEA_BLITTER_SET;
     __asm__ volatile ("jra bx_blit_mode_set" : : : "memory");
     __builtin_unreachable();
 }
@@ -205,5 +208,74 @@ uint16_t bx_blitmode(int32_t mode_word_above)
     __asm__ volatile ("jbsr bx_blit_mode_set" : "+d"(value) : : "a0", "cc", "memory");
 query:
     return previous_mode;
+}
+
+/* ---- BX3: the console re-initialised for sshiftmd's resolution --------------------------------------------------------
+ * XBIOS Setscreen's resolution arm (`$fc0ab8`: sshiftmd stored, Vsync, `$ff8260` written, vblsem held at 0 across this
+ * call) and the boot's B5 end here; both are the ROM's, and reach ours through the `jmp` laid at `$fca914`. */
+
+/* $fca9de — the cell geometry of each mode, a row of four words read through `lea (pc,d0.w)` (the ROM's table, carried
+ * with the code that indexes it). */
+static const uint16_t console_cells[][BX_CONSOLE_CELL_WORDS] = {
+    {4, 160, 200, 320},                 /* ST low: four planes, 160 bytes a line, 200 lines of 320 pixels */
+    {2, 160, 200, 640},                 /* ST medium */
+    {1, 80, 400, 640},                  /* ST high */
+};
+enum { CELL_PLANES, CELL_LINE_BYTES, CELL_HEIGHT, CELL_WIDTH };
+
+/* $fca9b8 — the mode in D0: the console's planes and bytes a line, the Line-A's bytes a line and screen size. The row is
+ * the ROM's `lsl.w #3,d0` and a PC-relative `lea` of the table with the index added as a word (GCC zero-extends the index
+ * to a long and adds an absolute address: 14 bytes; the ROM's `lea table(pc,d0.w)` needs the table within a byte's reach,
+ * which a separate section cannot promise: 8 bytes for the ROM's 6). */
+void bx_console_cells(void)
+{
+    register uint16_t mode __asm__("d0");
+    register const uint16_t *row __asm__("a0");
+
+    __asm__ volatile ("" : "=d"(mode));
+    __asm__ ("lsl.w #3,%1\n\t"
+             "lea %c2(%%pc),%0\n\t"
+             "adda.w %1,%0"
+             : "=&a"(row), "+d"(mode) : "i"(console_cells));
+    RAM_WORD(CON_PLANES) = row[CELL_PLANES];
+    RAM_WORD(CON_LINE_BYTES) = row[CELL_LINE_BYTES];
+    RAM_WORD(LINEA_BYTES_LIN) = row[CELL_LINE_BYTES];
+    RAM_WORD(LINEA_V_REZ_VT) = row[CELL_HEIGHT];
+    RAM_WORD(LINEA_V_REZ_HZ) = row[CELL_WIDTH];
+}
+
+/* $fca914 — console_reinit: the mode (3 taken as high) sets the cells and the font (8x16 on high, else 8x8, read by the
+ * ROM's `$fc4a48`); the console's colours, cursor and blink reset, the next character to the normal state; then the
+ * screen cleared by v_clrwk, a tail jump as the ROM's `bra.w`. The mode is SAVED ON THE STACK across the cells call, the
+ * ROM's own `move.w d0,-(sp)` / `move.w (sp)+,d0` (GCC has no callee-saved register to keep it in: D1-D7 are fixed). */
+ONE_EXIT void bx_console_reinit(void)
+{
+    register uint16_t mode __asm__("d0");
+    register uint32_t font __asm__("a0");
+
+    mode = RAM_BYTE(SYSVAR_SSHIFTMD);
+    mode &= GETREZ_MODE_MASK;           /* a WORD: the cells call indexes by the whole of it */
+    if (mode == SHIFTER_MODE_RESERVED)
+        mode = SHIFTER_MODE_HIGH;
+    __asm__ volatile ("move.w %0,-(%%sp)\n\t"
+                      "bsr.w bx_console_cells\n\t"
+                      "move.w (%%sp)+,%0"
+                      : "+d"(mode) : : "a0", "cc", "memory");
+    font = mode == SHIFTER_MODE_HIGH ? FONT_ROM_8X16 : FONT_ROM_8X8;
+    __asm__ volatile ("jsr (%c1).l" : "+a"(font) : "i"(BX_ROM_FONT_SETUP) : "d0", "cc", "memory");
+    RAM_WORD(CON_COLOUR_BACKGROUND) = 0;
+    RAM_WORD(CON_CURSOR_COLUMN) = 0;
+    RAM_WORD(CON_CURSOR_ROW) = 0;
+    RAM_WORD(CON_CURSOR_OFFSET) = 0;
+    RAM_BYTE(CON_STATE_SPARE) = 0;
+    RAM_WORD(CON_COLOUR_FOREGROUND) = (uint16_t)~0u;
+    RAM_LONG(CON_CURSOR_ADDRESS) = RAM_LONG(SYSVAR_V_BAS_AD);
+    RAM_BYTE(CON_STATE_FLAGS) = 1;
+    RAM_WORD(CON_CURSOR_DISABLE) = 1;
+    RAM_BYTE(CON_BLINK_TIMER) = BX_CONSOLE_BLINK_VBLANKS;
+    RAM_BYTE(CON_BLINK_RATE) = BX_CONSOLE_BLINK_VBLANKS;
+    RAM_LONG(CON_STATE_VECTOR) = CON_STATE_NORMAL;
+    __asm__ volatile ("jmp (%c0).l" : : "i"(VDI_ROM_V_CLRWK));
+    __builtin_unreachable();
 }
 #endif

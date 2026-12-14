@@ -161,15 +161,15 @@ BLOB_BOOT_ENTRIES = {boot_sysvars.ENTRY_SYMBOL: (),
 # head transcribed to its last byte and FALLS THROUGH at its end. Our floppy driver's body one: its critical call's tail
 # `jmp $fc07ee` into the default handler it falls into in the ROM (R-BX1c-3, unported until BIND) — no slice start;
 # each jump laid at a ROM entry it ports, its one `jmp` to the glue's entry — inside the ROM window, our body laid there.
-# The BX product's body (BX2): Bconin(PRT:)'s tail `jmp` into Giaccess's body `$fc2eac` — no slice start; and each jump
-# laid at a ROM entry it ports, to its symbol.
+# The BX product's body (BX2): Bconin(PRT:)'s tail `jmp` into Giaccess's body `$fc2eac`, and (BX3) console_reinit's into
+# v_clrwk `$fca654` — no slice start; and each jump laid at a ROM entry it ports, to its symbol.
 EXPECTED_EXITS = {"head": {}, "blob": {boot.HARDWARE_INIT_CALLED: 1, boot.IKBD_RESET_DONE: 1},
                   "display": {boot.INTERRUPTS_OPENED: 2, boot_display.SYNC_WAIT: 1}, "late": {boot.MIDBOOT: 1},
                   "launch": {boot.RESET_PC: 1},
                   "floppy": {boot_floppy.CONSTANTS["ROM_ETV_CRITIC_DEFAULT"]: 1},
                   **{floppy_jump_name(entry): {boot_floppy.product().symbols[symbol]: 1}
                      for entry, symbol in boot_floppy.PORTED.items()},
-                  "bx": {bx.CONSTANTS["BX_ROM_GIACCESS_BODY"]: 1},
+                  "bx": {bx.CONSTANTS["BX_ROM_GIACCESS_BODY"]: 1, addrs.VDI_ROM_V_CLRWK: 1},
                   **{bx_jump_name(entry): {bx.product().symbols[port.symbol]: 1} for entry, port in bx.PORTED.items()}}
 
 

@@ -12,7 +12,9 @@
  * `Setscreen(-1, -1, mode)` with a mode the shifter is not in, and XBIOS Setscreen's resolution arm is the
  * console re-initialisation at $fca914, which halts (`src/xbios/setscreen.c` says why). So a colour machine
  * asked for medium in low, or for anything but 1 and 3 in medium, halts inside Setscreen — before it has
- * stored a byte — and every arm that keeps the mode it finds runs whole.
+ * stored a byte — and every arm that keeps the mode it finds runs whole. (Since boot BX3 the re-init is ported in
+ * the BX product and the ROM's setres switching arms run through it, `test/bx.py`; this host core's halt stays until
+ * BIND, R-BX1-1.)
  */
 #ifdef RECREATE_HOST_DIFFERENTIAL
 #include <assert.h>

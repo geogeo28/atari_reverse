@@ -49,6 +49,11 @@
  *
  * WHAT IS THEREFORE VERIFIED HERE is the two-argument shape every screen flip uses — which is what
  * `Setscreen` is called for at run time, the resolution being a thing a program does once if ever.
+ *
+ * SINCE BOOT BX3 THE RE-INIT IS PORTED, ON TARGET: `bx_console_reinit` in the BX product (`src/bios/bx/bx.c`), reached
+ * through the `jmp` laid at $fca914, and held on the ROM's own Setscreen arm and setres's switching arms on both shores
+ * (`test/bx.py`'s BX3 calls). This host core's arm stays the halt above until BIND (ruling R-BX1-1: "the existing host
+ * cores stay until BIND"), whose adapters give it a ROM entry to call.
  */
 #ifdef RECREATE_HOST_DIFFERENTIAL
 #include <stdio.h>

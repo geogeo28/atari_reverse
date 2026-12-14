@@ -40,15 +40,17 @@ import boot
 import boot_floppy
 import bus_error
 import case
+import gemdos
 import iorec
 import layouts
 import transcription
 import vdi
+import vdi_screen
 from test_bios_bconout import GPIP_BUSY, PSG_MIXER_ON_ENTRY, PSG_PORT_A_ON_ENTRY, TSR_EMPTY, TSR_SENDING
 
 RECREATE = Path(__file__).resolve().parents[1]
 PRODUCT_DIRECTORY = RECREATE / "build" / "bx"
-CONSTANTS = layouts.parse_constants((RECREATE / "include" / "bios" / "bx.h",))
+CONSTANTS = layouts.parse_constants((RECREATE / "include" / "bios" / "bx.h", RECREATE / "include" / "boot" / "display.h"))
 SPAN = (CONSTANTS["BX_LAID_AT"], CONSTANTS["BX_LAID_LIMIT"])
 STUB_BYTES, JMP_ABSOLUTE_LONG = boot_floppy.STUB_BYTES, boot_floppy.JMP_ABSOLUTE_LONG
 LABEL = ("THE BX PRODUCT, OURS (R-BX1-5, R-BX1-6): a 6-byte `jmp` laid at each ported ROM entry, our body over the VDI's text "
@@ -67,6 +69,7 @@ PRIME_IF_IDLE = CONSTANTS["BX_ROM_RS232_PRIME_IF_IDLE"]
 BLITMODE, BLITTER_PROBE = CONSTANTS["BX_ROM_BLITMODE"], CONSTANTS["BX_ROM_BLITTER_PROBE"]
 BLIT_MODE_SET, BLIT_MODE_GET = CONSTANTS["BX_ROM_BLIT_MODE_SET"], CONSTANTS["BX_ROM_BLIT_MODE_GET"]
 LINEA_SET_VECTORS = CONSTANTS["BX_ROM_LINEA_SET_VECTORS"]
+CONSOLE_REINIT, CONSOLE_CELLS = CONSTANTS["BX_ROM_CONSOLE_REINIT"], CONSTANTS["BX_ROM_CONSOLE_CELLS"]
 HDV_INIT = boot_floppy.CONSTANTS["ROM_HDV_INIT"]
 PORTED = {                              # {ROM entry: Ported}
     XCONIN_PRT: Ported("bx_xconin_prt", (XCONIN_PRT, addrs.XCOSTAT_PRT)),
@@ -77,6 +80,8 @@ PORTED = {                              # {ROM entry: Ported}
     BLIT_MODE_SET: Ported("bx_blit_mode_set", (BLIT_MODE_SET, BLIT_MODE_GET)),
     BLIT_MODE_GET: Ported("bx_blit_mode_get", (BLIT_MODE_GET, CONSTANTS["BX_ROM_BLIT_MODE_GET_END"])),
     LINEA_SET_VECTORS: Ported("bx_linea_set_body_vectors", (LINEA_SET_VECTORS, CONSTANTS["BX_ROM_LINEA_SET_VECTORS_END"])),
+    CONSOLE_REINIT: Ported("bx_console_reinit", (CONSOLE_REINIT, LINEA_SET_VECTORS)),
+    CONSOLE_CELLS: Ported("bx_console_cells", (CONSOLE_CELLS, CONSTANTS["BX_ROM_CONSOLE_CELLS_END"])),
 }
 
 
@@ -115,9 +120,10 @@ def never_run(ported):
 # — and the PORT the row is priced under (`port`: by default the driver itself; Bconout(AUX:)'s row, R-BX1b-2, prices the
 # port its driver FALLS INTO, `$fc21c2`); (R-BX1c-5's end probes) where the run `stop`s, if not at its return; and (BX2)
 # whether the blitter's registers FAULT (`faults`: the machine has no blitter — the probe's bus error declared on both
-# shores, `probe_faults`).
-Call = namedtuple("Call", "entry registers pokes driver psg_seed hw_seed io_seed port stop faults",
-                  defaults=(None, None, None, None, None, False))
+# shores, `probe_faults`); and (BX3) the Phase-8 SCHEDULED WRITES the call's wait is released by (`schedule`: Setscreen's
+# Vsync, `vblank_schedule`).
+Call = namedtuple("Call", "entry registers pokes driver psg_seed hw_seed io_seed port stop faults schedule",
+                  defaults=(None, None, None, None, None, False, None))
 
 
 # ---- THE PROBE'S BUS ERROR (BX2; rulings D5 "Harness-local", R-BX2-1) -----------------------------------------------------
@@ -292,6 +298,74 @@ CALLS.update({
     LINEA_NONE: linea_set(0),
     LINEA_ONE: linea_set(CONSTANTS["BX_BLITTER_PRESENT"]),
 })
+# ---- BX3: Setscreen's resolution arm, and setres's switching arms, through our console re-init ---------------------------
+# Each is the ROM's Setscreen (`$fc0ab8`) on both shores — sshiftmd stored, Vsync, `$ff8260` written, vblsem held at 0 across
+# the re-init — reaching ours at `$fca914`. Vsync waits on `_frclock`, which only the VBL moves: ONE VERTICAL BLANK is a
+# Phase-8 scheduled write (the Vsync rows' precedent, `test_xbios_vsync.py`), a READ trigger on `_frclock` (the bench door's
+# kind), landing before the spin's first compare: the clock the snapshot holds, plus one.
+FRCLOCK_BYTES = boot.LONG_BYTES
+SNAPSHOT_FRCLOCK = struct.unpack_from(">I", BASE_IMAGE, addrs.SYSVAR_FRCLOCK)[0]
+READS_TO_THE_FIRST_SPIN = 2             # `move.l _frclock,d0` before the loop, then the spin's `cmp.l`
+KEEP_ADDRESS = 0xffffffff               # Setscreen's "leave this base alone": a negative longword
+# A LABELLED R-BX1-6 CASE-POKE STAGING (TO_MEDIUM_ELSEWHERE alone): a logical base in the snapshot's empty TPA, its 32,000
+# bytes staged written (`A_BYTE`) — the re-init's cursor and v_clrwk's clear follow the base, and an empty TPA would hide the
+# clear. Recorded in STATUS's `0xfca914` row beside R-BX3-1's console staging (review RBX3's M4).
+OTHER_SCREEN = 0x70000
+SCREEN_BYTES = vdi_screen.SCREEN_BYTES    # v_clrwk's span
+ASK_LOW, ASK_MEDIUM = 0, 3              # v_opnwk's intin[0] as setres reads it: 3 asks medium, anything but 1 / 3 low
+# A CONSOLE IN USE: the snapshot's console is the boot's fresh one — every field the re-init resets already its reset value,
+# so a store left out would read the same. Each call stages it as a program leaves it after printing: colours swapped,
+# the cursor moved and blinking off, a half-read escape, the blink counted down — each field off its reset value.
+CONSOLE_IN_USE = {
+    addrs.CON_COLOUR_BACKGROUND: struct.pack(">H", 0xffff), addrs.CON_COLOUR_FOREGROUND: struct.pack(">H", 0),
+    addrs.CON_CURSOR_OFFSET: struct.pack(">H", 0x280), addrs.CON_CURSOR_COLUMN: struct.pack(">H", 5),
+    addrs.CON_CURSOR_ROW: struct.pack(">H", 3), addrs.CON_STATE_FLAGS: bytes([0]), addrs.CON_STATE_SPARE: bytes([1]),
+    addrs.CON_CURSOR_DISABLE: struct.pack(">H", 0), addrs.CON_BLINK_TIMER: bytes([7]), addrs.CON_BLINK_RATE: bytes([20]),
+    addrs.CON_STATE_VECTOR: struct.pack(">I", addrs.CON_STATE_ESCAPE),
+    addrs.CON_CURSOR_ADDRESS: struct.pack(">I", struct.unpack_from(">I", BASE_IMAGE, addrs.SYSVAR_V_BAS_AD)[0] + 0x280)}
+
+
+def vblank_schedule():
+    """The one vertical blank Vsync waits for: `_frclock` + 1, stored before its spin's first compare."""
+    return ({"read": addrs.SYSVAR_FRCLOCK, "nth": READS_TO_THE_FIRST_SPIN, "addr": addrs.SYSVAR_FRCLOCK,
+             "width": FRCLOCK_BYTES, "value": SNAPSHOT_FRCLOCK + 1},)
+
+
+def setscreen(mode, logical=KEEP_ADDRESS, physical=KEEP_ADDRESS):
+    """A `Setscreen(logical, physical, mode)` call: the XBIOS table's entry reached as the dispatcher leaves it, on a console
+    in use (`CONSOLE_IN_USE`). A new logical screen is staged written (`A_BYTE`), so the re-init's clear of it shows."""
+    entry = addrs.XBIOS_SETSCREEN
+    screen = {} if logical == KEEP_ADDRESS else {logical: bytes([A_BYTE]) * SCREEN_BYTES}
+    return Call(entry, {"d0": entry, "a5": 0}, {**CONSOLE_IN_USE, **case.args(">IIH", logical, physical, mode), **screen}, entry,
+                port=CONSOLE_REINIT, schedule=vblank_schedule())
+
+
+def setres(mode_byte, asked):
+    """v_opnwk's setres `$fca6d4` with intin[0] `asked` on a shifter showing `mode_byte` (`test_vdi_screen.py`'s staging):
+    a switching arm, which traps to Setscreen with the mode it asks for. The console in use as Setscreen's."""
+    return Call(addrs.VDI_ROM_SETRES, {},
+                {**CONSOLE_IN_USE, **vdi_screen.trap_pokes(vdi.function_pokes("VDI_ROM_V_OPNWK", (asked,)))},
+                addrs.VDI_ROM_SETRES, port=CONSOLE_REINIT, io_seed=vdi_screen.io_shifter(mode_byte), schedule=vblank_schedule())
+
+
+TO_LOW = "Setscreen(-1, -1, 0): ST low, the 8x8 font, four planes"
+TO_MEDIUM = "Setscreen(-1, -1, 1): ST medium, the 8x8 font, two planes"
+TO_HIGH = "Setscreen(-1, -1, 2): ST high, the 8x16 font, one plane"
+TO_RESERVED = "Setscreen(-1, -1, 3): the mode bits' fourth value, taken as ST high"
+TO_MEDIUM_ELSEWHERE = "Setscreen($70000, -1, 1): ST medium on another logical screen, the cursor and the clear there"
+SETRES_LOW_TO_MEDIUM = "setres, medium asked in ST low: Setscreen to medium"
+SETRES_MEDIUM_TO_LOW = "setres, low asked in ST medium: Setscreen to low"
+SETRES_RESERVED_TO_MEDIUM = "setres, medium asked in mode 3: Setscreen to medium"
+CALLS.update({
+    TO_LOW: setscreen(addrs.SHIFTER_MODE_LOW),
+    TO_MEDIUM: setscreen(addrs.SHIFTER_MODE_MEDIUM),
+    TO_HIGH: setscreen(addrs.SHIFTER_MODE_HIGH),
+    TO_RESERVED: setscreen(CONSTANTS["SHIFTER_MODE_RESERVED"]),
+    TO_MEDIUM_ELSEWHERE: setscreen(addrs.SHIFTER_MODE_MEDIUM, logical=OTHER_SCREEN),
+    SETRES_LOW_TO_MEDIUM: setres(addrs.SHIFTER_MODE_LOW, ASK_MEDIUM),
+    SETRES_MEDIUM_TO_LOW: setres(addrs.SHIFTER_MODE_MEDIUM, ASK_LOW),
+    SETRES_RESERVED_TO_MEDIUM: setres(CONSTANTS["SHIFTER_MODE_RESERVED"], ASK_MEDIUM),
+})
 CALL_LABEL = ("A BX CALL — A LABELLED STAGING (ruling R-BX1-6): a Tier 1 case's machine (the post-boot snapshot, the case's "
               "pokes, the arguments over a return address at {returns:#x}, the entry's registers) entered at {entry:#x}")
 
@@ -335,7 +409,7 @@ def _profiled_run(name, laid, calls):
     def go():
         return boot.run(machine_of(name, calls), {stop_of(call)}, budget=CALL_INSNS, laid=laid,
                         psg_seed=call.psg_seed, hw_seed=call.hw_seed, io_seed=call.io_seed,
-                        faults=probe_faults() if call.faults else ())
+                        faults=probe_faults() if call.faults else (), schedule=call.schedule)
     if laid:
         return go()
     emu.prof_enable(True)
@@ -406,14 +480,21 @@ def ours(name, body=None, ported=None, calls=None):
 # returns and saves — AUX:'s deepest through the flow tail's prime ($fc21c2) into the transmitter's ($fc2836), PRT:'s through
 # Giaccess's, Bconout(AUX:)'s through the ring put ($fc2878) and the transmitter's ring get under prime's saved SR.
 # BX2's: Blitmode's under its probe's `bsr` — the bus error's fourteen-byte frame where there is no blitter; the Line-A vector
-# set's none (a `jmp` into the mode set, which pushes nothing).
+# set's none (a `jmp` into the mode set, which pushes nothing). BX3's: Setscreen's v_clrwk under Vsync's frame; setres's its
+# `trap #14` frame and Setscreen's under it.
 CALL_FRAMES = {DEVICE_DRIVERS[DEVICE_RS232]: 0xc, DEVICE_DRIVERS[DEVICE_PRINTER]: 0x28, addrs.XCONOUT_RS232: 0xe,
-               BLITMODE: 0x12, LINEA_SET_VECTORS: 0}
+               BLITMODE: 0x12, LINEA_SET_VECTORS: 0, addrs.XBIOS_SETSCREEN: 0x28, addrs.VDI_ROM_SETRES: 0x36}
+# ...and a call that TRAPS (setres's `trap #14` to Setscreen) leaves the ROM dispatcher's register save below `savptr`, which
+# the trap machine stages at `gemdos.SAVPTR_AT` (`vdi_screen.trap_pokes`): exactly its 46 bytes, the gap between the two
+# windows held (review RBX3's M3: one window down to the save would hide ~1.5 KB of it).
+TRAP_SAVE_AREAS = {addrs.VDI_ROM_SETRES: (gemdos.FRAME_AT, gemdos.SAVPTR_AT)}
 
 
 def frames(call):
-    """The megabyte `differences` does not hold: the call's own dead frames, `CALL_FRAMES[driver]` under its entry SP."""
-    return ((emu.STACK_TOP - CALL_FRAMES[call.driver], emu.STACK_TOP),)
+    """The megabyte `differences` does not hold: the call's own dead frames, `CALL_FRAMES[driver]` under its entry SP, and a
+    trapping call's register save (`TRAP_SAVE_AREAS`)."""
+    save_area = TRAP_SAVE_AREAS.get(call.driver)
+    return ((emu.STACK_TOP - CALL_FRAMES[call.driver], emu.STACK_TOP), *((save_area,) if save_area else ()))
 
 
 def differences(name, rom, mine, calls=None):

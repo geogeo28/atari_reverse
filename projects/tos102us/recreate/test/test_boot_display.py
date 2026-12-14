@@ -209,13 +209,17 @@ def test_our_own_cost_is_pinned_exactly(a_pair):
     """COST IS THE ONLY SURFACE of the C's shape — a second store of sshiftmd (what GCC makes without the barrier) or a
     re-made image base would hold every other surface — so each arm's own instructions and cycles are pinned."""
     arm, _the_rom_s, ours = a_pair
-    assert ours.own == OUR_OWN_CYCLES[arm.monitor][arm.resolution] + BX_OWN_CYCLES[arm.blitter]
+    font_saving = EIGHT_BY_EIGHT_SAVES if (arm.monitor, arm.resolution) in EIGHT_BY_EIGHT_ARMS else 0
+    assert ours.own == OUR_OWN_CYCLES[arm.monitor][arm.resolution] + BX_OWN_CYCLES[arm.blitter] - font_saving
 
 
 # Each arm's own cycles: the display C's (the blitter's two answers run one path of it: 8 costs) and, since BX2 (R-BX-11),
-# the BX product's it reaches — our two jumps, the probe and the Line-A set-up with its mode set: the probe's two paths
-# (its fault taken, or the touch and the `moveq` run), the same on every arm.
-BX_OWN_CYCLES = {bd.ABSENT: 594, bd.PRESENT: 610}
+# the BX product's it reaches — our jumps, the probe and the Line-A set-up with its mode set, and since BX3 console_reinit
+# with its cells: the probe's two paths (its fault taken, or the touch and the `moveq` run), on an 8x16 console. The arms
+# that leave colour low or medium take console_reinit's 8x8 font arm, 8 cycles under it (506 of its own, not 514).
+BX_OWN_CYCLES = {bd.ABSENT: 1108, bd.PRESENT: 1124}
+EIGHT_BY_EIGHT_SAVES = 8
+EIGHT_BY_EIGHT_ARMS = {(bd.COLOUR, addrs.SHIFTER_MODE_LOW), (bd.COLOUR, addrs.SHIFTER_MODE_MEDIUM)}
 OUR_OWN_CYCLES = {
     bd.COLOUR: {addrs.SHIFTER_MODE_LOW: 292, addrs.SHIFTER_MODE_MEDIUM: 322, addrs.SHIFTER_MODE_HIGH: 292,
                 C["SHIFTER_MODE_RESERVED"]: 294},
