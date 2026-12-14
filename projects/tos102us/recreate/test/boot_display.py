@@ -6,9 +6,16 @@ THE USER'S RULINGS THIS MODULE STANDS ON (2026-10-29, and R-B5-1 of 2026-10-31):
 (the probe's bus error, `bus_error.Fault`: `aes_boot.THE_BLITTER_PROBE`); D9 "Stretch rows" (each arm priced on each
 shore's own cycles, `bench/tier3.py`); "ROM-window overlay" and "Own link rule" (where our code lies, below). The blitter
 itself stays DEFERRED: only the probe's answer is modelled — its access faulting (ABSENT) or a declared word read
-(PRESENT); nothing the blitter would do beyond it. The orchestrator's standing calls: the sync wait, the probe, the
-Line-A's set-up, the console's re-init and the cartridge's hooks are the ROM's on both shores, priced as the OS both
-run (in neither column); the ROM addresses the C names are census obligations (`test_boot_rom_data.py`).
+(PRESENT); nothing the blitter would do beyond it. The orchestrator's standing calls: the sync wait, the console's
+re-init and the cartridge's hooks are the ROM's on both shores, priced as the OS both run (in neither column); the ROM
+addresses the C names are census obligations (`test_boot_rom_data.py`).
+
+RE-BOUND AT BX2 (ruling R-BX-11): the probe `$fc0f1a` and the Line-A's set-up `$fca99e` (with the mode set it jumps
+into) are OURS on our shore — THE BX PRODUCT LAID beside the overlay (`bx.pieces`: its body and the jump at each ROM
+entry it ports), the C's `bsr` / `jsr` reaching our jumps in place. Each shore's own column carries them: ours the BX
+pieces' cycles, the ROM's its ported text's (`bx.rom_texts`). Our run is refused by name if it runs a cycle of the ROM's
+ported text past a jump, or of the ROM's bytes inside the BX span (R-BX1c-5). The probe's bus error is declared for both
+probes; our frame's stacked PC mapped back in the `faults` ledger alone (R-BX2-1, `bx.mapped_faults`).
 
 WHERE OUR CODE LIES: over a copy of the image's ROM window at `DISPLAY_LAID_AT` (`boot.overlaid`, A LABELLED STAGING),
 linked there by its own rule (`build/bootdisplay/`) with every callee-saved register fixed. Held: the ROM's own runs are
@@ -111,6 +118,24 @@ def our_span(laid=None):
     return laid.at, laid.at + len(laid.code)
 
 
+def laid_with_bx(code=None):
+    """WHAT OUR SIDE LAYS (BX2, R-BX-11): the display overlay (or `code`) and the BX product beside it."""
+    import bx
+    return boot.overlays(overlay(code), *bx.pieces())
+
+
+def spans_of(laid):
+    """Every span `laid` (one overlay or several) lies over."""
+    return tuple((piece.at, piece.at + len(piece.code)) for piece in boot.pieces_of(laid))
+
+
+def the_rom_s_own_spans():
+    """The ROM's own column: its slice, and the text of every routine the BX product ports (the probe, the Line-A set-up
+    and its mode set run in place)."""
+    import bx
+    return (SPAN, *bx.rom_texts())
+
+
 JMP_ABSOLUTE_LONG = 0x4ef9
 JMP_ABSOLUTE_LONG_BYTES = 6
 
@@ -161,7 +186,8 @@ def declared(arm):
     io_seed = {addrs.SHIFTER_RESOLUTION: resolution_byte(arm), PEN_15: PEN_15_COLOUR[0], PEN_15 + 1: PEN_15_COLOUR[1]}
     if arm.blitter == PRESENT:
         io_seed.update({BLITTER_WORD: BLITTER_WORD_BYTES[0], BLITTER_WORD + 1: BLITTER_WORD_BYTES[1]})
-    faults = (aes_boot.THE_BLITTER_PROBE,) if arm.blitter == ABSENT else ()
+    import bx                           # (it imports boot_floppy, which imports this module through boot_late)
+    faults = bx.probe_faults() if arm.blitter == ABSENT else ()
     return dict(io_seed=io_seed, hw_seed={addrs.MFP_GPIP: GPIP_OF[arm.monitor]}, faults=faults)
 
 
@@ -199,13 +225,19 @@ def _profiled(run):
         emu.prof_enable(False)
 
 
+def _cycles_in(spans):
+    return sum(emu.prof_cycles(lo, hi) for lo, hi in spans)
+
+
 def _vet_who_ran(label, ran, not_ran):
-    """WHO RAN, off the profile just taken: no cycle in `not_ran` (ours that ran the ROM's slice would be measured equal
-    on the ROM's instructions — the false green); `ran` the cycles in the span that should run, returned."""
-    spent = emu.prof_cycles(*not_ran)
-    if spent:
-        raise boot.Refused(f"{label}: the run executed [{not_ran[0]:#x}, {not_ran[1]:#x}) — {spent} cycles of it")
-    return emu.prof_cycles(*ran)
+    """WHO RAN, off the profile just taken: no cycle in any span of `not_ran` (ours that ran the ROM's slice, or a routine
+    the BX product ports, would be measured equal on the ROM's instructions — the false green); the cycles in the spans
+    `ran` that should run, returned."""
+    for lo, hi in not_ran:
+        spent = emu.prof_cycles(lo, hi)
+        if spent:
+            raise boot.Refused(f"{label}: the run executed [{lo:#x}, {hi:#x}) — {spent} cycles of it")
+    return _cycles_in(ran)
 
 
 def answered_poll(machine):
@@ -219,14 +251,18 @@ def answered_poll(machine):
     return machine._replace(registers=registers)
 
 
-def _run(machine, until, arm, laid, own, not_ran):
+def _run(machine, until, arm, laid, own, not_ran, bx_laid=False):
     """`arm` run from `machine` to `until`, leg by leg — a leg stopped at the sync wait's poll continues from
-    `answered_poll` — each leg profiled: `Shore` of the legs joined, its own cycles `own`'s summed."""
+    `answered_poll` — each leg profiled: `Shore` of the legs joined, its own cycles (in the spans `own`) summed. `bx_laid`:
+    the BX product among `laid` — each leg refused by name if it ran the ROM's bytes inside its span (R-BX1c-5)."""
+    import bx
     legs, spent = [], 0
     while True:
         def leg():
             done = boot.run(machine, {until, SYNC_POLL}, laid=laid, **declared(arm))
-            return done, _vet_who_ran(machine.label, own, not_ran) if not_ran else emu.prof_cycles(*own)
+            if bx_laid:
+                bx.refuse_the_span_s_rom_bytes(machine.label, laid)
+            return done, _vet_who_ran(machine.label, own, not_ran) if not_ran else _cycles_in(own)
         done, cycles = leg() if laid else _profiled(leg)
         legs.append(done)
         spent += cycles
@@ -242,16 +278,18 @@ def _run(machine, until, arm, laid, own, not_ran):
 def the_rom_s(arm, until=SPAN[1], laid=None):
     """The ROM's own slice of `arm` from its machine at `$fc03e0` to `until` (`laid`: with an overlay it must not reach —
     the ROM's shore with and without it)."""
-    return _run(labelled(arm), until, arm, laid, SPAN, our_span(laid) if laid else None)
+    return _run(labelled(arm), until, arm, laid, the_rom_s_own_spans(), spans_of(laid) if laid else None)
 
 
 def our_side(arm, until=SPAN[1], code=None):
-    """OUR slice of `arm` from the same machine, on its overlay (the product, or `code`), entered at our entry where the
-    ROM's stands; refused by name if it ran a cycle of the ROM's slice."""
-    laid = overlay(code)
+    """OUR slice of `arm` from the same machine, on its overlay (the product, or `code`) with the BX product beside it
+    (R-BX-11), entered at our entry where the ROM's stands; refused by name if it ran a cycle of the ROM's slice or of a
+    routine the BX product ports (past its jump)."""
+    import bx
+    laid = laid_with_bx(code)
     machine = boot.entered_at(labelled(arm), product().base)
-    machine = machine._replace(label=f"{machine.label}; {laid.label}")
-    shore = _run(machine, until, arm, laid, our_span(laid), SPAN)
+    machine = machine._replace(label=f"{machine.label}; {boot.label_of(laid)}")
+    shore = _run(machine, until, arm, laid, spans_of(laid), (SPAN, *bx.never_run(bx.PORTED)), bx_laid=True)
     assert shore.own, f"{machine.label}: the run never executed our code"
     return shore
 
@@ -308,6 +346,8 @@ def differences(the_rom_s, ours, arm, code=None):
         found.append(f"ram, first at {first:#x}")
     if the_rom_s.stored != ours.stored:
         found.append("stored: the addresses stored differ")
+    import bx
+    ours = bx.with_faults_mapped(ours)                  # R-BX2-1: our probe's frame's stacked PC, mapped back alone
     for surface in LEDGERS:
         if getattr(the_rom_s, surface) != getattr(ours, surface):
             found.append(f"{surface}: {len(getattr(the_rom_s, surface) or ())} against ours "

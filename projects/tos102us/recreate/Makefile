@@ -561,7 +561,7 @@ test guarded gates: $(BOOTFLOPPY_BIN)
 BX_DIR       := build/bx
 BX_ELF       := $(BX_DIR)/bx.elf
 BX_BIN       := $(BX_DIR)/bx.bin
-BX_SRC       := src/bios/bx/bx.c
+BX_SRC       := src/bios/bx/probe.S src/bios/bx/bx.c
 BX_CFLAGS    := $(BENCH_CFLAGS) -Wframe-larger-than=0 --param=min-pagesize=0 \
                 $(foreach register,d1 d2 d3 d4 d5 d6 d7 a1 a2 a3 a4 a5 a6,-ffixed-$(register))
 BX_LAID_AT   := $(call laid_at,BX_LAID_AT,include/bios/bx.h)
@@ -571,7 +571,7 @@ endif
 
 $(BX_ELF): $(BX_SRC) $(PROJECT_HEADERS) atari/target.mk $(PROJECT_MAKEFILE)
 	@mkdir -p $(BX_DIR)
-	m68k-elf-gcc $(BX_CFLAGS) -Wl,--build-id=none -Wl,-e0 -Wl,-Ttext=$(BX_LAID_AT) $(BX_SRC) -o $@
+	m68k-elf-gcc $(BX_CFLAGS) -Wl,--build-id=none -Wl,-e0 -Wl,-Ttext=$(BX_LAID_AT) -Wl,--defsym=bx_memory=0 $(BX_SRC) -o $@
 
 $(BX_BIN): $(BX_ELF)
 	m68k-elf-objcopy -O binary $(BX_ELF) $(BX_BIN)

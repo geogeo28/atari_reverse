@@ -28,6 +28,8 @@
 
 #include "addrs.h"
 #include "bios/bx.h"
+#include "vdi/linea.h"
+#include "xbios/blitmode.h"
 
 /* What a call into the ROM's text may leave changed that the compiler could hold: D0 / A0 (its only registers), the
  * flags, memory. The fixed registers it changes are the ROM's leftovers, which the C never holds anything in. */
@@ -123,5 +125,85 @@ uint32_t bx_xconin_prt(void)
                       "jmp (%c2).l"
                       : : "i"(BX_ROM_PRINTER_STROBE_LOW), "i"(PSG_PORT_B), "i"(BX_ROM_GIACCESS_BODY) : "memory");
     __builtin_unreachable();
+}
+
+/* ---- BX2: XBIOS Blitmode ($fc0ef6) and the Line-A's body vectors ------------------------------------------------------
+ * Blitmode's own registers, which its ROM leaves to the caller: D4 the probe's answer, D5 the mode bits a set may give
+ * (all but bit 0 without a blitter), D3 the mode before the call. Fixed (BX_CFLAGS), so GCC holds nothing else in them. */
+register uint16_t probe_answer __asm__("d4");
+register uint16_t settable_modes __asm__("d5");
+register uint16_t previous_mode __asm__("d3");
+register volatile uint32_t *body_vector __asm__("a1");   /* the fill's A1: left past the tenth vector, as the ROM's */
+
+/* `blit_mode_get`'s image on target: the machine's own memory, a symbol the link rule puts at 0 (`--defsym`) — a literal
+ * null would be a null dereference to GCC, which ends the function there with a `trap #7` (`staged_call.h`'s
+ * target_image note), where the symbol keeps the ROM's absolute `move.w $2a44,d0`. */
+extern const uint8_t bx_memory[] __attribute__((aligned(2)));
+#define LINEA_LONG(address) (*(volatile uint32_t *)(address))
+#define LINEA_WORD(address) (*(volatile uint16_t *)(address))
+#define BODY_VECTOR_DBF_COUNT (LINEA_VECTOR_COUNT - 1)  /* `moveq #9,d0` + `dbf`: ten passes */
+
+/* $fc4e06 — blit_mode_get. */
+uint16_t bx_blit_mode_get(void)
+{
+    return blit_mode_get(bx_memory);
+}
+
+/* $fc4dde — the mode in D0 kept, and the ten body vectors filled from the set it names (bit 0: the blitter's, else the
+ * CPU's), each set read through its pointer in RAM. THE COPY IS THE ROM'S TWO INSTRUCTIONS under its `dbf` (GCC builds
+ * no `dbf`: a count and a compare; the R-P4c-2 fill idiom), so D0 leaves as the counter run out, A0 / A1 past the sets. */
+void bx_blit_mode_set(void)
+{
+    register uint16_t mode __asm__("d0");
+    register const volatile uint32_t *set __asm__("a0");
+
+    __asm__ volatile ("" : "=d"(mode));
+    LINEA_WORD(LINEA_BLIT_MODE) = mode;
+    set = (const volatile uint32_t *)LINEA_LONG(LINEA_CPU_SET_PTR);
+    if (mode & LINEA_BLIT_MODE_BLITTER_MASK)
+        set = (const volatile uint32_t *)LINEA_LONG(LINEA_BLITTER_SET_PTR);
+    body_vector = (volatile uint32_t *)LINEA_VECTORS;
+    __asm__ volatile ("moveq #%c2,%%d0\n"
+                      "1:\tmove.l (%0)+,(%1)+\n\t"
+                      "dbf %%d0,1b"
+                      : "+a"(set), "+a"(body_vector) : "i"(BODY_VECTOR_DBF_COUNT) : "d0", "memory");
+}
+
+/* $fca99e — the two sets named, then the mode set's fill with the caller's D0 (the boot's: the probe's answer). */
+void bx_linea_set_body_vectors(void)
+{
+    LINEA_LONG(LINEA_CPU_SET_PTR) = LINEA_CPU_SET;
+    LINEA_LONG(LINEA_BLITTER_SET_PTR) = LINEA_BLITTER_SET;
+    __asm__ volatile ("jra bx_blit_mode_set" : : : "memory");
+    __builtin_unreachable();
+}
+
+/* $fc0ef6 — XBIOS $40 Blitmode(mode): the old mode answered; a non-negative mode set, bit 0 kept only where the probe
+ * found a blitter and bit 1 that answer's own. The mode is the word at 4(sp) — the high word of the long C sees there,
+ * read into D0's low word alone as the ROM's `move.w`, whose own N the query's `bmi` takes (a query leaves D0's high word
+ * what the probe left; a C test would add a `tst.w`).
+ * Each of D3-D5 is said once and read from its register (IN_ITS_REGISTER): left to CSE, GCC keeps a copy of the probe's
+ * answer in A0 and fails to `or` it as a word. */
+uint16_t bx_blitmode(int32_t mode_word_above)
+{
+    register uint16_t value __asm__("d0");
+
+    __asm__ volatile ("bsr.w bx_blitter_probe" : "=d"(value) : : "a0", "cc", "memory");
+    probe_answer = value;
+    settable_modes = value;
+    IN_ITS_REGISTER(probe_answer);
+    settable_modes = settable_modes >> 1 | (uint16_t)~LINEA_BLIT_MODE_BLITTER_MASK;
+    IN_ITS_REGISTER(settable_modes);
+    value = bx_blit_mode_get();
+    previous_mode = value;
+    IN_ITS_REGISTER(previous_mode);
+    __asm__ goto ("move.w %[mode],%%d0\n\t"
+                  "bmi.s %l[query]"
+                  : : [mode] "m"(*(const int16_t *)&mode_word_above) : "d0", "cc" : query);
+    __asm__ volatile ("" : "=d"(value));                /* D0 as the `move.w` left it (asm goto takes no output here) */
+    value = (value & settable_modes) | probe_answer;
+    __asm__ volatile ("jbsr bx_blit_mode_set" : "+d"(value) : : "a0", "cc", "memory");
+query:
+    return previous_mode;
 }
 #endif

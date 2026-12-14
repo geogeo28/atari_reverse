@@ -1778,8 +1778,9 @@ def is_a_boot_launch_slice(row):
 # THE BOOT'S DISPLAY SLICE (boot B5; rulings D5, D8, D9, "ROM-window overlay", "Own link rule"): `src/boot/display/display.c`
 # laid over the ROM window (A LABELLED STAGING), both shores from the ROM's own machine at $fc03e0 on WARM and COLD, one
 # row per colour arm (the resolution byte, the blitter ABSENT or PRESENT); each shore on its OWN cycles, the ROM's routines
-# both run (the probe, the Line-A's set-up, the console's re-init, the hooks) in neither column, every observable surface
-# held (`boot_display.differences`).
+# both run (the console's re-init, the hooks) in neither column, every observable surface held (`boot_display.differences`).
+# SINCE BX2 (R-BX-11) the probe, the Line-A's set-up and its mode set are the BX product's on ours, laid beside the overlay:
+# in each shore's own column (ours the BX pieces' cycles, the ROM's its text of them).
 BOOT_DISPLAY_SLICE_FUNCTION = "BOOT display (C)"
 BOOT_DISPLAY_SLICE_CASE = "LABELLED STAGING (ROM-window overlay): B5 [${start:x}, ${stop:x}), {name}"
 
@@ -4415,16 +4416,18 @@ def boot_floppy_call_on(name):
     return measured
 
 
-def bx_call_on(name):
+def bx_call_on(name, bench):
     """A BX CALL ON BOTH SHORES' `Measurement`: every held surface equal (`bx.priced`, refused by name otherwise), each shore
     its own (ours our jumps and body, the ROM's the text its ports replace); the dispatcher and the ROM's routines both run
-    beside it (`boot_rest`)."""
+    beside it (`boot_rest`). A call ENTERED AT A PORT'S OWN JUMP (BX2's: Blitmode, the Line-A vector set) has the oracle's
+    entry charge in that jump's cycles — the charge the ROM's column carries at its own entry too — so the jump the verdict
+    nets is the profile's less that charge, `bench.overhead` (measured through both doors, never typed)."""
     price = bx.priced(name)
     OUR_RUN.append(OurRun(bx.PORTED[bx.port_of(bx.CALLS[name])].symbol, _cycles_in(AES_OWN_SPANS), False, 0))
     ours, the_rom_s = price.own
     measured = Measurement((price.the_rom_s.instructions, the_rom_s), (price.ours.instructions, ours), (0, 0))
     measured.boot_rest = price.rest
-    measured.bx_jump = price.jump
+    measured.bx_jump = price.jump - (bench.overhead[1] if bx.CALLS[name].entry in bx.PORTED else 0)
     measured.bx_whole = (price.ours.cycles, price.the_rom_s.cycles)
     return measured
 
@@ -4493,11 +4496,12 @@ BOOT_LATE_SLICE_LINE = ("{indent}  a slice of the boot in C on its own cycles (t
                         "every ledger, the faults, the answers (`boot_late.differences`)")
 
 
-BOOT_DISPLAY_SLICE_LINE = ("{indent}  a slice of the boot in C on its own cycles (the overlay's on ours, the ROM's slice on its); "
-                           "instructions each run's whole; the probe, the Line-A's set-up, the console's re-init and the "
-                           "cartridge hooks both run {rest} cycles, held equal, in neither column; held: every register, the "
-                           "megabyte with the hooks' return mapped back, the stores, every ledger, the faults "
-                           "(`boot_display.differences`)")
+BOOT_DISPLAY_SLICE_LINE = ("{indent}  a slice of the boot in C on its own cycles (ours the overlay's and the BX product's — the "
+                           "probe, the Line-A's set-up, its mode set — the ROM's its slice's and its text of those three); "
+                           "instructions each run's whole; the console's re-init and the cartridge hooks both run {rest} "
+                           "cycles, held equal, in neither column; held: every register, the megabyte with the hooks' return "
+                           "mapped back, the stores, every ledger, the faults with our probe's stacked PC mapped back "
+                           "(R-BX2-1) (`boot_display.differences`)")
 
 
 BOOT_LAUNCH_SLICE_LINE = ("{indent}  a slice of the boot as the ROM's bytes on its own cycles (the overlay's on ours, the launch's text and "
@@ -5619,7 +5623,7 @@ def _measured_on_its_path(row, bench):
     if is_a_boot_floppy_call(row):
         return boot_floppy_call_on(row.registered)
     if is_a_bx_call(row):
-        return bx_call_on(row.registered)
+        return bx_call_on(row.registered, bench)
     if is_measured_at_its_arrival(row):     # ...on the blob that prices it as shipped, as the kit's path chooses one
         return at_its_arrival_on(shipped_bench() if ships_through_a_call(row) else bench, row.registered,
                                  aes_ctlmgr.HANDLED[row.registered])

@@ -23,6 +23,7 @@
 #include "vdi/helpers.h"
 #include "vdi/inquire.h"
 #include "vdi/vdi.h"
+#include "xbios/blitmode.h"
 
 #define WORD_BYTES 2
 #define LONG_BYTES 4
@@ -134,13 +135,6 @@ void vdi_vqt_attributes(uint8_t *image)
     answer_points(image, VQT_PTSOUT_POINTS);
     answer_words(image, VQT_INTOUT_WORDS);
     wr16(image + VDI_RESULT, VDI_RESULT_SET);
-}
-
-/* $fc4e06 — the blit mode the drawing vectors were filled for, which XBIOS Blitmode also reads
- * ($fc0f02): `move.w LINEA_BLIT_MODE,d0 / rts`. */
-static uint16_t blit_mode_get(const uint8_t *image)
-{
-    return be16(image + LINEA_BLIT_MODE);
 }
 
 /* $fcb8d0 — vq_extnd (102): intin[0] = 0 answers v_opnwk's tables again (SIZ_TAB, DEV_TAB); anything

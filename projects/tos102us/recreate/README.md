@@ -2405,7 +2405,7 @@ checkmedia's Floprd timeout $44, equal on both shores). The chain's gem_entry se
 floprw's return into Rwabs and Floprd's return into floprw (`boot_chain.UPPER_DRIVER_S_DEAD_FRAMES`). The −16 verify
 failure stays unpinned by name (R-UD-13).
 
-### THE BX PRODUCT AND ITS ROW KIND — the rest of the BIOS / XBIOS, ported at ROM entries (`src/bios/bx/`, `test/bx.py`, boot BX1a, BX1b)
+### THE BX PRODUCT AND ITS ROW KIND — the rest of the BIOS / XBIOS, ported at ROM entries (`src/bios/bx/`, `test/bx.py`, boot BX1a, BX1b, BX2)
 
 **The driver's three BIOS-region helpers** (BX1c, R-BX1c-1..4, R-BX-13): the critical-error call `$fc07e8`, the odd
 buffer's bounce `$fc0c0c` and hdv_boot's thunk `$fc0c2e` are ported into the floppy product, linked LAST in `upper.c`
@@ -2435,6 +2435,19 @@ on all 8 chains, with the span filled with `illegal` on every run of it — each
 `boot_launch.run` — and requires it equal on every surface; its sensitivity checks fill a word each leg runs (v_clrwk's
 first, B5's; GEMDOS's trap entry's first, B4's alone) and require a named difference. BX1a laid it empty; BX1b
 ports Bconin PRT: `$fc2104`, Bconin AUX: `$fc2150` and rs232_prime_if_idle `$fc21c2` (`bx.PORTED`).
+
+**Blitmode and the Line-A vector set** (BX2, R-BX2-1/2): XBIOS Blitmode `$fc0ef6`, the blitter probe `$fc0f1a`, the mode
+set `$fc4dde`, blit_mode_get `$fc4e06` and the Line-A vector set `$fca99e`, each with its jump. The probe is
+`src/bios/bx/probe.S`, the ROM's 42 bytes but the handler longword (it catches its own bus error and reloads SP: no C
+body can say that), linked first, with NO C TWIN (R-BX2-2); `blit_mode_get` lives once in `include/xbios/blitmode.h`,
+shared with `src/vdi/inquire.c` (on target its image is `bx_memory`, which the link rule's `--defsym` puts at 0). The
+probe's bus error is taken on both shores (`bx.Call.faults`, declared for both probes); the frames differ in the stacked
+PC alone, so IN THE `faults` LEDGER ONLY a frame whose PC is exactly our touch + 4 is compared as the ROM's `$fc0f38`
+(`bx.mapped_faults`, R-BX2-1; each other field held exactly). B5 and the chain LAY THE PRODUCT
+(`boot_display.laid_with_bx`): `display.c`'s `bsr $fc0f1a` / `jsr $fca99e` reach our jumps in place; each shore's own column carries the
+ports (R-BX-11: the ROM's its text of them), the who-ran check covers `bx.never_run`, and the span refusal runs on every
+laid leg. A BX2 row is entered at its port's own jump, so the oracle's entry charge lands in that jump: tier3 nets the
+jump less `bench.overhead[1]`.
 
 The row kind (R-BX1-6): a BIOS / XBIOS call on BOTH shores as image runs (no host twin) — a Tier 1 case's machine entered
 at its ROM entry (Bconin, for BX1's AUX: / PRT: calls), the ROM's run to the return and ours with the product laid,
@@ -5282,8 +5295,10 @@ recreate/
 │                       and their primitives in C, target only, its
 │                       own rule into `build/bootfloppy/` at FLOPPY_LAID_AT;
 │                       `src/bios/bx/` with `include/bios/bx.h`: the BX product (the rest of the BIOS /
-│                       XBIOS at ROM entries, boot BX1b: three ports), target only, its own rule into `build/bx/`
-│                       at BX_LAID_AT — laid only on runs that never execute the ROM's VDI / Line-A text)
+│                       XBIOS at ROM entries, boot BX1b: three ports; BX2: five more, `probe.S` the ROM's
+│                       bytes, `include/xbios/blitmode.h` shared with the VDI), target only, its own rule into
+│                       `build/bx/` at BX_LAID_AT — laid on the BX rows, B5 and the chain; no laid run executes
+│                       a ROM byte inside its span)
 ├── atari/              what SHIPS: target.mk (the flags and include paths EVERY 68000 build uses),
 │                       shim_include/ (the target halves of the kit's off-target headers), the
 │                       rebuilt ROM image and the two measurement programs

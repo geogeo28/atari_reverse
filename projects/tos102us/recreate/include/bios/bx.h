@@ -57,4 +57,15 @@
 #define BX_MFP_TSR_OFFSET          0x2c       /* TSR off the MFP's base `$fffa01` (`44(a2)`) */
 #define BX_PSG_MIXER_PORT_B_INPUT  0x7f       /* `andi.b #$7f,d0`: mixer bit 7 clear, port B an input */
 
+/* ---- BX2: XBIOS Blitmode and the Line-A's body vectors (each ported entry a `jmp`, R-P4-2) ------------------------------ */
+#define BX_ROM_BLITMODE            0xfc0ef6   /* XBIOS $40: the probe, the old mode answered, a non-negative mode set */
+#define BX_ROM_BLITTER_PROBE       0xfc0f1a   /* D0 2 where `tst.w $ffff8a00` does not fault, 0 where it does */
+#define BX_ROM_BLIT_MODE_SET       0xfc4dde   /* D0 the mode: kept at $2a44, the ten body vectors filled for it */
+#define BX_ROM_BLIT_MODE_GET       0xfc4e06   /* `move.w $2a44,d0 / rts` */
+#define BX_ROM_BLIT_MODE_GET_END   0xfc4e0e   /* ...and the blitter set's table right past it */
+#define BX_ROM_LINEA_SET_VECTORS   0xfca99e   /* the two sets named at $2a40 / $2a3c, then the mode set's fill */
+#define BX_ROM_LINEA_SET_VECTORS_END 0xfca9b8 /* ...past its `jmp $fc4dde`: console_reinit's cell-table setup */
+#define BX_BLITTER_REGISTERS_SHORT (-0x7600)  /* `tst.w $8a00(a0)`, A0 = 0: the blitter's first register, sign-extended */
+#define BX_BLITTER_PRESENT         2          /* `moveq #2,d0`: the probe's answer where the access did not fault */
+
 #endif /* TOS102US_BIOS_BX_H */

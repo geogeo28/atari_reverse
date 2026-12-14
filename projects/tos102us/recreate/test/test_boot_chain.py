@@ -58,7 +58,9 @@ def cold_pair():
 # since D4 P4a our lower floppy driver's jumps laid at the ROM entries it ports (the probe; P4b Floprd, Flopver; P4c Flopwr,
 # Flopfmt),
 # each to its glue entry (R-P4-2); since D4 UD1 the upper driver's, hdv_init and hdv_boot, each to its C (R-UD-3); since
-# BX1c the body's own critical call's tail jump to the default handler `$fc07ee` (R-BX1c-3).
+# BX1c the body's own critical call's tail jump to the default handler `$fc07ee` (R-BX1c-3); since BX2 the BX product B5
+# lays (R-BX-11): its body's one `jmp` (Bconin(PRT:)'s tail into Giaccess's body `$fc2eac`, no slice start) and the jump laid
+# at each ROM entry it ports, each to its symbol.
 EVERY_JMP_INTO_THE_ROM = {"head": {}, "blob": {0xfc03b6: 1, 0xfc03e0: 1}, "display": {0xfc0452: 2, 0xfc0e1a: 1},
                           "late": {0xfc047a: 1}, "launch": {0xfc0030: 1}, "floppy": {0xfc07ee: 1},
                           "floppy jump 0xfc0f44": {0xfcd3d4: 1}, "floppy jump 0xfc1560": {0xfcd43c: 1},
@@ -67,7 +69,12 @@ EVERY_JMP_INTO_THE_ROM = {"head": {}, "blob": {0xfc03b6: 1, 0xfc03e0: 1}, "displ
                           "floppy jump 0xfc1340": {0xfcd810: 1}, "floppy jump 0xfc1714": {0xfcd508: 1},
                           "floppy jump 0xfc173a": {0xfcc4b0: 1}, "floppy jump 0xfc1782": {0xfcc400: 1},
                           "floppy jump 0xfc1858": {0xfcc430: 1}, "floppy jump 0xfc1916": {0xfcc448: 1},
-                          "floppy jump 0xfc1ae2": {0xfcc418: 1}}
+                          "floppy jump 0xfc1ae2": {0xfcc418: 1},
+                          "bx": {0xfc2eac: 1},
+                          "bx jump 0xfc0ef6": {0xfcdd00: 1}, "bx jump 0xfc0f1a": {0xfcdc00: 1},
+                          "bx jump 0xfc2104": {0xfcdc94: 1}, "bx jump 0xfc2150": {0xfcdc48: 1},
+                          "bx jump 0xfc21c2": {0xfcdc2c: 1}, "bx jump 0xfc4dde": {0xfcdcce: 1},
+                          "bx jump 0xfc4e06": {0xfcdcc6: 1}, "bx jump 0xfca99e": {0xfcdcee: 1}}
 NOT_A_SLICE_START = 0xfc0454            # inside B6's own span: an exit there is no slice's start
 APPENDED_EXIT = 0xfc0460
 
@@ -364,7 +371,8 @@ def test_the_union_of_the_ported_spans_is_every_slice_s(cold_pair):
     """Every span the boot ports is in the union, and ours spends none of it in any step (the vet ran: measured 0)."""
     _rom, ours = cold_pair
     assert set(bc.PORTED_UNION) == {name for name in bc.spans() if name.startswith("the ROM's")} - {
-        "the ROM's window", "the ROM's trap leas", "the ROM's floppy driver", "the ROM's floppy driver ours still runs"}
+        "the ROM's window", "the ROM's trap leas", "the ROM's floppy driver", "the ROM's floppy driver ours still runs",
+        "the ROM's BX text"}
     assert all(step.spent[name] == 0 for step in ours for name in bc.PORTED_UNION)
 
 
@@ -628,16 +636,18 @@ def test_a_foreign_xbios_vector_is_still_refused(what):
 # D4 UD3a B4 runs our Rwabs and checkmedia too: ours +668, the ROM's +662 (the blank disk's one Rwabs past its Mediach,
 # floprw the ROM's on both shores and in neither column), in every chain. Since D4 UD3b B4 runs our floprw (and getiword's
 # jump is laid): ours +1,236, the ROM's +1,254 (the blank disk's one floprw of one sector), in every chain. Since BX1c
-# hdv_boot's thunk `$fc0c2e` is each shore's own (ours the ROM's instructions, R-BX1c-4): +44 on both, in every chain.
+# hdv_boot's thunk `$fc0c2e` is each shore's own (ours the ROM's instructions, R-BX1c-4): +44 on both, in every chain. Since BX2
+# B5 runs our Blitmode probe and Line-A vector set (R-BX2-1/2): ours +594, the ROM's +592 with no blitter; ours +610, the
+# ROM's +608 with one (the ROM's ported BX text, `bc.replaced_calls`) — moves reported, not accepted.
 OWN = {
-    "boot chain, WARM": (2616320, 2651090),
-    "boot chain, COLD": (5534396, 5569166),
-    "boot chain, WARM, mono, ST low, blitter ABSENT": (2616380, 2651146),
-    "boot chain, WARM, colour, ST low, blitter PRESENT": (2616320, 2651090),
-    "boot chain, WARM, colour, ST medium, blitter ABSENT": (2616350, 2651116),
-    "boot chain, COLD, mono, ST low, blitter ABSENT": (5534456, 5569222),
-    "boot chain, COLD, colour, ST low, blitter PRESENT": (5534396, 5569166),
-    "boot chain, COLD, colour, ST medium, blitter ABSENT": (5534426, 5569192),
+    "boot chain, WARM": (2616914, 2651682),
+    "boot chain, COLD": (5534990, 5569758),
+    "boot chain, WARM, mono, ST low, blitter ABSENT": (2616974, 2651738),
+    "boot chain, WARM, colour, ST low, blitter PRESENT": (2616930, 2651698),
+    "boot chain, WARM, colour, ST medium, blitter ABSENT": (2616944, 2651708),
+    "boot chain, COLD, mono, ST low, blitter ABSENT": (5535050, 5569814),
+    "boot chain, COLD, colour, ST low, blitter PRESENT": (5535006, 5569774),
+    "boot chain, COLD, colour, ST medium, blitter ABSENT": (5535020, 5569784),
 }
 
 

@@ -9,8 +9,13 @@ PC-relative, is the VDI's or the Line-A's own (pinned exactly, its one false pos
 lays the product — is the ROM's own run with the WHOLE span filled with `illegal` and without it, on every surface; and so
 is our whole boot to gem_entry (the chain's fill proof, with its sensitivity: one word it runs filled is named).
 
-THE PORTS (BX1b, `src/bios/bx/bx.c`): Bconin(PRT:), Bconin(AUX:) and `$fc21c2`, each its byte aim (R-BX1b-1: the ROM's bytes
-and the widening of each call out of `bsr`'s reach, derived from the ROM's text and pinned) within 1.10.
+THE PORTS (BX1b, `src/bios/bx/bx.c`): Bconin(PRT:), Bconin(AUX:) and `$fc21c2`; (BX2) XBIOS Blitmode, the mode set, blit_mode_get
+and the Line-A vector set in C, and the blitter probe as the ROM's bytes (`probe.S`, R-BX2-2: pinned to the ROM's text but
+the handler longword) — each its byte aim (R-BX1b-1: the ROM's bytes and the widening of each call out of `bsr`'s reach,
+derived from the ROM's text and pinned) within 1.10.
+
+THE PROBE'S BUS ERROR (R-BX2-1): our frame's stacked PC mapped back to the ROM's `$fc0f38` in the `faults` ledger alone —
+pinned: the frame unmapped, or ours a word off, is named; any other field of it changed is named.
 
 THE ROW KIND (`bx.py`): a Tier 1 case's machine at Bconin (and Bconout(AUX:), R-BX1b-2), both shores image runs. Its POSITIVE:
 the product laid, each call is the ROM's on every surface — and a laid RELAY of the no-flow path (test-only bytes, below) is too, priced each shore its own.
@@ -26,6 +31,7 @@ import pytest
 
 from harness import BASE_IMAGE, addrs, emu
 
+import aes_boot
 import boot
 import boot_chain
 import boot_display
@@ -43,6 +49,12 @@ RTS, BRA_W = 0x4e75, 0x6000
 # The ROM's two driver texts the ports replace: AUX: to its `rts` (`$fc2198`), PRT: to its tail `bra.w Giaccess`.
 AUX_TEXT, PRT_TEXT = bx.PORTED[AUX].rom_text, bx.PORTED[PRT].rom_text
 PRIME = bx.PRIME_IF_IDLE
+BLITMODE, PROBE, MODE_SET, MODE_GET, LINEA = (bx.BLITMODE, bx.BLITTER_PROBE, bx.BLIT_MODE_SET, bx.BLIT_MODE_GET,
+                                              bx.LINEA_SET_VECTORS)
+BX2_PORTS = (BLITMODE, PROBE, MODE_SET, MODE_GET, LINEA)
+BCON_CALLS = tuple(name for name, call in bx.CALLS.items() if call.driver not in (BLITMODE, LINEA))
+BX2_CALLS = tuple(name for name in bx.CALLS if name not in BCON_CALLS)
+ENTERED_AT_A_JUMP = tuple(name for name, call in bx.CALLS.items() if call.entry in bx.PORTED)
 PHASE_NEEDS = 5 * 1024                  # the phase's ~5 KB (R-BX1-5: "sized for the whole BX phase")
 XON = addrs.CON_DC1                     # XON is DC1, ^Q: the ROM's `move.b #$11,33(a0)` ($fc218e)
 PSG_PORT_A_RTS = boot_hwinit.CONSTANTS["PSG_PORT_A_RTS"]
@@ -66,7 +78,12 @@ LEA_PC_MASK, LEA_PC = 0xf1ff, 0x41fa                          # lea (d16,pc),An
 # Each call's deepest store under its entry SP, on BOTH shores (the floppy's per-row pin): no-flow and the other two AUX:
 # arms stop at ring_get's frame, the idle XON goes on into the transmitter's prime, PRT: through Giaccess.
 DEPTHS = {bx.AUX_NO_FLOW: 0x8, bx.AUX_XON: 0xc, bx.AUX_XON_BUSY: 0x8, bx.AUX_RTS: 0x8, bx.PRT_BUSY: 0x28, bx.AUX_OUT: 0xe,
-          bx.AUX_WRAPPED: 0x8, bx.AUX_AT_THE_MARK: 0xc, bx.AUX_NOT_HELD_OFF: 0x8}
+          bx.AUX_WRAPPED: 0x8, bx.AUX_AT_THE_MARK: 0xc, bx.AUX_NOT_HELD_OFF: 0x8,
+          # BX2: Blitmode under its probe's `bsr` — with no blitter the bus error's fourteen-byte frame below it — and the
+          # Line-A vector set, which pushes nothing.
+          **dict.fromkeys((bx.QUERY_NONE, bx.SET_BLITTER_NONE, bx.SET_HIGH_NONE), 0x12),
+          **dict.fromkeys((bx.QUERY_ONE, bx.QUERY_SIGN, bx.SET_CPU_ONE, bx.SET_BLITTER_ONE, bx.SET_HIGH_ONE), 0x4),
+          **dict.fromkeys((bx.LINEA_NONE, bx.LINEA_ONE), 0)}
 AUX_FLOW_TAIL = (0xfc2162, 0xfc2196)    # AUX:'s flow tail, past `tst.b 32(a0) / beq` ($fc215c): mode 0 never enters it
 
 
@@ -84,11 +101,13 @@ def test_the_span_lies_past_the_floppy_s_in_the_rom_s_fc_page_and_is_sized_for_t
     assert bx.SPAN[1] - bx.SPAN[0] >= PHASE_NEEDS
 
 
-def test_the_product_is_linked_at_its_laid_address_and_holds_the_three_ports():
-    """BX1b: each port's symbol in the product, its ROM text the entry to the next routine's; every call priced."""
+def test_the_product_is_linked_at_its_laid_address_and_holds_the_eight_ports():
+    """BX1b's three and BX2's five: each port's symbol in the product, its ROM text the entry to the next routine's; every
+    call priced."""
     product = bx.product()
     assert product.base == bx.SPAN[0]
-    assert set(bx.PORTED) == {PRT, AUX, PRIME} and all(port.symbol in product.symbols for port in bx.PORTED.values())
+    assert set(bx.PORTED) == {PRT, AUX, PRIME, *BX2_PORTS} and all(port.symbol in product.symbols
+                                                                   for port in bx.PORTED.values())
     assert (bx.PORTED[PRIME].rom_text[1] - PRIME) == PRIME_TEXT_BYTES and bx.priced_calls() == tuple(bx.CALLS)
 
 
@@ -100,11 +119,15 @@ WIDENED = {
     PRT: {0xfc2106: 2, 0xfc2110: 2, 0xfc2114: 4, 0xfc2116: 4, 0xfc211c: 4, 0xfc2120: 2},     # Giaccess x2, strobe, BUSY, ...
     AUX: {0xfc2156: 2, 0xfc2188: 2},                                                         # ring_get, the RTS clear
     PRIME: {0xfc21d4: 2},                                                                    # the transmitter's prime
+    # BX2: every call is one port's of another (Blitmode's of the probe, the get and the set; the Line-A set's `jmp` of the
+    # set) — by name in the product, none widened.
+    **dict.fromkeys(BX2_PORTS, {}),
 }
-AIMS = {PRT: 50, AUX: 78, PRIME: 28}
+AIMS = {PRT: 50, AUX: 78, PRIME: 28, BLITMODE: 36, PROBE: 42, MODE_SET: 40, MODE_GET: 8, LINEA: 26}
 PRIME_TEXT_BYTES = 26
 BAR = 1.10                              # R-BX-10's ceiling over the aim
-OURS_BYTES = {PRT: 50, AUX: 76, PRIME: 28}      # the product's, at -O2 (BX_CFLAGS)
+OURS_BYTES = {PRT: 50, AUX: 76, PRIME: 28,      # the product's, at -O2 (BX_CFLAGS)
+              BLITMODE: 36, PROBE: 42, MODE_SET: 32, MODE_GET: 8, LINEA: 18}
 _WIDENING = {"w": 2, "s": 4}
 _BSR_OR_BRA = re.compile(r"b(?:sr|ra)([sw]) 0x([0-9a-f]+)$")
 # A `(d16,pc)` operand (`jsr` / `jmp` / `lea` / `pea` / any other) into ROM text would widen too (+2 B to abs.l), which
@@ -126,7 +149,7 @@ def _widened(entry):
     return found
 
 
-@pytest.mark.parametrize("entry", (PRT, AUX, PRIME))
+@pytest.mark.parametrize("entry", (PRT, AUX, PRIME, *BX2_PORTS))
 def test_each_port_s_byte_aim_is_its_rom_bytes_and_its_widening_and_ours_is_within_the_bar(entry):
     lo, hi = bx.PORTED[entry].rom_text
     assert _widened(entry) == WIDENED[entry]
@@ -197,14 +220,15 @@ UNDER_LOW = "the ROM's last instruction under the span, alone"
 AT_HIGH = "the ROM's instruction at the span's limit, alone"
 BELOW, ABOVE = "an `rts` just below the span", "an `rts` just past the span"
 LINEA_INIT_BY_ITS_TRAP = "$a000 (linea_init), trapped from RAM: through the Line-A dispatcher"
-LINEA_SET = "the Line-A vector set, entered: B5's call"
+# (BX2 ports the Line-A vector set: B5's OTHER call in the VDI's range below the span, console_reinit, keeps a ROM run here.)
+CONSOLE_REINIT = "console_reinit, entered: B5's call"
 VQ_COLOR_S_RTS = "vq_color's `rts`, entered: the last VDI body"
 # The trap's caller: `dc.w $a000 / rts` in the snapshot's empty TPA, under the return address (`m68k-elf-as -m68000`).
 LINEA_CALLER_AT = bx.RETURNS_TO - 0x100
 LINEA_INIT_CALLER = bytes.fromhex("a000" "4e75")
 VQ_COLOR_RTS_AT = 0xfd2ed0              # vq_color ($fd2e84)'s one `rts`
 REFUSED = (INSIDE_LOW, INSIDE_HIGH)
-OUTSIDE = (UNDER_LOW, AT_HIGH, BELOW, ABOVE, LINEA_INIT_BY_ITS_TRAP, LINEA_SET, VQ_COLOR_S_RTS)
+OUTSIDE = (UNDER_LOW, AT_HIGH, BELOW, ABOVE, LINEA_INIT_BY_ITS_TRAP, CONSOLE_REINIT, VQ_COLOR_S_RTS)
 
 
 def _stream(lo, hi):
@@ -235,7 +259,7 @@ def span_calls():
             BELOW: bx.Call(BELOW_THE_SPAN_RTS, {}, {}, None),
             ABOVE: bx.Call(ABOVE_THE_SPAN_RTS, {}, {}, None),
             LINEA_INIT_BY_ITS_TRAP: bx.Call(LINEA_CALLER_AT, {}, {LINEA_CALLER_AT: LINEA_INIT_CALLER}, None),
-            LINEA_SET: bx.Call(boot_display.CONSTANTS["ROM_LINEA_SET_VECTORS"], {}, {}, None),
+            CONSOLE_REINIT: bx.Call(boot_display.CONSTANTS["ROM_CONSOLE_REINIT"], {}, {}, None),
             VQ_COLOR_S_RTS: bx.Call(VQ_COLOR_RTS_AT, {}, {}, None)}
 
 
@@ -265,7 +289,7 @@ def test_a_laid_run_of_the_rom_s_bytes_inside_the_span_is_refused_by_name_at_bot
 @pytest.mark.parametrize("name", OUTSIDE)
 def test_a_laid_run_of_the_rom_s_text_outside_the_span_is_no_refusal(name):
     """...and outside it: the one instruction under each end and at the limit, the `rts` past each end, the text
-    R-BX1a-1 refused and R-BX1c-5 does not (the Line-A dispatcher and vector set, B5's; the last VDI body) — laid, each
+    R-BX1a-1 refused and R-BX1c-5 does not (the Line-A dispatcher, B5's console_reinit; the last VDI body) — laid, each
     stops where it should."""
     assert bx.run(name, laid=bx.pieces(), calls=span_calls()).stop == bx.stop_of(span_calls()[name])
 
@@ -303,7 +327,25 @@ COLD_CHAIN = boot_chain.SLICES["boot chain, COLD"]
 
 
 def _beside(laid, overlay):
-    return boot.overlays(*(boot.pieces_of(laid) if laid else ()), overlay)
+    """`overlay` laid beside `laid`'s pieces — where it is the filled span and a run lays the BX product (B5's, since BX2),
+    the span filled AROUND that run's own pieces in it: the ROM's bytes there are still each filled word."""
+    pieces = boot.pieces_of(laid) if laid else ()
+    if overlay.at == bx.SPAN[0] and any(bx.SPAN[0] <= piece.at < bx.SPAN[1] for piece in pieces):
+        return boot.overlays(*pieces, *_filled_around(pieces))
+    return boot.overlays(*pieces, overlay)
+
+
+def _filled_around(pieces):
+    """The span's words filled with `illegal` in every gap between `pieces` lying in it."""
+    taken = sorted((piece.at, piece.at + len(piece.code)) for piece in pieces if bx.SPAN[0] <= piece.at < bx.SPAN[1])
+    gaps, at = [], bx.SPAN[0]
+    for lo, hi in taken:
+        if lo > at:
+            gaps.append((at, lo))
+        at = max(at, hi)
+    gaps.append((at, bx.SPAN[1]))
+    return tuple(boot.overlaid(lo, struct.pack(f">{(hi - lo) // boot.WORD_BYTES}H", *[ILLEGAL] * ((hi - lo) // boot.WORD_BYTES)))
+                 for lo, hi in gaps if hi > lo)
 
 
 def _our_chain_beside(monkeypatch, chain, overlay, legs=("slices", "launch")):
@@ -361,7 +403,7 @@ def test_the_device_tables_reach_the_three_drivers_and_the_ports_texts_end_where
     assert _rom_word(AUX_TEXT[1] - boot.WORD_BYTES) == RTS and _rom_word(PRT_TEXT[1] - boot.LONG_BYTES) == BRA_W
     assert _rom_word(bx.PORTED[PRIME].rom_text[1] - boot.WORD_BYTES) == RTS
     assert bx.bcon.table_entries(addrs.XCONOUT_TABLE)[bx.DEVICE_RS232] == addrs.XCONOUT_RS232
-    assert {call.driver for call in bx.CALLS.values()} == {AUX, PRT, addrs.XCONOUT_RS232}
+    assert {call.driver for call in bx.CALLS.values()} == {AUX, PRT, addrs.XCONOUT_RS232, BLITMODE, LINEA}
 
 
 def test_each_call_returns_its_byte_down_its_own_arm():
@@ -369,7 +411,7 @@ def test_each_call_returns_its_byte_down_its_own_arm():
     (off the profile); the XON written to the idle transmitter, or left pending for a busy one; port A's RTS bit cleared;
     the printer's BUSY line read once, asserted, then port B."""
     runs, flow_tail = {}, {}
-    for name in bx.CALLS:
+    for name in BCON_CALLS:
         runs[name] = bx.run(name)
         flow_tail[name] = emu.prof_cycles(*AUX_FLOW_TAIL)      # (`bx.run` profiles every run)
     assert all(done.stop == bx.RETURNS_TO and done.machine.registers["d0"] == bx.A_BYTE for done in runs.values())
@@ -384,7 +426,7 @@ def test_each_call_returns_its_byte_down_its_own_arm():
     assert runs[bx.AUX_OUT].hardware_writes == ((addrs.MFP_UDR, 1, bx.A_BYTE),)
     # R-BX1b-4's three boundaries: over the mark past the wrap and never held off, nothing sent and the flag as staged; at
     # the mark exactly, the XON sent and the flag cleared.
-    held_off = {name: runs[name].machine.ram[bx.RS232_LOCAL_STOPPED] for name in bx.CALLS}
+    held_off = {name: runs[name].machine.ram[bx.RS232_LOCAL_STOPPED] for name in BCON_CALLS}
     assert runs[bx.AUX_WRAPPED].hardware_writes == runs[bx.AUX_NOT_HELD_OFF].hardware_writes == ()
     assert (held_off[bx.AUX_WRAPPED], held_off[bx.AUX_NOT_HELD_OFF], held_off[bx.AUX_AT_THE_MARK]) == (0xff, 0, 0)
     assert runs[bx.AUX_AT_THE_MARK].hardware_writes == ((addrs.MFP_UDR, 1, XON),)
@@ -402,7 +444,8 @@ def test_bconout_aux_s_driver_falls_into_our_prime_on_our_shore_and_the_rom_s_on
 
 
 def _deepest(done):
-    return emu.STACK_TOP - min(start for start, _length in done.stored if emu.STACK_GUARD_LO <= start < emu.STACK_TOP)
+    return emu.STACK_TOP - min((start for start, _length in done.stored if emu.STACK_GUARD_LO <= start < emu.STACK_TOP),
+                               default=emu.STACK_TOP)      # (a call that stores nothing under its entry SP: depth 0)
 
 
 def test_each_call_s_depth_is_pinned_on_both_shores_and_each_driver_s_frames_are_its_deepest():
@@ -443,7 +486,8 @@ def test_a_byte_just_under_the_frames_changed_or_stored_is_named_and_one_inside_
     assert bx.differences(name, rom, _with_ram(mine, bottom - 1)) == [f"ram, first at {bottom - 1:#x}"]
     assert bx.differences(name, rom, _with_stored(mine, bottom - 1)) == [
         f"stored: the addresses stored differ, first at {bottom - 1:#x}"]
-    assert bx.differences(name, rom, _with_ram(mine, bottom)) == []
+    if bx.CALL_FRAMES[bx.CALLS[name].driver]:          # (the Line-A vector set's call has no frames to hold a byte)
+        assert bx.differences(name, rom, _with_ram(mine, bottom)) == []
 
 
 @pytest.mark.parametrize("name, ledger", ((bx.AUX_XON, "hardware_writes"), (bx.AUX_XON, "io_reads"),
@@ -455,11 +499,19 @@ def test_each_ledger_changed_alone_is_named(name, ledger):
     assert bx.differences(name, rom, shorter) == [f"{ledger}: the ROM's and ours differ"]
 
 
-@pytest.mark.parametrize("name", bx.CALLS)
+@pytest.mark.parametrize("name", BCON_CALLS)
 def test_each_call_s_jump_is_one_laid_jump_off_the_profile(name):
     """R-BX1b-3's netted cycles, MEASURED: each call enters exactly one laid jump (its driver's, or prime's from Bconout's
     fall-in; our AUX: calls our prime by name), so its jump cycles are one `jmp` abs.l's."""
     assert bx.priced(name).jump == boot_floppy.JMP_CYCLES
+
+
+def test_a_call_entered_at_its_port_s_jump_runs_that_jump_alone_and_carries_the_entry_charge_there():
+    """BX2's calls are ENTERED AT their port's jump (the XBIOS table's Blitmode, the boot's Line-A set): each runs that one
+    jump (our Blitmode calls the probe, the get and the set by name; our Line-A set the set) — so all share one figure, the
+    jump's 12 cycles plus the oracle's entry charge, which `tier3.bx_call_on` nets off (`test_tier3.py` pins it 12)."""
+    jumps = {bx.priced(name).jump for name in ENTERED_AT_A_JUMP}
+    assert set(ENTERED_AT_A_JUMP) == set(BX2_CALLS) and len(jumps) == 1 and jumps.pop() > boot_floppy.JMP_CYCLES
 
 
 # ---- THE ROW KIND: BOTH SHORES -------------------------------------------------------------------------------------------------
@@ -520,3 +572,122 @@ def test_a_laid_jump_back_into_the_rom_s_driver_text_is_refused_by_name():
     with pytest.raises(boot.Refused, match=rf"executed the ROM's text a port replaces \[{PRT + bx.STUB_BYTES:#x}, "
                                            rf"{PRT_TEXT[1]:#x}\)"):
         bx.ours(bx.PRT_BUSY, relay(INTO_THE_ROM_CODE), ported)
+
+
+# ---- BX2: BLITMODE, THE PROBE, THE LINE-A VECTOR SET ------------------------------------------------------------------------
+# What each call leaves on the ROM's own run (ours is held to it on every surface above): the mode kept at $2a44, the ten
+# body vectors (the CPU set's table, the blitter set's, or — a query — the staged pattern untouched), D0's low word the mode
+# before (Blitmode's answer), D4's the probe's answer.
+WORD_MASK = 0xffff
+MODE_AFTER = {**dict.fromkeys((bx.QUERY_NONE, bx.QUERY_ONE, bx.QUERY_SIGN), bx.MODE_BEFORE), bx.SET_CPU_ONE: 2,
+              bx.SET_BLITTER_ONE: 3, bx.SET_BLITTER_NONE: 0, bx.SET_HIGH_NONE: 0x7ff4, bx.SET_HIGH_ONE: 0x7ff7,
+              bx.LINEA_NONE: 0, bx.LINEA_ONE: 2}
+BLITTER_SET_CALLS = (bx.SET_BLITTER_ONE, bx.SET_HIGH_ONE)
+QUERIES = (bx.QUERY_NONE, bx.QUERY_ONE, bx.QUERY_SIGN)
+VECTOR_BYTES = vdi.LINEA_VECTOR_COUNT * boot.LONG_BYTES
+
+
+def _vectors(ram):
+    return bytes(ram[vdi.LINEA_VECTORS:vdi.LINEA_VECTORS + VECTOR_BYTES])
+
+
+def _rom_table(at):
+    return bytes(BASE_IMAGE[at:at + VECTOR_BYTES])
+
+
+@pytest.mark.parametrize("name", BX2_CALLS)
+def test_each_bx2_call_leaves_the_mode_and_the_vectors_its_name_says(name):
+    """The mode word, the vectors (a query touches neither), Blitmode's answer and the probe's — and the bus error taken on
+    exactly the machines with no blitter."""
+    call, done = bx.CALLS[name], bx.run(name)
+    ram, registers = done.machine.ram, done.machine.registers
+    assert struct.unpack_from(">H", ram, vdi.LINEA_BLIT_MODE)[0] == MODE_AFTER[name]
+    expected = (bx.VECTOR_PATTERN if name in QUERIES else
+                _rom_table(vdi.LINEA_BLITTER_SET if name in BLITTER_SET_CALLS else vdi.LINEA_CPU_SET))
+    assert _vectors(ram) == expected
+    assert bool(done.faults) == call.faults
+    if call.driver == BLITMODE:
+        assert registers["d0"] & WORD_MASK == bx.MODE_BEFORE
+        assert registers["d4"] & WORD_MASK == (0 if call.faults else bx.CONSTANTS["BX_BLITTER_PRESENT"])
+
+
+def test_the_x_flag_set_on_entry_leaves_cleared_by_the_probe_answer_s_shift():
+    """The flags the ROM's: the one call entered with X set leaves with it cleared (`lsr.w #1` of 0), on both shores."""
+    call = bx.CALLS[bx.SET_HIGH_NONE]
+    assert call.registers["sr"] & bx.SR_EXTEND
+    assert not bx.run(bx.SET_HIGH_NONE).machine.registers["sr"] & bx.SR_EXTEND
+    assert not bx.ours(bx.SET_HIGH_NONE).slice.machine.registers["sr"] & bx.SR_EXTEND
+
+
+def test_the_probe_is_the_rom_s_bytes_but_the_handler_longword_which_is_our_tail():
+    """R-BX2-2: `probe.S` byte for byte the ROM's `$fc0f1a..$fc0f44` but the longword the probe plants in vector 2 — the
+    ROM's own tail there, ours here — and our touch and tail at the ROM's offsets."""
+    body = bx.product()
+    probe = body.symbols["bx_blitter_probe"]
+    rom = bytes(BASE_IMAGE[PROBE:bx.HDV_INIT])
+    ours = body.code[probe - body.base:probe - body.base + len(rom)]
+    handler = rom.index(struct.pack(">I", aes_boot.BLITTER_PROBE_FAULTED))
+    assert rom.count(struct.pack(">I", aes_boot.BLITTER_PROBE_FAULTED)) == 1
+    assert ours[:handler] == rom[:handler] and ours[handler + boot.LONG_BYTES:] == rom[handler + boot.LONG_BYTES:]
+    assert struct.unpack_from(">I", ours, handler)[0] == body.symbols[bx.OUR_PROBE_FAULTED]
+    assert body.symbols[bx.OUR_PROBE_TOUCH] - probe == aes_boot.BLITTER_PROBE_TOUCH - PROBE
+    assert body.symbols[bx.OUR_PROBE_FAULTED] - probe == aes_boot.BLITTER_PROBE_FAULTED - PROBE
+
+
+def test_our_blit_mode_get_is_the_rom_s_bytes():
+    """No row enters `$fc4e06`'s own jump (Blitmode inlines the body), so the out-of-line port is held here: the ROM's
+    `move.w $2a44,d0 / rts` byte for byte."""
+    body = bx.product()
+    rom = bytes(BASE_IMAGE[bx.CONSTANTS["BX_ROM_BLIT_MODE_GET"]:bx.CONSTANTS["BX_ROM_BLIT_MODE_GET_END"]])
+    ours = body.symbols[bx.PORTED[bx.CONSTANTS["BX_ROM_BLIT_MODE_GET"]].symbol] - body.base
+    assert body.code[ours:ours + len(rom)] == rom
+
+
+# ---- R-BX2-1: THE FRAME'S STACKED PC MAPPED BACK, AND ONLY IT -----------------------------------------------------------------
+def _with_frame(shore, edit):
+    """`shore` with its one bus-error frame rewritten by `edit(bytearray)`."""
+    (sp, frame), = shore.slice.faults.items()
+    changed = bytearray(frame)
+    edit(changed)
+    return shore._replace(slice=shore.slice._replace(faults={sp: bytes(changed)}))
+
+
+def test_our_frame_differs_from_the_rom_s_in_its_stacked_pc_alone_and_is_held_mapped():
+    """Unmapped, the ledger is named (and nothing else); mapped, the call is the ROM's; the frames equal but the PC."""
+    rom, mine = bx.the_rom_s(bx.QUERY_NONE), bx.ours(bx.QUERY_NONE)
+    frames = bx.frames(bx.CALLS[bx.QUERY_NONE])
+    assert boot_floppy.slice_differences(rom.slice, mine.slice, frames) == ["faults: the ROM's and ours differ"]
+    (rom_sp, rom_frame), = rom.slice.faults.items()
+    (our_sp, our_frame), = mine.slice.faults.items()
+    pc = bx.FRAME_PC_AT
+    assert rom_sp == our_sp and rom_frame[:pc] == our_frame[:pc]
+    assert struct.unpack_from(">I", rom_frame, pc)[0] == bx.ROM_FRAME_PC == aes_boot.BLITTER_PROBE_TOUCH + boot.LONG_BYTES
+    assert struct.unpack_from(">I", our_frame, pc)[0] == bx.product().symbols[bx.OUR_PROBE_TOUCH] + boot.LONG_BYTES
+    assert bx.differences(bx.QUERY_NONE, rom, mine) == []
+
+
+@pytest.mark.parametrize("off_by", (-boot.WORD_BYTES, boot.WORD_BYTES))
+def test_a_stacked_pc_a_word_off_our_touch_is_not_mapped_and_is_named(off_by):
+    """The mapping is EXACT: our frame's PC a word either side of our touch + 4 stays ours — named."""
+    rom, mine = bx.the_rom_s(bx.QUERY_NONE), bx.ours(bx.QUERY_NONE)
+    pc = bx.FRAME_PC_AT
+    moved = _with_frame(mine, lambda frame: struct.pack_into(">I", frame, pc, struct.unpack_from(">I", frame, pc)[0] + off_by))
+    assert bx.differences(bx.QUERY_NONE, rom, moved) == ["faults: the ROM's and ours differ"]
+
+
+def test_the_mapping_read_at_a_wrong_offset_is_named(monkeypatch):
+    """...and it reads THE PC FIELD: read a word earlier (the SR and the PC's high word), nothing maps — named."""
+    rom, mine = bx.the_rom_s(bx.QUERY_NONE), bx.ours(bx.QUERY_NONE)
+    monkeypatch.setattr(bx, "FRAME_PC_AT", bx.FRAME_PC_AT - boot.WORD_BYTES)
+    assert bx.differences(bx.QUERY_NONE, rom, mine) == ["faults: the ROM's and ours differ"]
+
+
+@pytest.mark.parametrize("field_at", (0, 2, 6, 8))      # the status word, the access address, the opcode, the SR
+def test_any_other_field_of_our_frame_changed_is_named_mapped(field_at):
+    """Every field but the PC held exactly: one byte of each flipped — named, the PC mapped back all the while."""
+    rom, mine = bx.the_rom_s(bx.QUERY_NONE), bx.ours(bx.QUERY_NONE)
+
+    def flip(frame):
+        frame[field_at] ^= 1
+
+    assert bx.differences(bx.QUERY_NONE, rom, _with_frame(mine, flip)) == ["faults: the ROM's and ours differ"]

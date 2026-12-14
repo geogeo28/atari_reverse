@@ -13,9 +13,18 @@ kind); R-BX1a-1 as R-BX1c-5 narrows it (the span kept; a run that lays the produ
 enforced by `run`, by name); R-P4-2 "Jump at ROM entries"; "ROM-window overlay" (2026-10-29).
 
 WHAT IS PORTED (`PORTED`): BX1b's three — Bconin(PRT:) `$fc2104`, Bconin(AUX:) `$fc2150` and rs232_prime_if_idle `$fc21c2`
-(`src/bios/bx/bx.c`). The nine calls: Bconin(AUX:) down each of its four arms and three ring boundaries (R-BX1b-4),
-Bconin(PRT:) through BUSY, and Bconout(AUX:) (R-BX1b-2), whose ROM driver FALLS INTO `$fc21c2` — its row holds that fall-in
-on both shores. Every call enters at the TRAP caller's SR (`CALLER_SR`, R-BX1b-5).
+(`src/bios/bx/bx.c`) — and BX2's five: XBIOS Blitmode `$fc0ef6`, the blitter probe `$fc0f1a` (the ROM's bytes, `probe.S`:
+R-BX2-2), the mode set `$fc4dde`, blit_mode_get `$fc4e06` and the Line-A vector set `$fca99e`. The nine calls:
+Bconin(AUX:) down each of its four arms and three ring boundaries (R-BX1b-4), Bconin(PRT:) through BUSY, and
+Bconout(AUX:) (R-BX1b-2), whose ROM driver FALLS INTO `$fc21c2` — its row holds that fall-in on both shores. BX2's ten:
+Blitmode queried and set on a machine with and without a blitter (the probe's two answers: its
+bus error TAKEN, `bus_error.Fault`, or the blitter's first word declared), and the Line-A vector set entered with the boot's
+two answers in D0. Every call enters at the TRAP caller's SR (`CALLER_SR`, R-BX1b-5).
+
+THE PROBE'S BUS ERROR ON OUR SHORE (ruling R-BX2-1, the user 2026-12-13): the frame the 68000 stacks holds the faulting
+instruction's address + 4 — ours lies in the product, the ROM's at `$fc0f34`. IN THE `faults` LEDGER ONLY, our frame's
+stacked PC, where it is exactly our touch + 4, is compared as the ROM's `$fc0f38` (`mapped_faults`); every other field of
+the frame is held exactly (B5's and the chain's ledgers too).
 """
 import functools
 import struct
@@ -25,13 +34,16 @@ from pathlib import Path
 from harness import BASE_IMAGE, addrs, emu, make_image
 
 import abi
+import aes_boot
 import bcon
 import boot
 import boot_floppy
+import bus_error
 import case
 import iorec
 import layouts
 import transcription
+import vdi
 from test_bios_bconout import GPIP_BUSY, PSG_MIXER_ON_ENTRY, PSG_PORT_A_ON_ENTRY, TSR_EMPTY, TSR_SENDING
 
 RECREATE = Path(__file__).resolve().parents[1]
@@ -50,10 +62,21 @@ Ported = namedtuple("Ported", "symbol rom_text")
 # BX1b's three: each ROM text to the next routine's entry (`addrs.h`'s Bcostat drivers lie right past them).
 XCONIN_PRT, XCONIN_RS232 = CONSTANTS["BX_ROM_XCONIN_PRT"], CONSTANTS["BX_ROM_XCONIN_RS232"]
 PRIME_IF_IDLE = CONSTANTS["BX_ROM_RS232_PRIME_IF_IDLE"]
+# BX2's five, each ROM text to the next routine's entry: Blitmode to the probe, the probe to hdv_init (`$fc0f44`), the mode
+# set to blit_mode_get, that to the blitter set's table, the Line-A vector set to console_reinit's cell-table setup.
+BLITMODE, BLITTER_PROBE = CONSTANTS["BX_ROM_BLITMODE"], CONSTANTS["BX_ROM_BLITTER_PROBE"]
+BLIT_MODE_SET, BLIT_MODE_GET = CONSTANTS["BX_ROM_BLIT_MODE_SET"], CONSTANTS["BX_ROM_BLIT_MODE_GET"]
+LINEA_SET_VECTORS = CONSTANTS["BX_ROM_LINEA_SET_VECTORS"]
+HDV_INIT = boot_floppy.CONSTANTS["ROM_HDV_INIT"]
 PORTED = {                              # {ROM entry: Ported}
     XCONIN_PRT: Ported("bx_xconin_prt", (XCONIN_PRT, addrs.XCOSTAT_PRT)),
     XCONIN_RS232: Ported("bx_xconin_rs232", (XCONIN_RS232, addrs.XCOSTAT_RS232)),
     PRIME_IF_IDLE: Ported("bx_rs232_prime_if_idle", (PRIME_IF_IDLE, addrs.XCOSTAT_IKBD)),
+    BLITMODE: Ported("bx_blitmode", (BLITMODE, BLITTER_PROBE)),
+    BLITTER_PROBE: Ported("bx_blitter_probe", (BLITTER_PROBE, HDV_INIT)),
+    BLIT_MODE_SET: Ported("bx_blit_mode_set", (BLIT_MODE_SET, BLIT_MODE_GET)),
+    BLIT_MODE_GET: Ported("bx_blit_mode_get", (BLIT_MODE_GET, CONSTANTS["BX_ROM_BLIT_MODE_GET_END"])),
+    LINEA_SET_VECTORS: Ported("bx_linea_set_body_vectors", (LINEA_SET_VECTORS, CONSTANTS["BX_ROM_LINEA_SET_VECTORS_END"])),
 }
 
 
@@ -90,9 +113,59 @@ def never_run(ported):
 # `Call`: the ROM `entry` the call is made at (the dispatcher's, Bconin), its entry registers, the case's `pokes` (the
 # arguments at `abi.FIRST_ARG` among them), the hardware it declares, and the ROM `driver` the device table in RAM reaches
 # — and the PORT the row is priced under (`port`: by default the driver itself; Bconout(AUX:)'s row, R-BX1b-2, prices the
-# port its driver FALLS INTO, `$fc21c2`); and (R-BX1c-5's end probes) where the run `stop`s, if not at its return.
-Call = namedtuple("Call", "entry registers pokes driver psg_seed hw_seed io_seed port stop",
-                  defaults=(None, None, None, None, None))
+# port its driver FALLS INTO, `$fc21c2`); (R-BX1c-5's end probes) where the run `stop`s, if not at its return; and (BX2)
+# whether the blitter's registers FAULT (`faults`: the machine has no blitter — the probe's bus error declared on both
+# shores, `probe_faults`).
+Call = namedtuple("Call", "entry registers pokes driver psg_seed hw_seed io_seed port stop faults",
+                  defaults=(None, None, None, None, None, False))
+
+
+# ---- THE PROBE'S BUS ERROR (BX2; rulings D5 "Harness-local", R-BX2-1) -----------------------------------------------------
+OUR_PROBE_TOUCH, OUR_PROBE_FAULTED = "bx_blitter_probe_touch", "bx_blitter_probe_faulted"
+FRAME_PC_AT = bus_error.FRAME.size - boot.LONG_BYTES     # the group-0 frame's last field: the stacked PC
+
+
+def _stacked_pc(fault):
+    """The PC the 68000 stacks for `fault`: its instruction advanced past its extension words (`bus_error.taken`)."""
+    return fault.at + boot.WORD_BYTES * len(fault.words)
+
+
+ROM_FRAME_PC = _stacked_pc(aes_boot.THE_BLITTER_PROBE)   # $fc0f38
+
+
+def our_probe_fault():
+    """OUR probe's touch declared to fault as the ROM's is (`aes_boot.THE_BLITTER_PROBE`): the same instruction, the same
+    access, vector 2 leading to OUR tail — read off the product's symbols."""
+    symbols = product().symbols
+    rom = aes_boot.THE_BLITTER_PROBE
+    return rom._replace(what=f"{rom.what}, ours (BX2)", at=symbols[OUR_PROBE_TOUCH], handler=symbols[OUR_PROBE_FAULTED])
+
+
+def probe_faults():
+    """A machine with no blitter: the probe's bus error declared for BOTH probes — the ROM's at `$fc0f34` and ours — so
+    either shore takes it where its own probe touches (the other's touch is never reached on that shore)."""
+    return aes_boot.THE_BLITTER_PROBE, our_probe_fault()
+
+
+def mapped_faults(faults):
+    """R-BX2-1: the `faults` ledger `{SP: frame}` with each frame whose stacked PC is EXACTLY our touch + 4 given the ROM's
+    `$fc0f38` there — and nothing else changed (every other field held exactly)."""
+    if not isinstance(faults, dict):                    # (a ledger a negative case fabricates: left to be named)
+        return faults
+    if not faults:                                      # (nothing to map — and a stand-in product has no probe to read)
+        return faults
+    ours = _stacked_pc(our_probe_fault())
+    mapped = {}
+    for sp, frame in faults.items():
+        if struct.unpack_from(">I", frame, FRAME_PC_AT)[0] == ours:
+            frame = frame[:FRAME_PC_AT] + struct.pack(">I", ROM_FRAME_PC)
+        mapped[sp] = frame
+    return mapped
+
+
+def with_faults_mapped(slice_):
+    """`slice_` (our shore's `boot.Slice`) with its `faults` ledger mapped back (R-BX2-1)."""
+    return slice_._replace(faults=mapped_faults(slice_.faults))
 
 
 def port_of(call):
@@ -170,6 +243,55 @@ CALLS = {
     AUX_OUT: bconout(DEVICE_RS232, A_BYTE, addrs.XCONOUT_RS232, port=PRIME_IF_IDLE,
                      io_seed={addrs.MFP_TSR: [TSR_EMPTY] * TSR_OUT_READS}),
 }
+# ---- BX2: Blitmode on a machine with and without a blitter, and the Line-A vector set -----------------------------------------
+# Each Blitmode call stages the mode BEFORE it (`$2a44`: 3, neither probe answer, so D0's answer is the staged word) and
+# a pattern over the ten body vectors (`$2a14..$2a3b`: a fill that skips one is named). The blitter PRESENT: its first
+# register's word declared (`boot_display`'s two bytes); ABSENT: the probe's bus error declared (`faults`).
+MODE_BEFORE = 3
+VECTOR_PATTERN_FIRST = 0x30             # the pattern's first byte: each byte one more, none a vector's own
+VECTOR_PATTERN = bytes(range(VECTOR_PATTERN_FIRST, VECTOR_PATTERN_FIRST + vdi.LINEA_VECTOR_COUNT * boot.LONG_BYTES))
+BLITTER_WORD = aes_boot.BLITTER_REGISTERS & boot.BUS
+BLITTER_PRESENT_SEED = {BLITTER_WORD: 0x5a, BLITTER_WORD + 1: 0xc3}
+SR_EXTEND = 0x0010                      # X: the probe answer's `lsr.w #1` clears it on both shores (bit 0 of 0 or 2)
+BLIT_MODE_AT, LINEA_VECTORS_AT = vdi.LINEA_BLIT_MODE, vdi.LINEA_VECTORS
+
+
+def blitmode(mode, blitter, sr=CALLER_SR):
+    """A `Blitmode(mode)` call: the XBIOS table's entry `$fc0ef6` reached as the dispatcher leaves it (D0 the entry, A5 0,
+    the mode word at `4(sp)`), on a machine with a blitter or (`blitter` False) without one."""
+    return Call(BLITMODE, {"d0": BLITMODE, "a5": 0, "sr": sr},
+                {**case.word_arg(mode), BLIT_MODE_AT: struct.pack(">H", MODE_BEFORE), LINEA_VECTORS_AT: VECTOR_PATTERN},
+                BLITMODE, io_seed=BLITTER_PRESENT_SEED if blitter else None, faults=not blitter)
+
+
+def linea_set(answer):
+    """The Line-A vector set `$fca99e` entered as the boot calls it, the probe's `answer` in D0, the vectors patterned."""
+    return Call(LINEA_SET_VECTORS, {"d0": answer}, {LINEA_VECTORS_AT: VECTOR_PATTERN}, LINEA_SET_VECTORS)
+
+
+QUERY_NONE = "Blitmode(-1), no blitter: the probe's bus error taken, the mode answered (the desktop's call)"
+QUERY_ONE = "Blitmode(-1), a blitter: the mode answered"
+QUERY_SIGN = "Blitmode($8000), a blitter: the sign bit alone a query"
+SET_CPU_ONE = "Blitmode(0), a blitter: the CPU set, mode 2"
+SET_BLITTER_ONE = "Blitmode(1), a blitter: THE BLITTER SET installed, mode 3"
+SET_BLITTER_NONE = "Blitmode(1), no blitter: bit 0 refused, the CPU set, mode 0"
+SET_HIGH_NONE = "Blitmode($7ff5), no blitter, X set on entry: the high bits kept, bit 0 refused, mode $7ff4"
+SET_HIGH_ONE = "Blitmode($7ff5), a blitter: mode $7ff7, the blitter set"
+LINEA_NONE = "the Line-A vector set, D0 0: the boot's answer without a blitter"
+LINEA_ONE = "the Line-A vector set, D0 2: the boot's answer with a blitter (the CPU set still)"
+QUERY_MODE, SIGN_MODE, HIGH_MODE = -1, 0x8000, 0x7ff5
+CALLS.update({
+    QUERY_NONE: blitmode(QUERY_MODE, blitter=False),
+    QUERY_ONE: blitmode(QUERY_MODE, blitter=True),
+    QUERY_SIGN: blitmode(SIGN_MODE, blitter=True),
+    SET_CPU_ONE: blitmode(0, blitter=True),
+    SET_BLITTER_ONE: blitmode(1, blitter=True),
+    SET_BLITTER_NONE: blitmode(1, blitter=False),
+    SET_HIGH_NONE: blitmode(HIGH_MODE, blitter=False, sr=CALLER_SR | SR_EXTEND),
+    SET_HIGH_ONE: blitmode(HIGH_MODE, blitter=True),
+    LINEA_NONE: linea_set(0),
+    LINEA_ONE: linea_set(CONSTANTS["BX_BLITTER_PRESENT"]),
+})
 CALL_LABEL = ("A BX CALL — A LABELLED STAGING (ruling R-BX1-6): a Tier 1 case's machine (the post-boot snapshot, the case's "
               "pokes, the arguments over a return address at {returns:#x}, the entry's registers) entered at {entry:#x}")
 
@@ -212,7 +334,8 @@ def _profiled_run(name, laid, calls):
     call = (CALLS if calls is None else calls)[name]
     def go():
         return boot.run(machine_of(name, calls), {stop_of(call)}, budget=CALL_INSNS, laid=laid,
-                        psg_seed=call.psg_seed, hw_seed=call.hw_seed, io_seed=call.io_seed)
+                        psg_seed=call.psg_seed, hw_seed=call.hw_seed, io_seed=call.io_seed,
+                        faults=probe_faults() if call.faults else ())
     if laid:
         return go()
     emu.prof_enable(True)
@@ -223,15 +346,27 @@ def _profiled_run(name, laid, calls):
         emu.prof_enable(False)
 
 
+def refuse_the_span_s_rom_bytes(label, laid):
+    """R-BX1a-1 as R-BX1c-5 narrows it, ON ANY RUN THAT LAYS THE PRODUCT (B5's and the chain's since BX2 too): refused by
+    name if the run just profiled spent a cycle of the ROM's bytes inside the span."""
+    spent = _spent_in_the_span_s_rom_bytes(laid)
+    if spent:
+        raise boot.Refused(f"{label}: a run that lays the BX product ran {spent} cycles of the ROM's bytes inside its span "
+                           f"[{SPAN[0]:#x}, {SPAN[1]:#x}) (R-BX1a-1, R-BX1c-5)")
+
+
+def rom_texts(ported=None):
+    """The ROM's text of every port: the ROM's own column where a run reaches a ported routine in place (B5's)."""
+    return tuple(port.rom_text for _entry, port in sorted((PORTED if ported is None else ported).items()))
+
+
 def run(name, laid=None, calls=None):
     """One shore's run of `name`'s call, from its machine to the return (`laid`: the overlays laid on that shore), PROFILED
     (both shores: the own cycles read off it) — and, laid, REFUSED BY NAME if it ran a cycle of the ROM's bytes inside the
     span (R-BX1a-1, R-BX1c-5)."""
     done = _profiled_run(name, laid, calls)
-    spent = _spent_in_the_span_s_rom_bytes(laid) if laid else 0
-    if spent:
-        raise boot.Refused(f"{name}: a run that lays the BX product ran {spent} cycles of the ROM's bytes inside its span "
-                           f"[{SPAN[0]:#x}, {SPAN[1]:#x}) (R-BX1a-1, R-BX1c-5)")
+    if laid:
+        refuse_the_span_s_rom_bytes(name, laid)
     return done
 
 
@@ -270,7 +405,10 @@ def ours(name, body=None, ported=None, calls=None):
 # calls (measured; pinned exactly by `test_bx.py`): under the dispatcher's `jmp` (no push), the driver's own and its callees'
 # returns and saves — AUX:'s deepest through the flow tail's prime ($fc21c2) into the transmitter's ($fc2836), PRT:'s through
 # Giaccess's, Bconout(AUX:)'s through the ring put ($fc2878) and the transmitter's ring get under prime's saved SR.
-CALL_FRAMES = {DEVICE_DRIVERS[DEVICE_RS232]: 0xc, DEVICE_DRIVERS[DEVICE_PRINTER]: 0x28, addrs.XCONOUT_RS232: 0xe}
+# BX2's: Blitmode's under its probe's `bsr` — the bus error's fourteen-byte frame where there is no blitter; the Line-A vector
+# set's none (a `jmp` into the mode set, which pushes nothing).
+CALL_FRAMES = {DEVICE_DRIVERS[DEVICE_RS232]: 0xc, DEVICE_DRIVERS[DEVICE_PRINTER]: 0x28, addrs.XCONOUT_RS232: 0xe,
+               BLITMODE: 0x12, LINEA_SET_VECTORS: 0}
 
 
 def frames(call):
@@ -279,8 +417,10 @@ def frames(call):
 
 
 def differences(name, rom, mine, calls=None):
-    """Every surface our call `mine` differs from the ROM's `rom` on, by name — the floppy's rules (R-BX1-6)."""
-    return boot_floppy.slice_differences(rom.slice, mine.slice, frames((CALLS if calls is None else calls)[name]))
+    """Every surface our call `mine` differs from the ROM's `rom` on, by name — the floppy's rules (R-BX1-6), our `faults`
+    ledger mapped back (R-BX2-1)."""
+    return boot_floppy.slice_differences(rom.slice, with_faults_mapped(mine.slice),
+                                         frames((CALLS if calls is None else calls)[name]))
 
 
 Priced = namedtuple("Priced", "the_rom_s ours own rest jump")

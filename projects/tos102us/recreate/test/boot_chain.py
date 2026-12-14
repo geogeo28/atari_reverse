@@ -17,7 +17,8 @@ THE STEPS (`STEPS`), each the slice's own staging and declarations, the next sta
   B2    [$fc02cc, $fc03b6)   THE BENCH BLOB LAID HERE on both shores (B2's staging, at its own start: the cold arm's clear
                              of `$400..phystop` lies behind) — on the ROM's shore too, held equal without it outside its span
   B3    [$fc03b6, $fc03e0)   its two legs (the 6850's shared address, B3's interim call), B3's declarations
-  B5    [$fc03e0, $fc0452)   the arm's declarations; the mono arm's poll answered (R-B5-1)
+  B5    [$fc03e0, $fc0452)   the arm's declarations; the mono arm's poll answered (R-B5-1); ours laying the BX product
+                             beside the display (BX2, R-BX-11: the probe and the Line-A set-up ours, reached in place)
   B6    [$fc0452, $fc047a)   the four waits answered, the three observed entries watched for the ledger and not for the price
   B4    [$fc047a, gem_entry) the launch on the blank disk through `boot_launch.run` — the floppy through the FDC model, B6's
                              carry handed in, ours laying our lower driver beside the launch (D4 P5a); the clock answered
@@ -61,6 +62,7 @@ import boot_hwinit
 import boot_late
 import boot_launch
 import boot_sysvars
+import bx
 
 WORD_BYTES, LONG_BYTES = boot.WORD_BYTES, boot.LONG_BYTES
 JMP_ABSOLUTE_LONG = boot_display.JMP_ABSOLUTE_LONG
@@ -114,17 +116,28 @@ def floppy_jump_name(entry):
 FLOPPY_PRODUCTS = ("floppy", *(floppy_jump_name(entry) for entry in boot_floppy.PORTED))
 
 
+def bx_jump_name(entry):
+    return f"bx jump {entry:#x}"
+
+
+# THE BX PRODUCT (BX2, R-BX-11): B5 lays it — its body and the jump at each ROM entry it ports (the probe and the Line-A
+# set-up among them, which B5's C reaches in place).
+BX_PRODUCTS = ("bx", *(bx_jump_name(entry) for entry in bx.PORTED))
+
+
 def products():
     """`{name: (base, bytes)}` of every product of ours the chain lays — our lower floppy driver's body and each jump laid
     at a ROM entry it ports among them (R-P4-3: the chain runs our driver, in B6)."""
     the_blob = blob()
     body, *jumps = boot_floppy.pieces()
+    bx_body, *bx_jumps = bx.pieces()
     return {"head": boot_head.product(), "blob": (the_blob.base, the_blob.blob),
             "display": (boot_display.product().base, boot_display.product().code),
             "late": (boot_late.product().base, boot_late.product().code),
             "launch": (boot_launch.product().base, boot_launch.product().code),
             "floppy": (body.at, body.code),
-            **{floppy_jump_name(jump.at): (jump.at, jump.code) for jump in jumps}}
+            **{floppy_jump_name(jump.at): (jump.at, jump.code) for jump in jumps},
+            "bx": (bx_body.at, bx_body.code), **{bx_jump_name(jump.at): (jump.at, jump.code) for jump in bx_jumps}}
 
 
 def exits(base, code):
@@ -148,12 +161,16 @@ BLOB_BOOT_ENTRIES = {boot_sysvars.ENTRY_SYMBOL: (),
 # head transcribed to its last byte and FALLS THROUGH at its end. Our floppy driver's body one: its critical call's tail
 # `jmp $fc07ee` into the default handler it falls into in the ROM (R-BX1c-3, unported until BIND) — no slice start;
 # each jump laid at a ROM entry it ports, its one `jmp` to the glue's entry — inside the ROM window, our body laid there.
+# The BX product's body (BX2): Bconin(PRT:)'s tail `jmp` into Giaccess's body `$fc2eac` — no slice start; and each jump
+# laid at a ROM entry it ports, to its symbol.
 EXPECTED_EXITS = {"head": {}, "blob": {boot.HARDWARE_INIT_CALLED: 1, boot.IKBD_RESET_DONE: 1},
                   "display": {boot.INTERRUPTS_OPENED: 2, boot_display.SYNC_WAIT: 1}, "late": {boot.MIDBOOT: 1},
                   "launch": {boot.RESET_PC: 1},
                   "floppy": {boot_floppy.CONSTANTS["ROM_ETV_CRITIC_DEFAULT"]: 1},
                   **{floppy_jump_name(entry): {boot_floppy.product().symbols[symbol]: 1}
-                     for entry, symbol in boot_floppy.PORTED.items()}}
+                     for entry, symbol in boot_floppy.PORTED.items()},
+                  "bx": {bx.CONSTANTS["BX_ROM_GIACCESS_BODY"]: 1},
+                  **{bx_jump_name(entry): {bx.product().symbols[port.symbol]: 1} for entry, port in bx.PORTED.items()}}
 
 
 def _blob_boot_code(base, code):
@@ -278,6 +295,11 @@ def spans():
         "the ROM's ported floppy text": boot_floppy.NEVER_RUN,
         "the ROM's floppy driver": boot_floppy.ROM_DRIVER_TEXT,
         "the ROM's floppy driver ours still runs": boot_floppy.ROM_TEXT_STILL_RUN,
+        # THE BX PRODUCT (BX2): the ROM's text of each routine it ports past the jump laid there (no run of ours may spend a
+        # cycle there), and that text whole — B5's ROM run reaches the probe, the Line-A set-up and its mode set in place,
+        # its price the ROM's own (`replaced_calls`).
+        "the ROM's ported BX text": bx.never_run(bx.PORTED),
+        "the ROM's BX text": bx.rom_texts(),
         # THE LINKED HANDLERS AND THEIR ROM COUNTERPARTS: the trap dispatcher (ours `trap.S`, the ROM's up to its table)
         # and the HBL (`isr.S`'s, byte for byte the ROM's, which the VBL's entry follows).
         "our trap.S": ((trap_lo, trap_hi),),
@@ -293,7 +315,8 @@ def spans():
     }
 
 
-OUR_PRODUCTS = ("our head", "our blob", "our display", "our late", "our launch", *(f"our {name}" for name in FLOPPY_PRODUCTS))
+OUR_PRODUCTS = ("our head", "our blob", "our display", "our late", "our launch", *(f"our {name}" for name in FLOPPY_PRODUCTS),
+                *(f"our {name}" for name in BX_PRODUCTS))
 
 
 def _read():
@@ -310,6 +333,8 @@ def _leg(machine, stops, laid=None, **declared):
     spans()
     if laid:
         done = boot.run(machine, stops, laid=laid, **declared)      # (profiles, and disables, itself)
+        if any(piece.at == bx.SPAN[0] for piece in boot.pieces_of(laid)):
+            bx.refuse_the_span_s_rom_bytes(machine.label, laid)     # the BX product laid: R-BX1c-5 (B5's step)
         return done, _read()
     emu.prof_enable(True)
     emu.prof_reset()
@@ -491,7 +516,7 @@ def ours(chain, steering_map=None):
     steps.append(_joined_step(B3, [first, second], spent, carry))
     mono = chain.arm.monitor == boot_display.MONO
     machine = steered(second.machine, boot.IKBD_RESET_DONE, steering_map)
-    steps.append(_answered_step(B5, machine, boot.INTERRUPTS_OPENED, boot_display.overlay(), mono, carry,
+    steps.append(_answered_step(B5, machine, boot.INTERRUPTS_OPENED, boot_display.laid_with_bx(), mono, carry,
                                 **boot_display.declared(chain.arm)))
     machine = steered(steps[-1].machine, boot.INTERRUPTS_OPENED, steering_map)
     steps.append(_answered_step(B6, machine, boot.MIDBOOT, boot_late.laid_with(floppy=True), False, steps[-1].carry,
@@ -516,9 +541,10 @@ def rom_own(step):
 
 # THE PRODUCTS EACH STEP LAYS beside the blob: an overlay's span is the ROM's own text in every other step (the head's lies
 # over GEMDOS's file system, which the launch runs: 1,782 cycles — D10's first item owed; a floppy jump over the ROM's
-# own driver), so it is ours in its own step only. B6 lays the late slice and our lower floppy driver (R-P4-3); B4 the
-# launch and our lower floppy driver (D4 P5a, R-P5-1).
-OVERLAY_OF = {HEAD: ("head",), B2: (), B3: (), B5: ("display",), B6: ("late", *FLOPPY_PRODUCTS), B4: ("launch", *FLOPPY_PRODUCTS)}
+# own driver), so it is ours in its own step only. B5 lays the display and the BX product (BX2, R-BX-11); B6 the late slice
+# and our lower floppy driver (R-P4-3); B4 the launch and our lower floppy driver (D4 P5a, R-P5-1).
+OVERLAY_OF = {HEAD: ("head",), B2: (), B3: (), B5: ("display", *BX_PRODUCTS), B6: ("late", *FLOPPY_PRODUCTS),
+              B4: ("launch", *FLOPPY_PRODUCTS)}
 
 
 def our_own(step):
@@ -530,11 +556,14 @@ FLOPPY_STEPS = (B6, B4)                 # the steps that run our lower floppy dr
 
 
 def replaced_calls(rom_step, our_step):
-    """THE ROM'S OWN CYCLES IN THE DRIVER CALLS OURS REPLACES (B6's and B4's; 0 in any other step): the ROM's driver text
+    """THE ROM'S OWN CYCLES IN THE CALLS OURS REPLACES (B6's and B4's driver calls; since BX2 B5's calls of the routines the
+    BX product ports — the ROM's text of them on its shore; 0 in any other step): the ROM's driver text
     ours ports (its whole lower driver; since UD1 hdv_init, hdv_boot and its `sum_words`) on its shore less the driver
     text ours still runs (none since P4d: no boot run takes the VBL) — read off each plain run.
     It depends on our driver never running the ROM's driver text on its own behalf: every ported entry's arrival rows hold
     the whole call in our spans (`boot_floppy.priced`, review RP4a's N6)."""
+    if rom_step.name == B5:             # (BX2) the probe, the Line-A set-up and its mode set: the ROM's in place, ours ported
+        return rom_step.spent["the ROM's BX text"]
     if rom_step.name not in FLOPPY_STEPS:
         return 0
     return rom_step.spent["the ROM's floppy driver"] - our_step.spent["the ROM's floppy driver ours still runs"]
@@ -543,7 +572,7 @@ def replaced_calls(rom_step, our_step):
 # EVERY ROM SPAN THE BOOT PORTS, whichever step's: the head, B2 (with `$fc0eba`), B3's stretch and `$fc2408`, B5, B6 (with
 # its five routines), B4 (the launch and the AUTO runner), and the counterparts of our linked entries.
 PORTED_UNION = ("the ROM's head", "the ROM's B2", "the ROM's B3", "the ROM's B5", "the ROM's B6", "the ROM's B4",
-                "the ROM's ported floppy text",
+                "the ROM's ported floppy text", "the ROM's ported BX text",
                 "the ROM's dispatcher", "the ROM's HBL")
 
 
@@ -785,7 +814,8 @@ def differences(rom, mine, chain):
     if theirs_stored - our_stored or our_stored - theirs_stored != STORED_APART.get(mine.name, frozenset()):
         found.append("stored: the addresses stored outside the residue differ")
     for ledger in rom.ledgers:
-        if rom.ledgers[ledger] != mine.ledgers[ledger]:
+        held = bx.mapped_faults(mine.ledgers[ledger]) if ledger == "faults" else mine.ledgers[ledger]   # R-BX2-1
+        if rom.ledgers[ledger] != held:
             found.append(f"{ledger}: the ROM's and ours differ")
     if rom.answers != mine.answers:
         found.append(f"answers: the ROM's {rom.answers}, ours {mine.answers}")

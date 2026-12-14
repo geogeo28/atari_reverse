@@ -4112,6 +4112,18 @@ def _assert_the_jump_and_the_whole_call_are_priced_s(row, name):
     assert measured.bx_whole == (priced.ours.cycles, priced.the_rom_s.cycles)
 
 
+@pytest.mark.parametrize("name", (bx.QUERY_NONE, bx.LINEA_ONE))
+def test_a_bx2_call_entered_at_its_port_s_jump_nets_one_jmp_off_the_oracle_s_entry_charge(name):
+    """BX2's calls are entered AT their port's jump, where the profile also books the oracle's entry charge (which the ROM's
+    column carries at its own entry too): the jump the verdict nets is `bx.priced`'s less `bench.overhead` — one `jmp`
+    abs.l's 12 cycles, measured, never the charge twice."""
+    bench = RomBench()
+    row = tier3._bx_call_row(name)
+    priced, measured = bx.priced(name), tier3.measure(row, bench)
+    assert priced.jump - bench.overhead[1] == measured.bx_jump == boot_floppy.JMP_CYCLES
+    assert tier3.verdict(row, measured, 0, None) == "ok"
+
+
 # ---- R-BX1b-3: A BX ROW'S VERDICT NET OF THE JUMP LAID AT ITS ROM ENTRY ----------------------------------------------------------
 BX_ROM_OWN = 100                        # a row's ROM own cycles: the bar's edge then falls on a whole cycle
 

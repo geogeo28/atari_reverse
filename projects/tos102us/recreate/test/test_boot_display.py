@@ -17,6 +17,7 @@ from harness import BASE_IMAGE, addrs, emu
 
 import boot
 import boot_display as bd
+import bx
 import layouts
 import rom_data
 
@@ -132,6 +133,18 @@ def test_a_run_of_ours_that_runs_the_rom_s_slice_is_refused_by_name():
         bd.our_side(ARMS[0], code=jump_in)
 
 
+JSR_ABSOLUTE_LONG = 0x4eb9
+
+
+def test_a_run_of_ours_that_runs_a_ported_bx_routine_s_rom_text_is_refused_by_name():
+    """(BX2) ...and so is a call into the ROM's text of a routine the BX product ports, past the jump laid over its entry:
+    here blit_mode_get's own `rts` ($fc4e0c, the ROM's alone), then on to the slice's end."""
+    rom_text = bx.CONSTANTS["BX_ROM_BLIT_MODE_GET"] + bx.STUB_BYTES
+    calls_it = struct.pack(">HIHI", JSR_ABSOLUTE_LONG, rom_text, bd.JMP_ABSOLUTE_LONG, bd.SPAN[1])
+    with pytest.raises(boot.Refused, match=rf"the run executed \[{rom_text:#x}, {bx.CONSTANTS['BX_ROM_BLIT_MODE_GET_END']:#x}\)"):
+        bd.our_side(ARMS[0], code=calls_it)
+
+
 # ---- EVERY COLOUR ARM, EVERY HELD SURFACE ---------------------------------------------------------------------------------
 @pytest.fixture(scope="module", params=ARMS, ids=lambda arm: bd.name_of(arm))
 def a_pair(request):
@@ -196,10 +209,13 @@ def test_our_own_cost_is_pinned_exactly(a_pair):
     """COST IS THE ONLY SURFACE of the C's shape — a second store of sshiftmd (what GCC makes without the barrier) or a
     re-made image base would hold every other surface — so each arm's own instructions and cycles are pinned."""
     arm, _the_rom_s, ours = a_pair
-    assert ours.own == OUR_OWN_CYCLES[arm.monitor][arm.resolution]
+    assert ours.own == OUR_OWN_CYCLES[arm.monitor][arm.resolution] + BX_OWN_CYCLES[arm.blitter]
 
 
-# Each arm's own cycles: the blitter's two answers run one path of ours (the probe's fault is the ROM's), so 8 costs.
+# Each arm's own cycles: the display C's (the blitter's two answers run one path of it: 8 costs) and, since BX2 (R-BX-11),
+# the BX product's it reaches — our two jumps, the probe and the Line-A set-up with its mode set: the probe's two paths
+# (its fault taken, or the touch and the `moveq` run), the same on every arm.
+BX_OWN_CYCLES = {bd.ABSENT: 594, bd.PRESENT: 610}
 OUR_OWN_CYCLES = {
     bd.COLOUR: {addrs.SHIFTER_MODE_LOW: 292, addrs.SHIFTER_MODE_MEDIUM: 322, addrs.SHIFTER_MODE_HIGH: 292,
                 C["SHIFTER_MODE_RESERVED"]: 294},

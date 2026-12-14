@@ -325,7 +325,8 @@ fn 0xfc0d50 Scrdmp
 cmt 0xfc0d50 XBIOS $14: jsr through scr_dump ($502), THEN _dumpflg ($4ee) := -1 (the dump reads it during the call); the VBL's Alt-Help arm is the same body. src/bios/vbl.c xbios_scrdmp.
 fn 0xfc0e96 Gettime
 fn 0xfc0ea4 Settime
-fn 0xfc0ef6 Blitmode   # ctx
+fn 0xfc0ef6 Blitmode
+cmt 0xfc0ef6 XBIOS $40 Blitmode(mode): probes the blitter (0xfc0f1a) and answers the old mode (blit_mode_get 0xfc4e06); a non-negative mode word (move.w 4(sp),d0 / bmi: a negative one is a query) is set through 0xfc4dde with bit 0 kept only where the probe found a blitter and bit 1 the probe's answer. Ported in the BX product (boot BX2: src/bios/bx/bx.c bx_blitmode), a 6-byte jmp at 0xfc0ef6.
 fn 0xfc0fc0 Dbmsg   # ctx
 fn 0xfc1510 Random
 cmt 0xfc1510 XBIOS $11. LCG seed = seed*0xbb40e62d + 1 (via alcyon_lmul), seeded from _hz_200 when random_seed is 0; returns (seed >> 8) & 0xffffff. Verified by recreate/test/test_xbios_random.py.
@@ -1159,6 +1160,9 @@ fn 0xfd2d80 trnfm_in_place
 fn 0xfd2db4 trnfm_copy
 fn 0xfd2e6e vs_color_mono_level
 fn 0xfc4e06 blit_mode_get
+cmt 0xfc4e06 move.w $2a44,d0 / rts: the Line-A's blit mode word. Ported in the BX product (boot BX2: bx_blit_mode_get over include/xbios/blitmode.h's blit_mode_get, shared with src/vdi/inquire.c), a 6-byte jmp at 0xfc4e06.
+fn 0xfc4dde blit_mode_set
+cmt 0xfc4dde The mode in D0 kept at $2a44 and the ten Line-A body vectors at $2a14 filled from the set bit 0 names (the blitter set through $2a3c, else the CPU set through $2a40). Ported in the BX product (boot BX2: src/bios/bx/bx.c bx_blit_mode_set; the copy the ROM's move.l (a0)+,(a1)+ / dbf in asm, the R-P4c-2 idiom), a 6-byte jmp at 0xfc4dde.
 fn 0xfd1bae span_arm_xor
 fn 0xfd1bda span_arm_replace
 fn 0xfd1c40 span_arm_transparent
@@ -2177,7 +2181,7 @@ var 0xc79a gl_recd
 var 0x9728 gl_rlen
 var 0x96ee gl_rbuf
 fn 0xfc0f1a blitter_probe
-cmt 0xfc0f1a XBIOS Blitmode's probe: points the bus-error vector ($8) at its own tail ($fc0f3a), touches $ffff8a00 at $fc0f34 (tst.w, A0 = 0) and answers 2 where the access does not fault, 0 where it does; SR raised to 7 across it, SP reloaded from A2. Callers: the boot ($fc0418) and Blitmode ($fc0ef6). On an ST the access FAULTS — the oracle's CPU takes no bus error, so test/aes_boot.py takes it at $fc0f34.
+cmt 0xfc0f1a XBIOS Blitmode's probe: points the bus-error vector ($8) at its own tail ($fc0f3a), touches $ffff8a00 at $fc0f34 (tst.w, A0 = 0) and answers 2 where the access does not fault, 0 where it does; SR raised to 7 across it, SP reloaded from A2. Callers: the boot ($fc0418) and Blitmode ($fc0ef6). On an ST the access FAULTS — the oracle's CPU takes no bus error, so test/aes_boot.py takes it at $fc0f34. Ported in the BX product (boot BX2, R-BX2-2): src/bios/bx/probe.S, the ROM's 42 bytes but the handler longword (our own tail), no C twin; a 6-byte jmp at 0xfc0f1a. Our bus-error frame's stacked PC (our touch + 4) is mapped to 0xfc0f38 in the faults ledger alone (R-BX2-1).
 fn 0xfc0fca flop_getbpb
 fn 0xfc117a flop_mediach
 fn 0xfc12b6 flop_rwabs
@@ -2889,9 +2893,9 @@ var 0x0984 auto_path
 var 0x0988 auto_pattern
 var 0x098c auto_dta
 var 0x09b8 auto_program_name
-cmt 0xfc03e0 Boot B5 (C: src/boot/display/display.c boot_display_entry, own rule at 0xfc3c00, D2-D7/A2-A6 fixed): $ff8260 & 3 (3 -> 2) into sshiftmd; GPIP bit 7 LOW (mono) -> sync wait 0xfc0e1a (A6 link), $ff8260 := 2, sshiftmd := 2; blitter_probe 0xfc0f1a; 0xfca99e (Line-A body vectors for D0); console_reinit 0xfca914; ST medium: pen 15's colour to pen 3 ($ff825e -> $ff8246); swv_vec := 0xfc0030; vblsem := 1; cartridge hooks d0=0 (0xfc0646). Ends at 0xfc0452 (move #$2300,sr, B6). The ROM's routines run in place on both shores; the mono arm's sync-wait poll [0xfc0e3c, 0xfc0e50) answered at its entry (R-B5-1).
+cmt 0xfc03e0 Boot B5 (C: src/boot/display/display.c boot_display_entry, own rule at 0xfc3c00, D2-D7/A2-A6 fixed): $ff8260 & 3 (3 -> 2) into sshiftmd; GPIP bit 7 LOW (mono) -> sync wait 0xfc0e1a (A6 link), $ff8260 := 2, sshiftmd := 2; blitter_probe 0xfc0f1a and 0xfca99e (Line-A body vectors for D0), ours since BX2 (the BX product laid beside the display overlay, R-BX-11; the jumps reached in place); console_reinit 0xfca914; ST medium: pen 15's colour to pen 3 ($ff825e -> $ff8246); swv_vec := 0xfc0030; vblsem := 1; cartridge hooks d0=0 (0xfc0646). Ends at 0xfc0452 (move #$2300,sr, B6). The ROM's other routines run in place on both shores; the mono arm's sync-wait poll [0xfc0e3c, 0xfc0e50) answered at its entry (R-B5-1).
 fn 0xfca99e linea_set_body_vectors
-cmt 0xfca99e Names the Line-A's CPU body set (0xfc4e36 -> $2a40) and blitter set (0xfc4e0e -> $2a3c), then jmp 0xfc4dde: the mode in D0 kept at $2a44 and the ten body vectors at $2a14 filled from the blitter set if bit 0, else the CPU set. Called by the boot (0xfc041c) with the blitter probe's answer (0 / 2: the CPU set either way).
+cmt 0xfca99e Names the Line-A's CPU body set (0xfc4e36 -> $2a40) and blitter set (0xfc4e0e -> $2a3c), then jmp 0xfc4dde: the mode in D0 kept at $2a44 and the ten body vectors at $2a14 filled from the blitter set if bit 0, else the CPU set. Called by the boot (0xfc041c) with the blitter probe's answer (0 / 2: the CPU set either way). Ported in the BX product (boot BX2: src/bios/bx/bx.c bx_linea_set_body_vectors, its tail a jra to our blit_mode_set), a 6-byte jmp at 0xfca99e.
 cmt 0xfc0452 Boot B6 (C: src/boot/late/late.c boot_late_entry, own rule at 0xfc3d00, D2-D7/A2-A6 fixed, --param=min-pagesize=0): move #$2300,sr (interrupts open; none delivered in a run, D3); cartridge hooks d0=1; 0xfc4a9e (BCBs + GEMDOS init + Dsetdrv); os_dosdate (0xfc001e) -> $8840; 0xfc4be8 (clock date); 0xfc053c (floppy boot, hdv_boot called at the ROM's depth); 0xfc0558 (ACSI boot); 0xfc0e56 (reset-resident scan). Ends at 0xfc047a (B4). Answered at their entries on both shores: ACSI probe 0xfc0586 (no device), clock probe 0xfc4c0c. The floppy (drive probe 0xfc173a, Floprd 0xfc1782) runs through the kit's FDC/DMA model (D4, R-D4-3): the ROM's driver, and beside it ours: since P4a the probe, since P4b hdv_boot's Floprd too, since UD1 hdv_init and hdv_boot themselves.
 fn 0xfc4a9e boot_gemdos_buffers_and_init
 cmt 0xfc4a9e Boot (Alcyon C, ported in B6's late.c): BCBs $8846->$885a and $886e->$8882, every b_bufdrv -1, buffers $75c4/$77c4/$79c4/$7bc4; _bufl[0..1] := $8846/$886e; jsr GEMDOS init 0xfc4e5e; Dsetdrv(_bootdev) 0xfc6cc0 from its link frame's local (the depth is a surface: the BIOS frames A6/SP below savptr).
