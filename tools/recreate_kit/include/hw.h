@@ -134,8 +134,8 @@ uint32_t        g_hw_file_known(void);  /* bit S = slot S's contents were declar
 /* ...and the DECLARED I/O MAP's (Phase 15). `g_io_reset` installs the case's map and clears the
  * ledger, exactly as `g_hw_reset` does for the named set; it is a SEPARATE reset because the two
  * models are separate declarations, and the harness calls both before every candidate run.
- * `writeback` is the parallel WRITE-THROUGH column — os.h's OS_IO_DECLARED_CONSTANT or
- * OS_IO_WRITE_THROUGH per address, deciding whether a store to it LATCHES. */
+ * `writeback` is the parallel store column — os.h's OS_IO_DECLARED_CONSTANT, OS_IO_WRITE_THROUGH or
+ * OS_IO_STORE_NOT_REACHED per address, deciding whether a store to it LATCHES. */
 void            g_io_reset(const uint32_t *addrs, const uint8_t *values, const uint8_t *writeback,
                            uint32_t n);
 uint32_t        g_io_seed_count(void);  /* entries os.h's rule accepted — compared to the oracle's */

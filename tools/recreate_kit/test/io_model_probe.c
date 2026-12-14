@@ -141,6 +141,16 @@ static const uint8_t  STRADDLE_VALUES[] = {PALETTE_HI_BYTE, PALETTE_LO_BYTE};
 static const uint8_t  STRADDLE_WRITE_THROUGH[] = {OS_IO_WRITE_THROUGH, OS_IO_DECLARED_CONSTANT};
 #define STRADDLE_N ((uint32_t)(sizeof STRADDLE_ADDRS / sizeof STRADDLE_ADDRS[0]))
 
+/* ...and the NOT-REACHED column (os.h, OS_IO_STORE_NOT_REACHED) over the same two shapes: the
+ * resolution byte alone marked among the four, and the palette word's high byte marked beside an
+ * unmarked low byte — so "a store to a marked address changes nothing and is not stale, and a store
+ * to an unmarked one goes stale" is a claim about the mark rather than about the map. */
+static const uint8_t ALL_NOT_REACHED[] = {OS_IO_STORE_NOT_REACHED, OS_IO_DECLARED_CONSTANT,
+                                          OS_IO_DECLARED_CONSTANT, OS_IO_DECLARED_CONSTANT};
+_Static_assert(sizeof ALL_NOT_REACHED == sizeof ALL_VALUES,
+               "the not-reached column must cover every declaration it is installed beside");
+static const uint8_t STRADDLE_NOT_REACHED[] = {OS_IO_STORE_NOT_REACHED, OS_IO_DECLARED_CONSTANT};
+
 /* ...and the four CONSECUTIVE bytes a LONG read covers — the palette's first colour word and the
  * one beside it. Declared at file scope because both shores' long-read cases share it, and they are
  * only comparable while they run against the same declaration. */
@@ -504,6 +514,23 @@ int main(void) {
     plant_rts(pc);
     run_and_report("a_wide_store_straddles_a_marked_byte_and_an_unmarked_one");
 
+    /* --- THE NOT-REACHED ARM. A declaration marked OS_IO_STORE_NOT_REACHED says a store does not
+     * reach the register — an absent device — so the read after a store is served the DECLARED
+     * byte and the declaration is NOT stale: the store-then-read shape of a plain ST's clock probe.
+     * Then the wide store over a marked byte and an unmarked one: the marked half untouched and not
+     * stale, the unmarked half stale. --- */
+    declare_with_writeback(ALL_ADDRS, ALL_VALUES, ALL_NOT_REACHED, ALL_N);
+    pc = emit_write_byte(PROBE_ENTRY, OTHER_BYTE, SHIFTER_RESOLUTION);
+    pc = emit_read(pc, MOVE_B_ABSL_TO_D1, SHIFTER_RESOLUTION);
+    plant_rts(pc);
+    run_and_report("not_reached_store_then_read");
+
+    declare_with_writeback(STRADDLE_ADDRS, STRADDLE_VALUES, STRADDLE_NOT_REACHED, STRADDLE_N);
+    pc = emit_write_word(PROBE_ENTRY, (uint16_t)(OTHER_BYTE << 8 | OTHER_BYTE), PALETTE_0_HI);
+    pc = emit_read(pc, MOVE_W_ABSL_TO_D1, PALETTE_0_HI);
+    plant_rts(pc);
+    run_and_report("a_wide_store_straddles_a_not_reached_byte_and_an_unmarked_one");
+
     /* --- PRECEDENCE. A Phase-7 NAMED SLOT offered to this model is NOT installed, and a read of it
      * still reaches Phase 7 — so no byte is ever served by two models with only one model's rules
      * enforced. (Through the Python door a case may write one here and `emu.seed_split` routes it
@@ -640,6 +667,10 @@ int main(void) {
     candidate_case_with_writeback("cand_wide_store_straddle", STRADDLE_ADDRS, STRADDLE_VALUES,
                                   STRADDLE_WRITE_THROUGH, STRADDLE_N,
                                   cand_body_wide_store_then_word_read);
+    /* ...and the NOT-REACHED arm on this shore: the same store then read, served the declared byte
+     * — what the oracle's `not_reached_store_then_read` serves (compared below). */
+    candidate_case_with_writeback("cand_not_reached_store_then_read", ALL_ADDRS, ALL_VALUES,
+                                  ALL_NOT_REACHED, ALL_N, cand_body_stores_then_reads_back);
 
 
     /* ================================================================================================

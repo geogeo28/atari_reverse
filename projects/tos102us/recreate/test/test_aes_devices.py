@@ -1053,8 +1053,8 @@ def test_drive_b_is_the_rom_s_two_drive_path_and_a_disk_is_put_there_only_where_
     assert rom_words(ONE_DRIVE_SWAP, 4) == (0x0c79, 0x0001, 0x0000, SYSVAR_NFLOPS)
     for capture in (aes_boot.preinit, aes_boot.accessory_preinit, aes_boot.inf_preinit, aes_boot.files_preinit):
         assert case.word_in(capture().ram, SYSVAR_NFLOPS) == 2
-    with_b = desk.MACHINES[desk.DISK_IN_B]()
-    assert with_b.boot.drive_b == aes_boot.blank_disk() and with_b.ram == aes_boot.inf_machine().ram
+    with_b = desk.MACHINES[desk.DISK_IN_B]()      # (R-KIT2-2: the DESKTOP.INF machine its clock laid, Copy's)
+    assert with_b.boot.drive_b == aes_boot.blank_disk() and with_b.ram == desk.MACHINES[desk.INF_CLOCK_LAID]().ram
     with pytest.raises(Refused, match="holds one already, or was logged in"):
         aes_boot.with_a_disk_in_drive_b(with_b, aes_boot.blank_disk())
     copied = desk.walked(desk.COPIED).machine

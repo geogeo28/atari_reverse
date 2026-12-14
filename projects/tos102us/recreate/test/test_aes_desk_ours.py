@@ -840,6 +840,7 @@ DEPTHS = {
     'Options > Print Screen (its alert raised, not answered)': (964, 668, 254, 0),
     "a key typed at the desk's idle": (562, 0, 240, 0),
     'drive A: selected': (1184, 0, 254, 0),
+    'drive A: selected, the clock laid (R-KIT2-2)': (1184, 0, 254, 0),     # (KIT-2: measured, the ROM's (1068, 0, 188, 0))
     'A: File > Show Info, Return': (1252, 668, 254, 0),
     'A: Options > Install Disk Drive, Return': (1228, 668, 254, 0),
     'A: Options > Install Disk Drive, Remove pressed': (1228, 668, 254, 0),

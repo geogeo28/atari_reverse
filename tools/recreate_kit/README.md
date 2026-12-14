@@ -308,8 +308,11 @@ declare ANY byte of the I/O page the named models do not own:
 compared. A declaration may also be a **LIST** — `io_seed={0xfffa01: [0x00, 0xff]}` — for a register
 whose successive reads must DIFFER before the run can proceed: the Nth read is served the Nth byte,
 a read past the end is a refusal on both shores, and the list may be declared on a Phase-7 NAMED
-SLOT too ([`TRAP_MODEL.md`](TRAP_MODEL.md), "Phase 16"). A wide read is N DECLARED BYTES and one
-entry, so declaring both halves of a palette word
+SLOT too ([`TRAP_MODEL.md`](TRAP_MODEL.md), "Phase 16"). A byte may be MARKED with what a store to it
+does — `emu.write_through(byte)`, a register that latches it and reads it back, or
+`emu.store_not_reached(byte)`, one a store does not reach (an absent device: the declared byte stays
+served and nothing goes stale); unmarked, a store makes the declaration stale ("Phase 15"). A wide
+read is N DECLARED BYTES and one entry, so declaring both halves of a palette word
 is served where Phase 7 would have had to refuse. An UNDECLARED byte is unchanged — the silent `0`
 it has always been, counted, and refused in ROM mode.
 

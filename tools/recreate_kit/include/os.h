@@ -845,6 +845,13 @@ static inline uint32_t os_hw_slots_touched(uint32_t addr, uint32_t n) {
  * test_os_memory_map.py. */
 #define OS_IO_DECLARED_CONSTANT 0   /* the byte the machine held on ENTRY; a store makes it stale */
 #define OS_IO_WRITE_THROUGH     1   /* ...and a register that LATCHES a store and reads it back */
+/* ...and a register A STORE DOES NOT REACH: every read answers the declared byte, before a store and
+ * after it, and the store leaves it neither changed nor stale. The third claim a case can make about
+ * a store-then-read address, and the one an ABSENT device is: a plain ST's battery-clock probe
+ * writes a pattern and reads back bytes the missing chip never latched (TRAP_MODEL.md, Phase 15,
+ * "The not-reached arm"). Like the write-through mark it is a claim about the MACHINE, written where
+ * the case is read; nothing here can check it. */
+#define OS_IO_STORE_NOT_REACHED 2
 
 /* Is `bus_addr` in the memory-mapped I/O page at all? The 24-bit bus form, as everything in this
  * model is: the oracle folds an access before it decodes, and a reconstruction spells the canonical
@@ -956,6 +963,8 @@ static inline void os_io_enter_run(uint8_t *live, const uint8_t *declared, uint3
  *
  *    - the address is declared WRITE-THROUGH — `live` now holds the byte stored, and every later
  *      read of the address is served it;
+ *    - the address is declared NOT REACHED by a store — nothing changes: the declared byte is
+ *      still what every read answers, and the declaration is not stale;
  *    - the address is declared as a per-run CONSTANT — the declaration describes what the machine
  *      held on ENTRY and the run has replaced it, so it is STALE, which is noted in `written`;
  *    - the address is in no declaration at all, which is no business of this model's.
@@ -978,6 +987,8 @@ static inline void os_io_store(const uint32_t *addrs, uint32_t n, const uint8_t 
         if (entry < 0)
             continue;
         uint8_t byte = (uint8_t)(value >> (8 * (width - 1 - i)));
+        if (writeback[entry] == OS_IO_STORE_NOT_REACHED)
+            continue;
         if (writeback[entry] != OS_IO_WRITE_THROUGH) {
             if (written)
                 written[entry] = 1;

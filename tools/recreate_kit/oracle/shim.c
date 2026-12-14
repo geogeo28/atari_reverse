@@ -573,7 +573,9 @@ static int io_serve(unsigned int a, unsigned int n, unsigned int *value) {
  *
  *   - a WRITE-THROUGH byte LATCHES it, so the read is served what this run stored;
  *   - an ordinary declared byte becomes STALE, so the read is served a declaration the run has
- *     invalidated and harness._vet_io_reads_are_declared refuses the case.
+ *     invalidated and harness._vet_io_reads_are_declared refuses the case;
+ *   - a byte a store does NOT REACH (an absent device) is left alone: neither latched nor stale, so
+ *     the read is served the declaration.
  *
  * os.h's os_io_store is the rule itself — the per-byte walk included — shared with src/hw.c. */
 static void io_note_written(unsigned int a, unsigned int n, unsigned int v) {
@@ -910,8 +912,8 @@ const uint8_t  *osh_hw_capture_profile(void) { return g_hw_capture_profile; }
 
 /* ---- the DECLARED I/O MAP's ABI (see g_io_addr above; emu.py binds every one) ------------------ */
 /* Declare the I/O bytes every FOLLOWING run serves. `addrs`/`values`/`writeback` are `n` parallel
- * entries in the 24-bit bus form, the third being os.h's OS_IO_DECLARED_CONSTANT or
- * OS_IO_WRITE_THROUGH per address; os.h's os_io_install_seed decides which of them are admissible,
+ * entries in the 24-bit bus form, the third being os.h's OS_IO_DECLARED_CONSTANT, OS_IO_WRITE_THROUGH
+ * or OS_IO_STORE_NOT_REACHED per address; os.h's os_io_install_seed decides which of them are admissible,
  * so an entry this model may not serve — a Phase-7 named slot, a YM2149 port, an address below the
  * page — is dropped rather than shadowing the model that owns it. osh_io_seed_count() reports how
  * many landed, which is what emu.py compares against what it sent: a case whose declaration did not

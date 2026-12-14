@@ -495,8 +495,9 @@ CHAINS_AND_STEPS_BY_BLOCK = {
     "band 6 wave 2, group G4": (2, 7),     # (the fix pass's) the text view: a line dragged; an icon put down
     # ---- end of group G4's wave-2 ----
     # ---- band 6 wave 4, slice H (the devices) ----
-    "band 6 wave 4, slice H": (12, 25),    # Format up, EXIT, FORMAT, then OK and EXIT; the copy up, EXIT, COPY onto a
-                                           # second disk; Print: not ready, Cancel, Retry, five seconds then Retry or Print
+    "band 6 wave 4, slice H": (13, 26),    # Format up, EXIT, FORMAT, then OK and EXIT; the copy up, EXIT, COPY onto a
+                                           # second disk; Print: not ready, Cancel, Retry, five seconds then Retry or Print;
+                                           # (KIT-2, R-KIT2-2) drive A: selected on the clock-laid machine Format starts from
     # ---- end of slice H's ----
     # ---- band 6 wave 4, group G1 (unit M) ----
     "band 6 wave 4, group G1": (1, 6),     # (the fix pass) the INF shown again: its engine's words stale by a run

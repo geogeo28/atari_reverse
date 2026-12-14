@@ -3240,7 +3240,8 @@ read — read it beside Phase 7, not after Phase 14.
 * **a WRITE** → dropped as every hardware write is, and ledgered by Phase 10, which is what makes
   it comparable. What it does to THIS model's map is the case's to declare: nothing, by default
   (beyond the staleness note above), or a replacement of the byte later reads are served where the
-  case marked the address write-through — see the next subsection.
+  case marked the address write-through — see the next subsection — or, where the case marked it
+  not reached, nothing at all and no staleness either (see "The not-reached arm").
 
 ### The write-through arm — a declaration a store REPLACES
 
@@ -3364,6 +3365,46 @@ each `osh_run` *and* each `osh_run_bench` (both go through `enter_from_reset`).
 project nothing.** A case that declares no I/O byte serves none, so both ledgers are empty and
 compare equal — which is why the `.PRG` projects' suites are byte-for-byte unchanged by it
 (zynaps: 4,751 passed / 4 skipped before and after).
+
+### The not-reached arm — a declaration a store does NOT reach
+
+The third claim a case can make about an address a routine stores to and reads back. A case may mark
+one declaration `emu.store_not_reached(byte)`: every read of the address then answers the declared
+byte, before a store and after it, and the store makes it neither replaced nor stale:
+
+```python
+io_seed={0xfffc25: emu.store_not_reached(0xff),   # a plain ST: no RP5C15 behind the probe's pattern
+         0xfffc27: emu.store_not_reached(0xff)}
+```
+
+**It is the absent device's claim.** TOS 1.02's battery-clock probe (`$fc4c0c`) writes `$0a05` into
+two RP5C15 registers with a `movep.w` and reads them back masked with `$0f0f`: on a Mega ST the chip
+latches the pattern (write-through), and on a plain ST there is no chip, the read-back cannot match,
+and the probe reports absence through the carry. Under the two earlier claims a plain ST was not
+declarable: the constant goes stale at the store (refused), and write-through describes the fitted
+chip. Its callers' absent arms — GEMDOS's `bcs` at `$fc5096`, XBIOS Gettime / Settime's IKBD path,
+the boot's clock read — were reachable only by assertion.
+
+**Modeled, on both shores from one rule** — `os.h`'s `OS_IO_STORE_NOT_REACHED` in the same column
+and `os_io_store`'s one extra branch (the byte is skipped: no latch, no staleness note). The oracle's
+staleness tally therefore never counts it, so `harness._vet_io_reads_are_declared` has nothing to
+refuse; the candidate, which keeps no staleness column, serves the declared byte exactly as it does
+for an unmarked one. Nothing is fabricated: the byte served is the case's own declaration, on every
+read.
+
+* **a store to a MARKED byte** → dropped and ledgered by Phase 10 as every hardware write is; the
+  served byte unchanged, nothing noted stale;
+* **a WIDE store** → per byte, as the write-through arm: a marked byte is untouched, a write-through
+  one latches, an unmarked one goes stale;
+* **the exclusions are the write-through arm's**: a mark on a Phase-7 named slot is refused by
+  `emu.seed_split` naming the mark; a SEQUENCE inside the mark is refused by `emu.io_seed_entries`
+  (two claims about what the read after a store answers); `os_io_seedable` ignores the column.
+
+**The honest limit.** Like write-through, a claim about the machine nothing here can check: a real
+register that latches, declared this way, serves its entry byte where the hardware answers what was
+stored. It is TRUE of an address with nothing behind it and of a read-only register whose write
+side is another register or nothing; what a plain ST's bus actually answers at such an address is
+the case's declaration, as every declared byte is.
 
 ### What may NOT be declared, and why each exclusion is structural
 

@@ -514,6 +514,12 @@ def _apart(one, other):
     return {at for at, (a, b) in enumerate(zip(one, other)) if a != b}
 
 
+def _assert_drive_b_vbl_bytes_clear_unless_laid(ram, laid, name):
+    """R-KIT2-1: a byte of drive B:'s two VBL bytes the row does not lay itself is the staging's, laid clear."""
+    for at in set(bf.DRIVE_B_VBL_BYTES) - laid:
+        assert ram[at] == bf.LATCH_CLEAR, (name, hex(at))
+
+
 def test_each_getbpb_staging_lays_only_what_it_names_and_is_labelled():
     base = bf.arrival_of(LOGIN)
     sp = base.machine.registers["isp"]
@@ -529,7 +535,10 @@ def test_each_getbpb_staging_lays_only_what_it_names_and_is_labelled():
         laid = (({sp + boot.LONG_BYTES + 1} if spec.drive is not None else set())
                 | ({C["FLOPPY_WP_LATCH"]} if spec.latch else set())
                 | (handler | etv_critic if spec.handler else set()))
-        assert _apart(arrival.machine.ram, base.machine.ram) <= laid and (laid == set()) == (arrival.machine.ram == base.machine.ram)
+        # (R-KIT2-1: drive B:'s two VBL bytes laid clear on every Getbpb row besides what it names)
+        apart = _apart(arrival.machine.ram, base.machine.ram) - set(bf.DRIVE_B_VBL_BYTES)
+        assert apart <= laid and (laid == set()) == (apart == set())
+        _assert_drive_b_vbl_bytes_clear_unless_laid(arrival.machine.ram, laid, name)
         sector = bf.boot_launch.disk(bf.boot_launch.BLANK).image[:bf.SECTOR_BYTES]
         assert (arrival.boot_sector is None) == (not spec.fields) == (not arrival.writable)
         if spec.fields:
@@ -751,7 +760,9 @@ def test_each_rwabs_staging_lays_only_what_it_names_and_is_labelled():
                 | ({C["FLOPPY_WP_LATCH"] + drive} if spec.latch else set())
                 | (clock if spec.clock is not None else set())
                 | (handler | etv_critic if spec.handler else set()))
-        assert laid and _apart(arrival.machine.ram, base.machine.ram) <= laid, name
+        # (R-KIT2-1: drive B:'s two VBL bytes laid clear on every Rwabs row besides what it names)
+        assert laid and _apart(arrival.machine.ram, base.machine.ram) - set(bf.DRIVE_B_VBL_BYTES) <= laid, name
+        _assert_drive_b_vbl_bytes_clear_unless_laid(arrival.machine.ram, laid, name)
         assert (arrival.boot_sector is None) == (spec.serial is None), name
         assert arrival.writable == (spec.serial is not None or bool((spec.flag or 0) & bf.RWABS_WRITE)), name
         if spec.serial is not None:
@@ -1042,3 +1053,32 @@ def test_an_upper_call_of_ours_that_runs_the_rom_s_upper_text_is_refused_by_name
     code = product.code[:at] + struct.pack(">HI", bf.JMP_ABSOLUTE_LONG, target) + product.code[at + 6:]
     with pytest.raises(boot.Refused, match=rf"executed the ROM's driver text .*\[{span[0]:#x}, {span[1]:#x}\)"):
         bf.ours("hdv_init, the capture's drives, COLD", code=code)
+
+
+# ---- R-KIT2-3: A B4 STAGED ROW HOLDS WHATEVER THE CAPTURE'S VBL LEFT IN DRIVE B:'S TWO BYTES ---------------------------
+# (the user's ruling, 2026-12-14) KIT-2's gate re-captured the mid-boot machine and drive B:'s write-protect latch and seen
+# byte ($9f9, $9fb — the capture MASK's noise) came back $ff where every earlier capture's were 0: the media-delay row's
+# checkmedia then read B: at once and floprw's retry never ran. Each staged row is re-run on the ROM's shore with the two
+# flipped under its stagings and must answer the same and make the same lower calls — and spend the same own cycles:
+# Getbpb's drive-B: rows answered the same either way but their cycles moved (the latch copied, $fc1156), which the
+# priced table alone caught. Sharded by row (README's recipe).
+VBL_GUARD_CHUNKS = 8
+VblOutcome = namedtuple("VblOutcome", "answer lower own")
+
+
+def _rom_outcome(name, arrival):
+    """The ROM's call from `arrival`: D0 at the return, the lower calls `(entry, sp)` it made (an upper row's) and its
+    own cycles."""
+    shore = bf.the_rom_s(name, arrival)
+    lower = tuple((call.entry, call.sp) for call in shore.lower) if bf.is_upper(name) else ()
+    return VblOutcome(shore.slice.machine.registers["d0"], lower, shore.own)
+
+
+@pytest.mark.parametrize("chunk", range(VBL_GUARD_CHUNKS))
+def test_a_b4_staged_row_answers_the_same_with_drive_b_s_vbl_bytes_flipped(chunk):
+    names = bf.b4_staged_names()
+    assert len(names) > VBL_GUARD_CHUNKS
+    for nth, name in enumerate(names):
+        if nth % VBL_GUARD_CHUNKS != chunk:
+            continue
+        assert _rom_outcome(name, bf.flipped_arrival_of(name)) == _rom_outcome(name, bf.arrival_of(name)), name

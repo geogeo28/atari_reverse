@@ -240,6 +240,35 @@ def test_the_snapshot_s_vet_has_what_it_reads():
     assert "build/preinit.bin" in ruled.partition("|")[2].split()
 
 
+def chain_products():
+    """The build directory of every product `boot_chain.products()` lays — what any boot's derived carry reads (at
+    import too: its EXPECTED_EXITS) — read off the modules that load them, not off the Makefile."""
+    import boot_chain
+    modules = (boot_chain.boot_head, boot_chain.boot_display, boot_chain.boot_late, boot_chain.boot_launch,
+               boot_chain.boot_floppy, boot_chain.bx)
+    return {str(module.PRODUCT_DIRECTORY.relative_to(RECREATE)) for module in modules}
+
+
+def prerequisites_as_make_reads_them(target):
+    """`(normal, order_only)` of `target` in make's own database (a variable defined below a rule is empty there)."""
+    database = _make("-p", "-q", target, check=False)
+    ruled, = (line for line in database.splitlines() if line.startswith(f"{target}:"))
+    normal, _bar, order_only = ruled.partition(":")[2].partition("|")
+    return normal.split(), order_only.split()
+
+
+@pytest.mark.parametrize("target", [SNAPSHOT, "derived"])
+def test_every_boot_s_carry_has_every_product_the_chain_lays_before_it(target):
+    """The snapshot's vet (order-only) and `derived` boot the AES, whose carry runs the ROM chain over EVERY product of
+    ours it lays: each product's directory has a prerequisite in it. KIT-2's from-empty gate found the BX product
+    missing — `build/bx is not built` at the vet's import of `boot_chain` — hidden through BX2 and BX3 by a warm store."""
+    needed = chain_products()
+    assert "build/bx" in needed and len(needed) == 6
+    normal, order_only = prerequisites_as_make_reads_them(target)
+    present = {str(Path(path).parent) for path in normal + order_only}
+    assert needed <= present, f"{target} lacks {sorted(needed - present)}"
+
+
 @pytest.mark.parametrize("target, rule, without", [
     ("shipped-glue", "shipped-glue: $(CAND) $(ORACLE) $(REGISTRY_READS)", "shipped-glue: $(CAND) $(SNAPSHOT)"),
     ("derived", "derived: $(CAND) $(ORACLE) $(REGISTRY_READS) $(BENCH_BIN)", "derived: $(CAND) $(ORACLE) $(SNAPSHOT) $(BENCH_BIN)"),

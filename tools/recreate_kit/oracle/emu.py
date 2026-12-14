@@ -1377,20 +1377,50 @@ class write_through(NamedTuple):
     byte: int
 
 
+class store_not_reached(NamedTuple):
+    """Mark one ``io_seed`` byte as a register A STORE DOES NOT REACH (Phase 15, the not-reached arm).
+
+    ``io_seed={0xfffc25: store_not_reached(0xff)}`` says: every read of the address answers ``0xff``,
+    before a store and after it, and the store neither changes it nor makes it stale. It is the third
+    claim a case can make about an address a routine writes and reads back — the constant says the
+    store contradicts the declaration (the staleness refusal), ``write_through`` says the register
+    latches it — and the one an ABSENT DEVICE is: a plain ST's battery-clock probe writes a pattern
+    into a chip that is not there and reads back bytes it never latched.
+
+    A value in the same dict for ``write_through``'s reason, and like it a claim about the MACHINE
+    nothing here can check: a real register that latches, declared this way, would serve its entry
+    byte where the hardware answers what was stored.
+    """
+    byte: int
+
+
+# The two marks a declaration may carry, and the column each encodes (os.h's flag per address).
+# Every predicate asks by EXACT type (`type(value) in _IO_MARKS`), the same lookup the encoder makes,
+# so a value is marked for the unwrap exactly when it is marked for the column.
+_IO_MARKS = {write_through: os_map.OS_IO_WRITE_THROUGH, store_not_reached: os_map.OS_IO_STORE_NOT_REACHED}
+
+
 def io_seed_byte(value):
-    """The byte a declaration holds, whether it is a plain one or a ``write_through`` wrapper."""
-    return value.byte if isinstance(value, write_through) else value
+    """The byte a declaration holds, whether it is a plain one or a marked one (``write_through``,
+    ``store_not_reached``)."""
+    return value.byte if type(value) in _IO_MARKS else value
+
+
+def io_seed_mark(value):
+    """The mark's name as a reader would type it (``write_through``, ``store_not_reached``), or None."""
+    return type(value).__name__ if type(value) in _IO_MARKS else None
 
 
 def is_sequence(value):
     """Is this ``io_seed`` value a DECLARED SEQUENCE (Phase 16) — a LIST of bytes, one per read?
 
-    A list or a tuple, and the ORDER OF THE TEST MATTERS: ``write_through`` is a ``NamedTuple``, so
-    it IS a tuple, and asking ``isinstance(value, tuple)`` first would read every marked constant as
-    a one-byte sequence and quietly drop its mark. One predicate, called by everything that has to
-    tell the two apart, so the order cannot be got right in one place and wrong in another.
+    A list or a tuple, and the ORDER OF THE TEST MATTERS: each mark (``write_through``,
+    ``store_not_reached``) is a ``NamedTuple``, so it IS a tuple, and asking ``isinstance(value,
+    tuple)`` first would read every marked constant as a one-byte sequence and quietly drop its mark.
+    One predicate, called by everything that has to tell the two apart, so the order cannot be got
+    right in one place and wrong in another.
     """
-    return isinstance(value, (list, tuple)) and not isinstance(value, write_through)
+    return isinstance(value, (list, tuple)) and type(value) not in _IO_MARKS
 
 
 def _vet_io_address(addr, subject, phase):
@@ -1487,9 +1517,18 @@ def io_seq_entries(io_seq):
 # re-walks 32 entries through four rules each time for an answer that cannot have changed.
 # IDENTITY *AND* CONTENTS, not identity alone: a case is free to mutate a dict it has already
 # passed, and a memo keyed on `is` would then serve the previous run's map — silently, which is the
-# one failure worth more than the encoding it saves. Comparing the two dicts is a C-level compare
-# against a whole revalidation.
+# one failure worth more than the encoding it saves.
+# The contents are a TYPED snapshot, not a dict copy: the marks are NamedTuples, so
+# `write_through(5) == store_not_reached(5) == (5,)`, and a dict changed in place from one mark to
+# the other (or to a one-byte tuple) would compare equal and be served the other claim's column.
 _io_seed_memo = None
+
+
+def _io_seed_snapshot(io_seed):
+    """What the memo compares: each entry with its value's TYPE, so a mark swapped in place is a
+    different declaration. None for None — an EMPTY dict snapshots as `()`, not as the dict itself,
+    which a later in-place mutation would carry along and so compare equal to vacuously."""
+    return None if io_seed is None else tuple((addr, type(value), value) for addr, value in io_seed.items())
 
 
 def io_seed_entries(io_seed):
@@ -1500,9 +1539,10 @@ def io_seed_entries(io_seed):
     the two cannot disagree about what the case's dict means. Entries are sorted by address, so two
     cases that declare the same bytes install the same map whatever order the dict was written in.
 
-    A value may be a plain byte or a ``write_through`` wrapper (that class says why it is a value
-    rather than a second keyword); the third column is ``os_map.OS_IO_WRITE_THROUGH`` for the
-    wrapped ones and ``OS_IO_DECLARED_CONSTANT`` for the rest, which is the flag os.h decodes.
+    A value may be a plain byte or a marked one — ``write_through`` or ``store_not_reached`` (the
+    first class says why a mark is a value rather than a second keyword); the third column is the
+    mark's flag (``os_map.OS_IO_WRITE_THROUGH`` / ``OS_IO_STORE_NOT_REACHED``) and
+    ``OS_IO_DECLARED_CONSTANT`` for the rest, which is the flag os.h decodes.
 
     Every rejection is a ``ValueError`` rather than a dropped entry: a case that declares a byte
     this model may not serve would otherwise read a fabricated 0 while its own source says the byte
@@ -1518,7 +1558,7 @@ def io_seed_entries(io_seed):
     global _io_seed_memo
     if _io_seed_memo is not None:
         seen, contents, encoded = _io_seed_memo
-        if io_seed is seen and io_seed == contents:
+        if io_seed is seen and _io_seed_snapshot(io_seed) == contents:
             return encoded
     entries = sorted((io_seed or {}).items())
     for addr, declaration in entries:
@@ -1532,10 +1572,11 @@ def io_seed_entries(io_seed):
         if is_sequence(value):
             raise ValueError(
                 f"io_seed[{addr:#x}] = {declaration!r} declares a SEQUENCE and marks it "
-                f"`write_through`, which are two claims about what the read after a store answers: "
-                f"the list says the next byte it names and the mark says whatever the run stored. "
-                f"Declare one of them — the list for a register whose successive reads differ, the "
-                f"mark for one that latches (TRAP_MODEL.md, Phases 15 and 16)")
+                f"`{io_seed_mark(declaration)}`, which are two claims about what the read after a store "
+                f"answers: the list says the next byte it names and the mark says what the store left "
+                f"(what the run stored, or the declared byte untouched). Declare one of them — the "
+                f"list for a register whose successive reads differ, the mark for one that latches or "
+                f"that a store does not reach (TRAP_MODEL.md, Phases 15 and 16)")
         # `0 <= value <= 0xFF` alone admits a float (2.5 passes it) and raises TypeError on a
         # string, neither of which is the ValueError this function's docstring promises.
         if not isinstance(value, int) or not 0 <= value <= 0xFF:
@@ -1546,11 +1587,8 @@ def io_seed_entries(io_seed):
             f"Raise the constant with the case that needs it, on both sides at once")
     encoded = (tuple(addr for addr, _ in entries),
                tuple(io_seed_byte(value) for _, value in entries),
-               tuple(os_map.OS_IO_WRITE_THROUGH if isinstance(value, write_through)
-                     else os_map.OS_IO_DECLARED_CONSTANT for _, value in entries))
-    # `dict(io_seed) if io_seed` would store an EMPTY dict as its own contents, and the guard
-    # above would then compare the object with itself — vacuously true however it is mutated.
-    _io_seed_memo = (io_seed, None if io_seed is None else dict(io_seed), encoded)
+               tuple(_IO_MARKS.get(type(value), os_map.OS_IO_DECLARED_CONSTANT) for _, value in entries))
+    _io_seed_memo = (io_seed, _io_seed_snapshot(io_seed), encoded)
     return encoded
 
 
@@ -1592,10 +1630,10 @@ def seed_split(hw_seed, io_seed):
     address-keyed byte could not say which register it declared. ``io_seed_entries`` refuses it by
     name.
 
-    A `write_through` mark on a named slot is refused HERE rather than routed, and this is the only
-    place that can see it: after the routing the address is `hw_seed`'s and the mark is gone. Phase 7
-    has no write-through arm, so carrying the claim across would mean serving a case the entry byte
-    for a register its own source says the run replaced.
+    A mark (``write_through``, ``store_not_reached``) on a named slot is refused HERE rather than
+    routed, and this is the only place that can see it: after the routing the address is `hw_seed`'s
+    and the mark is gone. Phase 7 has neither arm, so carrying the claim across would mean serving a
+    case by rules its own source does not state.
     """
     sequences = {addr: tuple(value) for addr, value in (io_seed or {}).items()
                  if is_sequence(value)}
@@ -1615,12 +1653,12 @@ def seed_split(hw_seed, io_seed):
         # with nothing to say which the run was served by.
         if addr in sequences:
             continue
-        if isinstance(value, write_through):
+        if io_seed_mark(value):
             raise ValueError(
-                f"{addr:#x} is declared `write_through` through io_seed, and it is a Phase-7 NAMED "
-                f"SLOT — which `hw_seed`'s model owns and which has no write-through arm. Routing "
-                f"the claim would drop it silently and serve the case a byte its own source says "
-                f"the run had replaced. Phase 7's rules for that address are its own (a volatile "
+                f"{addr:#x} is declared `{io_seed_mark(value)}` through io_seed, and it is a Phase-7 "
+                f"NAMED SLOT — which `hw_seed`'s model owns and which has neither mark's arm. Routing "
+                f"the claim would drop it silently and serve the case by rules its own source does not "
+                f"state. Phase 7's rules for that address are its own (a volatile "
                 f"re-read is refused, the ACIA data port is exempt from staleness); if a routine "
                 f"really writes this register and reads it back, the remedy is a model for the "
                 f"slot rather than a mark here (TRAP_MODEL.md, Phase 15)")
@@ -2387,8 +2425,8 @@ def run(image, entry, regs=None, max_insns=200_000, stop_pc=0, psg_seed=None, hw
     every run. An entry that never came due sinks the run: a wait loop whose agent never fired ran
     to the instruction cap, and reporting only "did not reach rts" would name the symptom.
 
-    ``io_seed`` is ``{address: byte}`` (or ``write_through(byte)``) over ANY byte of the I/O page
-    the named models do not own
+    ``io_seed`` is ``{address: byte}`` (or ``write_through(byte)`` / ``store_not_reached(byte)``) over
+    ANY byte of the I/O page the named models do not own
     (TRAP_MODEL.md, Phase 15) — ``{0xff8260: 0x02}`` for the shifter's resolution byte XBIOS
     ``Getrez`` reads. A declared byte is a per-run CONSTANT served on every read of it; an
     undeclared one is unchanged, the silent 0 an off-image read has always answered, counted in

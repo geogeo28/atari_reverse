@@ -55,6 +55,12 @@ arm ordinary differentials rather than slices and halts. `test/mfp.py` carries t
 register — including the two pairs where it holds only because every store these routines make is a
 pure clear (`TRAP_MODEL.md`, Phase 15, "The honest limit of a write-through byte").
 
+**A register a store does NOT reach is declared `store_not_reached`** — an absent device: every read
+answers the declared byte and the store leaves it neither latched nor stale. It is the plain ST's
+battery clock: the probe at `$fc4c0c` writes its pattern into no chip and reads back what the case
+declares, so GEMDOS's `bcs` at `$fc5096` (`gemdos_resync_clock` a no-op) is an ordinary differential
+(`test/gemdos_process.py`'s `plain_st`; `TRAP_MODEL.md`, Phase 15, "The not-reached arm").
+
 **A register whose two successive reads must DIFFER is declared as a LIST**, one byte per read —
 `io_seed={0xfffa01: [0x00, 0xff]}`, the DECLARED SEQUENCE (`TRAP_MODEL.md`, Phase 16). That is what
 makes the ACIA handler's TWO-PASS entry a case at all: its loop asks the MFP after every pass whether
@@ -2367,6 +2373,14 @@ a fixed register is not kept there. B6 never calls either routine, so their rows
 B4 call's dead frames are `B4_CALL_FRAMES[entry]` (Getbpb $50, Mediach $10) under its entry SP on GEMDOS's stack, not
 the chain's floor; a row that stops at a trap holds the frames above its stop SP live, all but each shore's stacked PC
 (`boot_floppy.dead_spans`).
+
+**A staged row lays the masked capture bytes it depends on (KIT-2, R-KIT2-1..3, 2026-12-14).** A capture's masked
+noise is not a fixed input: re-capturing the same tree moved two classes of it and seven rows with them. So a staged
+row that depends on such a byte lays it by value, as a labelled staging — drive B:'s two VBL bytes `$9f9` / `$9fb`
+clear on every staged Getbpb and Rwabs row (`boot_floppy.lay_drive_b_vbl_clear`, R-KIT2-1), and the DESKTOP.INF
+machine's `_hz_200` and timer-C divider on the Format and Copy chains (`aes_desk.inf_preinit_clock_laid`, R-KIT2-2).
+The check is the flip guard (R-KIT2-3): each B4 staged row re-run on the ROM's shore with the two VBL bytes flipped
+must answer the same, make the same lower calls and spend the same own cycles.
 
 **The upper driver, D4 UD3a (2026-12-10; R-UD3-1 split UD3a then UD3b).** checkmedia `$fc11e4` and Rwabs `$fc12b6` in
 C in `src/boot/floppy/upper.c`, the form R-UD-14, each a `jmp` at its ROM entry. Our Rwabs calls the ROM's floprw

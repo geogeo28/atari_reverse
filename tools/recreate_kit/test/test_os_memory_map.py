@@ -74,7 +74,7 @@ PINNED = ("OS_IMAGE_SIZE",
           # and both C shores decode: a flag meaning one thing in Python and another in os.h would
           # have the oracle LATCH a store the candidate left alone, and the divergent read-back that
           # followed would read as a reconstruction bug rather than as the two shores disagreeing.
-          "OS_IO_DECLARED_CONSTANT", "OS_IO_WRITE_THROUGH",
+          "OS_IO_DECLARED_CONSTANT", "OS_IO_WRITE_THROUGH", "OS_IO_STORE_NOT_REACHED",
           # the YM2149's select/read-back port. Mirrored because a PROJECT's case names it — the
           # decoy a ROM case plants there to prove the ports are not served out of the image has to
           # be at the address the shim actually decodes.

@@ -170,19 +170,21 @@ def test_the_probe_writes_three_registers_before_it_reads_anything():
                                                  process.PROBE_LOW_AT: 0x0A}),
 ), ids=lambda arg: arg if isinstance(arg, str) else "")
 def test_a_machine_with_no_battery_clock_does_nothing_at_all(what, seed):
-    """A claim about the ORACLE, and one of only two in this file — `test/gemdos_process.py` says
-    why: a declaration that a store does not reach is the one form the kit's I/O map has not got, so
-    the plain ST this snapshot was taken on cannot be the machine a DIFFERENTIAL runs over.
+    """THE PLAIN ST, AS A DIFFERENTIAL: the probe's two registers declared as ones a store does not
+    reach (`emu.store_not_reached`, the kit's third declared-I/O claim, R-BX-4) — so the probe's
+    pattern never lands, the read-back is the declared bytes, and `bcs` at `$fc5096` takes the absent
+    arm on both shores, the reconstruction's included.
 
-    What the claim still separates is the four ways the probe can fail: the routine comes back
-    having written nothing but the three probe registers, and three of these four declarations get
-    one half of the pattern right.
+    What it separates is the four ways the probe can fail: the routine comes back having written
+    nothing but the three probe registers, and three of these four declarations get one half of the
+    pattern right.
     """
-    _final, writes, regs = emu.run(make_image(resync_pokes()), addrs.GEMDOS_RESYNC_CLOCK,
-                                   {"a5": 0}, io_seed=seed)
-    assert regs["ninsns"] > 0
-    assert addrs.GEMDOS_TIME not in writes and addrs.GEMDOS_DATE not in writes
-    assert len(regs["hw_writes"]) == 3, "the absent arm made the present arm's stores"
+    info = process.run(addrs.GEMDOS_RESYNC_CLOCK, lambda lib, buf: lib.gemdos_resync_clock(buf),
+                       resync_pokes(), io_seed=process.plain_st(seed), width=case.NO_RESULT)
+    assert addrs.GEMDOS_TIME not in info["writes"] and addrs.GEMDOS_DATE not in info["writes"]
+    assert len(case.hardware_writes(info)) == 3, "the absent arm made the present arm's stores"
+    assert case.hardware_reads(info) == [(process.PROBE_HIGH_AT, seed[process.PROBE_HIGH_AT]),
+                                         (process.PROBE_LOW_AT, seed[process.PROBE_LOW_AT])]
 
 
 # ================================================================================================

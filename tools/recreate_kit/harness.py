@@ -1375,8 +1375,8 @@ def _byte_file_encoder(encode):
 def _io_map_encoder(io_seed):
     """...and the address-keyed map's own shape: three parallel columns, and the entry count.
 
-    The third is the WRITE-THROUGH flag per address (``emu.write_through``), which the candidate's
-    ``src/hw.c`` decodes with the same ``os.h`` rule the oracle's shim does.
+    The third is the store flag per address (``emu.write_through`` / ``emu.store_not_reached``, else
+    a declared constant), which the candidate's ``src/hw.c`` decodes with the same ``os.h`` rule the oracle's shim does.
     """
     addrs, values, writeback = emu.io_seed_entries(io_seed)
     return ((ctypes.c_uint32, addrs), (ctypes.c_uint8, values),
@@ -2107,7 +2107,7 @@ def _io_seed_text(io_seed):
 
 
 def _io_declaration_text(value):
-    """One declaration as a reader would type it — WRITE-THROUGH wrapper, SEQUENCE and all.
+    """One declaration as a reader would type it — its mark (WRITE-THROUGH, NOT REACHED), SEQUENCE and all.
 
     The refusals below quote the case's own declaration back at it, so what the address was declared
     AS is the difference between a case that has the remedy already and one that needs it. A LIST is
@@ -2117,8 +2117,8 @@ def _io_declaration_text(value):
     declaration = emu.io_seed_byte(value)
     if emu.is_sequence(declaration):
         return f"[{', '.join(f'{byte:#04x}' for byte in declaration)}]"
-    return (f"write_through({declaration:#04x})" if isinstance(value, emu.write_through)
-            else f"{declaration:#04x}")
+    mark = emu.io_seed_mark(value)
+    return f"{mark}({declaration:#04x})" if mark else f"{declaration:#04x}"
 
 
 def _vet_io_reads_are_declared(entry, io_seed, o_regs):
@@ -2144,6 +2144,11 @@ def _vet_io_reads_are_declared(entry, io_seed, o_regs):
     ordinary compared entry. That is the remedy this message would otherwise have to prescribe, and
     it is right only where the register really latches (TRAP_MODEL.md, Phase 15).
 
+    ...OR MARKED IT `store_not_reached`, the absent device's claim: the store never reached the
+    register, so the declared byte is what the read answers and nothing is stale (the oracle marks
+    nothing) — again an ordinary compared entry, on both shores, and again right only where the store
+    really does not reach (TRAP_MODEL.md, Phase 15, "The not-reached arm").
+
     The OTHER half of this model's refusal — an I/O byte nothing declared — is
     ``_vet_rom_io_reads_are_modelled``'s, unchanged, because it is ROM mode's rule and predates this
     model. This one holds of ANY project: it can only fire on a byte the case itself declared, so a
@@ -2156,7 +2161,7 @@ def _vet_io_reads_are_declared(entry, io_seed, o_regs):
         # A list cannot be marked, so the mark is not on offer here — and LENGTHENING it is not
         # either: the refusal is about the store, not about how many reads the case described.
         remedy = (f"NO declaration can fix it: {first:#x} is declared as a SEQUENCE, and a list and "
-                  f"a `write_through` mark are two contradictory claims about what the read after a "
+                  f"a mark (`write_through`, `store_not_reached`) are two contradictory claims about what the read after a "
                   f"store answers, refused at the door. Nor does a longer list answer it — this is "
                   f"about the store, not about how many reads were described. The remedy is the "
                   f"case's shape — run it up to the write, or enter past it with the list "
@@ -2165,7 +2170,9 @@ def _vet_io_reads_are_declared(entry, io_seed, o_regs):
         remedy = (f"A BIGGER declaration cannot fix it, but a different one can where the register "
                   f"really latches what is stored: mark it "
                   f"`io_seed={{{first:#x}: write_through(<byte>)}}` and the store replaces what the "
-                  f"read is served, on both shores. Otherwise the remedy is the case's shape — run "
+                  f"read is served, on both shores — or, where the store never reaches it (an absent "
+                  f"device), `store_not_reached(<byte>)` and the read answers the declared byte. "
+                  f"Otherwise the remedy is the case's shape — run "
                   f"it up to the write, or enter past it with the declaration describing what the "
                   f"write left (TRAP_MODEL.md, Phase 15).")
     raise AssertionError(
@@ -2560,8 +2567,8 @@ def differential(entry, regs, glue, stop_pc=0, exclude=None, max_insns=200_000, 
     cannot describe). Both sides' ordered read stream is compared afterwards, seed or none
     (``_vet_hw_state``).
 
-    ``io_seed`` is ``{address: byte}`` (or ``emu.write_through(byte)``) over ANY byte of the I/O
-    page the named models do not own
+    ``io_seed`` is ``{address: byte}`` (or ``emu.write_through(byte)`` / ``emu.store_not_reached(byte)``)
+    over ANY byte of the I/O page the named models do not own
     (TRAP_MODEL.md, Phase 15) — ``{0xff8260: 0x02}`` for the shifter's resolution byte XBIOS
     ``Getrez`` reads. Both sides are handed the same map, a declared byte is served on every read of
     it, and the ordered SERVED-read stream is compared (``_vet_io_state``), which is the whole

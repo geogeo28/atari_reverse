@@ -202,6 +202,18 @@ ORACLE_CASES = {
         scalars=_scalars(d1=OTHER_BYTE << 8 | PALETTE_LO_BYTE, declared=2, stale=1,
                          stale_first=PALETTE_0_LO, nlog=1),
         ledger=[(PALETTE_0_HI, WORD, OTHER_BYTE << 8 | PALETTE_LO_BYTE)]),
+    # THE NOT-REACHED ARM (os.h, OS_IO_STORE_NOT_REACHED): a store does not reach the register — an
+    # absent device — so the read after it is served the DECLARED byte, and `stale` stays 0: the
+    # declaration is not one the run invalidated. A latching mutant would serve OTHER_BYTE; one that
+    # dropped the column would count the read stale.
+    "not_reached_store_then_read": dict(scalars=_scalars(d1=RESOLUTION_MONO, nlog=1),
+                                        ledger=[(SHIFTER_RESOLUTION, BYTE, RESOLUTION_MONO)]),
+    # ...and the wide store straddling a not-reached byte and an unmarked one: the word read is both
+    # declared bytes, the marked half NOT stale and the unmarked half stale.
+    "a_wide_store_straddles_a_not_reached_byte_and_an_unmarked_one": dict(
+        scalars=_scalars(d1=PALETTE_HI_BYTE << 8 | PALETTE_LO_BYTE, declared=2, stale=1,
+                         stale_first=PALETTE_0_LO, nlog=1),
+        ledger=[(PALETTE_0_HI, WORD, PALETTE_HI_BYTE << 8 | PALETTE_LO_BYTE)]),
     # PRECEDENCE, and the whole of what "must not be double-modelled" means: a Phase-7 named slot
     # offered here is NOT installed (four of the five declarations land), and a read of it still
     # reaches Phase 7 — `hw_unseeded` names it and the NAMED set's ledger has the entry, while this
@@ -459,6 +471,11 @@ CANDIDATE_CASES = {
     "cand_unmarked_write_then_read": dict(scalars=_cand_scalars(d1=RESOLUTION_MONO,
                                                                 declared=ALL_DECLARED, nlog=1),
                                           ledger=[(SHIFTER_RESOLUTION, BYTE, RESOLUTION_MONO)]),
+    # ...and the NOT-REACHED arm on this shore: the store then read served the declared byte, as
+    # the oracle's `not_reached_store_then_read` (compared byte for byte below).
+    "cand_not_reached_store_then_read": dict(scalars=_cand_scalars(d1=RESOLUTION_MONO,
+                                                                   declared=ALL_DECLARED, nlog=1),
+                                             ledger=[(SHIFTER_RESOLUTION, BYTE, RESOLUTION_MONO)]),
     # ...and the WIDE store straddling the two rules: half latched, half declared.
     "cand_wide_store_straddle": dict(
         scalars=_cand_scalars(d1=OTHER_BYTE << 8 | PALETTE_LO_BYTE, declared=2, nlog=1),
@@ -615,6 +632,10 @@ def test_the_two_sides_serve_the_same_byte_for_the_same_declaration(probe):
     assert (probe["a_wide_store_straddles_a_marked_byte_and_an_unmarked_one"]["ledger"]
             == probe["cand_wide_store_straddle"]["ledger"]), (
         "the two shores split a wide store across the marked and unmarked halves differently")
+    assert (probe["not_reached_store_then_read"]["ledger"]
+            == probe["cand_not_reached_store_then_read"]["ledger"]), (
+        "the two shores served a not-reached register differently after a store — one of them let "
+        "the store reach it, and a faithful port of an absent-device probe would red")
 
 
 def test_the_wrong_address_mutant_differs_from_a_correct_run_only_in_the_ledger(probe):

@@ -423,7 +423,7 @@ STAGED_D0_FLOPRW = "STAGED (R-BX1c-8): Rwabs of drive B: (empty), a bare `rts` h
 STAGED_B4_LABEL = ("AN UPPER CALL STAGED — A LABELLED STAGING (rulings R-UD-7, R-BX1c-8): B4's machine at the call's "
                    "arrival, the boot sector's fields (a writable copy), the drive argument, a write-protect latch, a "
                    "critical handler (RETRY then an answer, or a bare `rts`: D0 as entered), the media mode, its latch "
-                   "copy or the clock LAID")
+                   "copy or the clock LAID; and (R-KIT2-1) on Getbpb's and Rwabs's, drive B:'s two VBL bytes laid clear")
 ZERO_DIVIDE_VECTOR = 5 * boot.LONG_BYTES
 # ...laid in a band of the free RAM above the oracle's stack band, CLAIMED (zero at the log-in's and Rwabs's arrivals, the
 # bases every staging laying it starts from: the tests) — not in the Tier-3 blob's room `[$30000, $75000)`, which the
@@ -650,16 +650,45 @@ def _lay_critical_handler(ram, second):
     struct.pack_into(">I", ram, CONSTANTS["SYSVAR_ETV_CRITIC"], CRITICAL_HANDLER_AT)
 
 
+# DRIVE B:'S WRITE-PROTECT LATCH AND SEEN BYTE ($9f9, $9fb), which every B4 staged arrival inherits from the mid-boot
+# capture: the VBL's `sne` of whichever drive it last sampled — noise to the capture's MASK (`midboot_snapshot.MASK`, its
+# FLOPPY_VBL_FIELDS), $00 in one capture and $ff in the next (KIT-2's gate, 2026-12-14: $ff set B:'s seen byte, Mediach
+# answered MAYBE, and the media-delay row's checkmedia read B: itself — one call where two are pinned). The user's
+# rulings, 2026-12-14: R-KIT2-1 — the staged rows that depend on them LAY THEM CLEAR by value, a labelled staging:
+# Rwabs's (the media-delay row's lower calls) and Getbpb's (its drive-B: row's own cycles, the latch copied at
+# $fc1156) — the two kinds a flip moved, of the 54 rows (`test_boot_floppy_upper`'s guard; Mediach's moved none);
+# R-KIT2-3 — that guard re-runs each B4 staged row with them flipped (`flipped=True`, under its stagings) and holds its
+# answer, its lower calls and its own cycles.
+DRIVE_B_NUMBER = 1
+DRIVE_B_VBL_BYTES = (CONSTANTS["FLOPPY_WP_LATCH"] + DRIVE_B_NUMBER, CONSTANTS["FLOPPY_WP_SEEN"] + DRIVE_B_NUMBER)
+LATCH_CLEAR = 0x00                      # the VBL's `sne` of a drive it saw writable (or never sampled)
+
+
+def lay_drive_b_vbl_clear(ram):
+    """R-KIT2-1: drive B:'s two VBL bytes laid clear, the value every pinned row was measured on."""
+    for at in DRIVE_B_VBL_BYTES:
+        ram[at] = LATCH_CLEAR
+
+
+def _flip_drive_b_vbl(ram):
+    """Each of drive B:'s two VBL bytes to the other value the VBL's `sne` stores."""
+    for at in DRIVE_B_VBL_BYTES:
+        ram[at] = LATCH_SET if ram[at] == LATCH_CLEAR else LATCH_CLEAR
+
+
 def _lay_clock(ram, drive, clock):
     """`_hz_200` laid `clock` ticks past `drive`'s stamp."""
     stamp = struct.unpack_from(">I", ram, CONSTANTS["FLOPPY_LAST_ACCESS"] + drive * boot.LONG_BYTES)[0]
     struct.pack_into(">I", ram, addrs.SYSVAR_HZ_200, (stamp + clock) & 0xffffffff)
 
 
-def staged_getbpb_arrival(staged):
-    """Getbpb STAGED (R-UD-7): its B4 log-in arrival on the blank disk, what `staged` names laid."""
+def staged_getbpb_arrival(staged, flipped=False):
+    """Getbpb STAGED (R-UD-7): its B4 log-in arrival on the blank disk, what `staged` names laid (`flipped`: R-KIT2-3's)."""
     base = b4_arrival(boot_launch.BLANK, GETBPB)
     ram = bytearray(base.machine.ram)
+    if flipped:
+        _flip_drive_b_vbl(ram)
+    lay_drive_b_vbl_clear(ram)          # (R-KIT2-1, as Rwabs's: before the row's own stagings)
     if staged.drive is not None:
         struct.pack_into(">H", ram, base.machine.registers["isp"] + boot.LONG_BYTES, staged.drive)
     if staged.latch:
@@ -672,10 +701,13 @@ def staged_getbpb_arrival(staged):
                          boot_sector=sector)
 
 
-def staged_mediach_arrival(staged):
-    """Mediach STAGED (R-UD-7): its first B4 arrival, what `staged` names laid for the drive it asks about."""
+def staged_mediach_arrival(staged, flipped=False):
+    """Mediach STAGED (R-UD-7): its first B4 arrival, what `staged` names laid for the drive it asks about (`flipped`:
+    R-KIT2-3's)."""
     base = b4_arrival(boot_launch.BLANK, MEDIACH)
     ram, sp = bytearray(base.machine.ram), base.machine.registers["isp"]
+    if flipped:
+        _flip_drive_b_vbl(ram)
     if staged.drive is not None:
         struct.pack_into(">H", ram, sp + boot.LONG_BYTES, staged.drive)
     drive = struct.unpack_from(">h", ram, sp + boot.LONG_BYTES)[0]
@@ -696,10 +728,14 @@ def _rwabs_argument_at(sp, name):
     return sp + CONSTANTS[name] + RWABS_ARGUMENT_FROM_SP
 
 
-def staged_rwabs_arrival(staged):
-    """Rwabs STAGED (R-UD-7): its first B4 arrival (GEMDOS's first read of the blank disk), what `staged` names laid."""
+def staged_rwabs_arrival(staged, flipped=False):
+    """Rwabs STAGED (R-UD-7): its first B4 arrival (GEMDOS's first read of the blank disk), what `staged` names laid
+    (`flipped`: R-KIT2-3's)."""
     base = b4_arrival(boot_launch.BLANK, RWABS)
     ram, sp = bytearray(base.machine.ram), base.machine.registers["isp"]
+    if flipped:
+        _flip_drive_b_vbl(ram)
+    lay_drive_b_vbl_clear(ram)          # (R-KIT2-1: before the row's own stagings, so a latch a row lays still wins)
     for field, name in (("flag", "RWABS_FLAG"), ("count", "RWABS_COUNT"), ("drive", "RWABS_DRIVE"), ("record", "RWABS_RECORD")):
         if getattr(staged, field) is not None:
             struct.pack_into(">H", ram, _rwabs_argument_at(sp, name), getattr(staged, field))
@@ -765,6 +801,21 @@ def arrival_of(name):
     return b6_calls(machine, drive_arm)[index][0]
 
 
+# THE B4 STAGED ROWS, by kind: the rows whose machine is a capture's (the mid-boot's), so R-KIT2-3's guard runs them
+B4_STAGED = {StagedGetbpb: staged_getbpb_arrival, StagedMediach: staged_mediach_arrival, StagedRwabs: staged_rwabs_arrival}
+
+
+def b4_staged_names():
+    """Every row staged on B4's machine, in the table's order."""
+    return tuple(name for name, spec in ALL_ARRIVALS.items() if type(spec) in B4_STAGED)
+
+
+def flipped_arrival_of(name):
+    """R-KIT2-3: `name`'s staged arrival with drive B:'s two VBL bytes flipped under its stagings."""
+    spec = ALL_ARRIVALS[name]
+    return B4_STAGED[type(spec)](spec, flipped=True)
+
+
 # ---- THE LOWER DRIVER'S ARRIVALS INSIDE AN UPPER CALL (R-UD-1's new held surface) ------------------------------------------
 LowerArrival = namedtuple("LowerArrival", "entry sp saved")
 LowerArrival.__doc__ = """One call of the lower driver an upper call makes: the `entry`, the SP it arrives with (where its
@@ -804,11 +855,11 @@ def _cycles_in(spans):
     return sum(emu.prof_cycles(lo, hi) for lo, hi in spans)
 
 
-def the_rom_s(name):
-    """The ROM's own call at `name`'s arrival: its own cycles every cycle in its driver text ours ports — since BX1c the
-    critical-error call, the bounce and hdv_boot's thunk among it (the critical-error HANDLER they reach, the OS both run,
-    in neither column)."""
-    arrival = arrival_of(name)          # (made before the profile opens: B6's run to it is no part of the call)
+def the_rom_s(name, arrival=None):
+    """The ROM's own call at `name`'s arrival (or `arrival`, another of the row's: R-KIT2-3's): its own cycles every cycle
+    in its driver text ours ports — since BX1c the critical-error call, the bounce and hdv_boot's thunk among it (the
+    critical-error HANDLER they reach, the OS both run, in neither column)."""
+    arrival = arrival_of(name) if arrival is None else arrival  # (made before the profile opens: no part of the call)
     emu.prof_enable(True)
     emu.prof_reset()
     try:

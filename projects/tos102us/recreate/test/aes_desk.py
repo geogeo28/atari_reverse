@@ -38,6 +38,7 @@ cluster is in GEMDOS's buffers). The files machine's folder is copied into and d
 disk copy and drive B: are band 6 wave 4's chains, over `aes_boot`'s W6-R9 devices: the block at the end.)
 """
 import functools
+import struct
 from collections import namedtuple
 from pathlib import Path
 
@@ -999,8 +1000,33 @@ FORMAT_LAID_OUT, FORMAT_ALERT_REDRAWN = addrs.AES_ROM_DESK_UTIL_BARS, addrs.AES_
 COPY_TRACKS = addrs.AES_ROM_DESK_COPY_TRACKS
 PRINT_ENGINE, PRINT_READ, PRINT_PUT = (addrs.AES_ROM_DESK_SHOW_OR_PRINT, addrs.AES_ROM_DESK_SHOW_NEXT_BYTE,
                                        addrs.AES_ROM_DESK_PRINT_CHAR)
+# R-KIT2-2 (the user's ruling, 2026-12-14): THE TWO DEVICE CHAINS' CLOCK, LAID — A LABELLED STAGING. Format writes, and
+# Copy writes onto drive B:, a boot sector whose serial is XBIOS Random's, seeded from `_hz_200` on its first call
+# (src/xbios/random.c); and how the 200 Hz tick advances through the boot runs off the timer-C divider. Both are noise
+# to the pre-init capture's MASK, and KIT-2's gate, re-capturing the same tree, moved both images (2026-12-14: restoring
+# those two bytes of the DESKTOP.INF capture, and nothing else, restored them — a reading of the mechanism, not traced).
+# Laid by value on the DESKTOP.INF pre-init machine the two chains boot, both shores: the capture's own values that the
+# images were pinned on (kept/captures, 2026-11-05); and R-KIT2-1's drive B:'s VBL bytes clear, Copy's drive.
+DEVICE_CLOCK_HZ_200 = 0x1a0
+DEVICE_CLOCK_TIMER_C_DIVIDER = 0x1111
+INF_CLOCK_LAID = "the DESKTOP.INF machine, its clock laid (R-KIT2-2: a labelled staging)"
+
+
+@functools.cache
+def inf_preinit_clock_laid():
+    """The DESKTOP.INF pre-init machine, R-KIT2-2's staging laid: `_hz_200`, the timer-C divider, drive B:'s VBL bytes."""
+    import boot_floppy                  # (here: it imports the boot chain, which this module's head need not)
+    capture = aes_boot.inf_preinit()
+    ram = bytearray(capture.ram)
+    struct.pack_into(">I", ram, addrs.SYSVAR_HZ_200, DEVICE_CLOCK_HZ_200)
+    struct.pack_into(">H", ram, addrs.SYSVAR_TIMER_C_DIVIDER, DEVICE_CLOCK_TIMER_C_DIVIDER)
+    boot_floppy.lay_drive_b_vbl_clear(ram)
+    return capture._replace(ram=bytes(ram))
+
+
+MACHINES[INF_CLOCK_LAID] = lambda: aes_boot.inf_machine(machine=inf_preinit_clock_laid())
 DISK_IN_B = "the DESKTOP.INF machine, a second disk in drive B:"
-MACHINES[DISK_IN_B] = lambda: aes_boot.with_a_disk_in_drive_b(aes_boot.inf_machine(), aes_boot.blank_disk())
+MACHINES[DISK_IN_B] = lambda: aes_boot.with_a_disk_in_drive_b(MACHINES[INF_CLOCK_LAID](), aes_boot.blank_disk())
 SHOW_PRINT_ALERT = "file: File > Open (the Show / Print / Cancel alert)"
 PRINTER_ON_LINE = "the Show / Print / Cancel alert's machine, a printer on line"
 MACHINES[PRINTER_ON_LINE] = lambda: aes_boot.with_a_printer_on_line(walked(SHOW_PRINT_ALERT).machine)
@@ -1026,8 +1052,10 @@ FORMATTED = "A: File > Format, OK, FORMAT clicked (formatted)"
 COPY_UP = "drive A: dragged onto drive B:, the alert's OK (the DISKCOPY dialog)"
 COPIED = "a disk in drive B:, drive A: dragged onto it, OK, COPY clicked (copied)"
 NOT_READY = "file: File > Open, Print clicked (the printer not ready)"
+DRIVE_A_SELECTED_CLOCK_LAID = "drive A: selected, the clock laid (R-KIT2-2)"
 CHAINS.update({
-    FORMAT_UP: Chain("drive A: selected", (*item("File", "Format..."), *answered("OK")),
+    DRIVE_A_SELECTED_CLOCK_LAID: Chain(INF_CLOCK_LAID, clicked("drive A:'s icon", drive("A")), (BUTTON_HANDLER,)),
+    FORMAT_UP: Chain(DRIVE_A_SELECTED_CLOCK_LAID, (*item("File", "Format..."), *answered("OK")),
                      (DO_FORMAT, addrs.AES_ROM_DESK_FORMAT, UTILITY_DIALOG_SET_UP, UTILITY_DIALOG_RUN)),
     "A: File > Format, OK, EXIT clicked": Chain(FORMAT_UP, answered("EXIT"), (addrs.AES_ROM_DESKMAIN,)),
     FORMATTED: Chain(FORMAT_UP, pressed("FORMAT", FORMAT_INSNS), (FORMAT_LAID_OUT, FORMAT_ALERT_REDRAWN)),
@@ -1363,7 +1391,8 @@ OUR_MACHINES = {
     INF_ICONS: lambda: _our_boot(aes_boot.inf_preinit(), aes_boot.inf_disk_of()),
     INF_TEXT: lambda: _our_boot(aes_boot.inf_preinit(), aes_boot.inf_disk_of(aes_boot.VIEW_AS_TEXT)),
     FILES: lambda: _our_boot(aes_boot.files_preinit(), aes_boot.files_disk_of()),
-    DISK_IN_B: lambda: aes_boot.with_a_disk_in_drive_b(OUR_MACHINES[INF_ICONS](), aes_boot.blank_disk()),
+    INF_CLOCK_LAID: lambda: _our_boot(inf_preinit_clock_laid(), aes_boot.inf_disk_of()),
+    DISK_IN_B: lambda: aes_boot.with_a_disk_in_drive_b(OUR_MACHINES[INF_CLOCK_LAID](), aes_boot.blank_disk()),
     SINGLE_SIDED_IN_B: lambda: aes_boot.with_a_disk_in_drive_b(OUR_MACHINES[INF_ICONS](), single_sided_disk()),
     PRINTER_ON_LINE: lambda: aes_boot.with_a_printer_on_line(walked_ours(SHOW_PRINT_ALERT).machine),
     CARTRIDGE_A_DRIVE: lambda: _our_boot(aes_boot.inf_preinit(), aes_boot.cartridge_drive_disk())}

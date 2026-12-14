@@ -199,10 +199,9 @@ def terminate_vector_poke(routine=TERMINATE_ROUTINE_AT):
 # held on ENTRY — and a store to one makes it stale, which `harness._vet_io_reads_are_declared`
 # refuses by design — and WRITE-THROUGH, which says the register LATCHES a store and reads it back.
 # Write-through is exactly what an RP5C15 does and exactly what an ABSENT chip does not, so the
-# declarable machine is the one with the clock fitted. A plain ST takes the `bcs` at $fc5096 and
-# `gemdos_resync_clock` is a no-op there; that arm is driven by an ORACLE claim
-# (`test_gemdos_process.py`) and recorded unpinned, and the kit door that would close it is a THIRD
-# form — "a register a store does not reach".
+# battery clock's machine is the one with the clock fitted. A plain ST takes the `bcs` at $fc5096 and
+# `gemdos_resync_clock` is a no-op there: since the kit's THIRD form — "a register a store does not
+# reach", `emu.store_not_reached` (R-BX-4) — that arm is a differential too (`plain_st` below).
 # The chip's GEOMETRY is `include/gemdos/process.h`'s and is already bound above (`CONSTANTS`) —
 # `RTC_BASE`, `RTC_RESET`, `RTC_PROBE_HIGH`/`_LOW`, `RTC_DIGITS`, `RTC_FIRST_DIGIT` and
 # `RTC_REGISTER_STEP` — because the core reads the same registers and a second spelling here is how
@@ -266,6 +265,14 @@ def battery_clock(digits=A_TIME):
 
 
 A_BATTERY_CLOCK = battery_clock()
+
+
+def plain_st(probe_bytes):
+    """`io_seed` for a plain ST: no RP5C15, so the probe's two registers are ones a store does not
+    reach — each read answers the byte `probe_bytes` declares, whatever the probe stored."""
+    from harness import emu
+
+    return {at: emu.store_not_reached(byte) for at, byte in probe_bytes.items()}
 
 
 # ---- entering a routine that does not return ---------------------------------------------------------

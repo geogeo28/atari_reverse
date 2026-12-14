@@ -593,10 +593,14 @@ test guarded gates: $(BX_BIN)
 # ROM's launch from the mid-boot capture (`$(MIDBOOT)`), its run reading our floppy body's span (`driver_spans`) and its
 # carry B6's on the COLD boot chain (`carry_at_the_mid_boot`), whose `products()` loads EVERY product the chain lays —
 # the head, the bench blob (`isr.blob`: build/bench, never the shipped one, which would wait on `derived`: a cycle), the
-# display, the late slice, the launch .S and the floppy driver. Measured: the files a vet opens, nothing kept. So every
-# boot at build time reads them: the snapshot's vet ORDER-ONLY (as it reads $(PREINIT); no part of the capture's key),
-# and `derived`, which keeps the boots. Named here, below every variable it names.
-CARRY_READS := $(MIDBOOT) $(BENCH_BIN) $(BOOTHEAD_BIN) $(BOOTDISPLAY_BIN) $(BOOTLATE_BIN) $(BOOTLAUNCH_BIN) $(BOOTFLOPPY_BIN)
+# display, the late slice, the launch .S, the floppy driver and (since BX1a) the BX product. Measured: the files a vet
+# opens, nothing kept. So every boot at build time reads them: the snapshot's vet ORDER-ONLY (as it reads $(PREINIT); no
+# part of the capture's key), and `derived`, which keeps the boots. Named here, below every variable it names.
+# The BX product came late (KIT-2's from-empty gate, 2026-12-14): `boot_chain` reads it at IMPORT (EXPECTED_EXITS) and
+# again in `products()`, and a warm derived store had hidden the gap through BX2 and BX3; test_makefile.py pins the list
+# against the modules' own product directories.
+CARRY_READS := $(MIDBOOT) $(BENCH_BIN) $(BOOTHEAD_BIN) $(BOOTDISPLAY_BIN) $(BOOTLATE_BIN) $(BOOTLAUNCH_BIN) $(BOOTFLOPPY_BIN) \
+               $(BX_BIN)
 $(SNAPSHOT): | $(CARRY_READS)
 
 .PHONY: derived

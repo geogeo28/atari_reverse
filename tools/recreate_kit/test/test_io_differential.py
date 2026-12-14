@@ -27,6 +27,9 @@ WHAT IT PINS:
     what a later read is served, so the .PRG's store-and-verify loop — the MFP timer programmer's
     own shape — runs as an ordinary differential. With the mark stripped by `_seed_candidate_io`
     the same faithful core reds, which is that installer shown load-bearing for the new column.
+  * the NOT-REACHED arm end to end: a declaration marked `emu.store_not_reached` keeps serving the
+    declared byte after a store and is not stale, so the store-then-read shape of an absent device's
+    probe runs green; a candidate whose store reaches the register reds.
 """
 import pytest
 
@@ -549,6 +552,26 @@ def test_a_declaration_mutated_after_it_was_encoded_is_re_encoded():
     assert info["regs"]["io_events"] == [(SHIFTER_RESOLUTION, BYTE, DECLARED_RESOLUTION)]
 
 
+def test_a_mark_swapped_in_place_for_the_other_is_re_encoded():
+    """The two marks are NamedTuples, so `write_through(b) == store_not_reached(b) == (b,)`: a memo
+    comparing the dict's contents by value alone would take a mark swapped in place for the other as
+    the same declaration, and both shores would run the case under the claim it no longer makes — a
+    latch where "not reached" was meant, or the reverse. The memo's snapshot carries each value's TYPE.
+    """
+    declaration = {SHIFTER_RESOLUTION: emu.write_through(DECLARED_RESOLUTION)}
+    assert emu.io_seed_entries(declaration)[2] == (emu.os_map.OS_IO_WRITE_THROUGH,)
+    declaration[SHIFTER_RESOLUTION] = emu.store_not_reached(DECLARED_RESOLUTION)
+    assert emu.io_seed_entries(declaration)[2] == (emu.os_map.OS_IO_STORE_NOT_REACHED,), (
+        "the memo served the write-through column for a declaration since marked not-reached")
+    declaration[SHIFTER_RESOLUTION] = emu.write_through(DECLARED_RESOLUTION)
+    assert emu.io_seed_entries(declaration)[2] == (emu.os_map.OS_IO_WRITE_THROUGH,), (
+        "the memo served the not-reached column for a declaration since marked write-through")
+    # ...and a one-byte TUPLE, equal to the mark too, is a sequence this door refuses, not a hit.
+    declaration[SHIFTER_RESOLUTION] = (DECLARED_RESOLUTION,)
+    with pytest.raises(ValueError, match="SEQUENCE"):
+        emu.io_seed_entries(declaration)
+
+
 def test_a_declaration_the_run_never_reads_is_left_alone():
     """Declaring more than the run uses is ORDINARY, not an error: a case describes the machine it
     means, and which bytes a particular routine happens to touch is not the case's business. Only
@@ -571,6 +594,62 @@ def test_a_case_that_declares_nothing_is_untouched_by_the_model():
     assert (info["regs"]["io_events"], info["regs"]["io_declared"]) == ([], 0)
     assert info["regs"]["io_unmodeled_reads"] == 2, (
         "the two undeclared reads were not counted, so this case is not running the routine it names")
+
+
+# ---- the NOT-REACHED arm (TRAP_MODEL.md, Phase 15, "The not-reached arm") ---------------------------
+#
+# The register a store does not reach — an absent device. Declared a byte the routine does NOT store
+# (it stores RESOLUTION_MONO), so "served the declaration" and "served what the run wrote" are two
+# visible answers.
+NOT_REACHED_ENTRY = 0x11
+NOT_REACHED_RESOLUTION = {SHIFTER_RESOLUTION: emu.store_not_reached(NOT_REACHED_ENTRY)}
+
+
+def test_a_store_then_read_of_a_register_a_store_does_not_reach_is_an_ordinary_differential():
+    """THE ARM'S POINT: the absent-device probe's shape — store, read back — runs green with the read
+    served the DECLARED byte on both shores and nothing counted stale; the store still reaches the
+    Phase 10 ledger unchanged."""
+    diffs, info = _run("g_io_writes_then_reads", entry=IO_WRITE_THEN_READ_ENTRY, io_seed=NOT_REACHED_RESOLUTION)
+    assert diffs == []
+    assert info["regs"]["io_events"] == [(SHIFTER_RESOLUTION, BYTE, NOT_REACHED_ENTRY)], (
+        "the read after the store was not served the declared byte — the store reached the register")
+    assert info["regs"]["io_stale_reads"] == 0, (
+        "a not-reached read after a store was counted STALE, so `_vet_io_reads_are_declared` would refuse it")
+    assert [(address, value) for address, _width, value in info["regs"]["hw_writes"]] == \
+        [(SHIFTER_RESOLUTION, RESOLUTION_MONO)], "the store did not reach the Phase 10 ledger unchanged"
+
+
+def test_the_not_reached_column_is_encoded_and_the_same_byte_unmarked_is_still_refused_stale():
+    """The column the encoder hands both shores, and its control: without the mark the same store then
+    read is the staleness refusal, which is what says the mark, not the declaration, makes it run."""
+    assert emu.io_seed_entries(NOT_REACHED_RESOLUTION) == (
+        (SHIFTER_RESOLUTION,), (NOT_REACHED_ENTRY,), (emu.os_map.OS_IO_STORE_NOT_REACHED,))
+    with pytest.raises(AssertionError, match="already STORED to"):
+        _run("g_io_writes_then_reads", entry=IO_WRITE_THEN_READ_ENTRY,
+             io_seed={SHIFTER_RESOLUTION: NOT_REACHED_ENTRY})
+
+
+def test_a_candidate_whose_store_reaches_a_not_reached_register_is_caught(monkeypatch):
+    """The mutant the column exists to tell apart: the candidate handed the mark as WRITE-THROUGH (the
+    store reaches the register) reads back what it stored where the oracle reads the declaration."""
+    seed_candidate_io = harness._seed_candidate_io
+    monkeypatch.setattr(harness, "_seed_candidate_io", lambda io_seed: seed_candidate_io(
+        {addr: emu.write_through(emu.io_seed_byte(value)) for addr, value in (io_seed or {}).items()}))
+    with pytest.raises(AssertionError, match="declared I/O read stream mismatch"):
+        _run("g_io_writes_then_reads", entry=IO_WRITE_THEN_READ_ENTRY, io_seed=NOT_REACHED_RESOLUTION)
+
+
+def test_a_not_reached_claim_on_a_named_slot_or_over_a_sequence_is_refused_by_name():
+    """The write-through arm's two exclusions hold for this mark too, each naming it: a Phase-7 named
+    slot (whose model has neither arm), and a list inside the mark (two claims about one read)."""
+    with pytest.raises(ValueError, match="NAMED SLOT") as raised:
+        harness.differential(HW_READ_ENTRY, {}, lambda lib, buf: lib.g_hw_reads_the_pair(buf),
+                             io_seed={MFP_GPIP: emu.store_not_reached(GPIP_BYTE), SHIFTER_SYNC: SYNC_BYTE})
+    assert "store_not_reached" in str(raised.value)
+    with pytest.raises(ValueError, match="SEQUENCE") as raised:
+        _run("g_io_polls_until_ready", entry=IO_POLL_UNTIL_READY_ENTRY,
+             io_seed={FDC_STATUS: emu.store_not_reached([FDC_BUSY, FDC_READY])})
+    assert "store_not_reached" in str(raised.value)
 
 
 # ---- the DECLARED SEQUENCE, end to end (TRAP_MODEL.md, "Phase 16") --------------------------------
