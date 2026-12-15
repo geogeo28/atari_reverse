@@ -44,6 +44,7 @@
 #include <stdint.h>
 
 #include "bios/bcon.h"
+#include "bios/rtc.h"
 #include "gemdos/gemdos.h"
 #include "gemdos/fs_dir.h"
 #include "gemdos/fs_open.h"
@@ -57,137 +58,9 @@
 
 /* ---- the Mega ST battery clock, which is the one piece of hardware GEMDOS itself touches --------
  *
- * `$fc4c0c` is the BIOS's probe for an RP5C15 at $fffc20 — the Mega ST's clock, absent on every
- * plain ST including the machine the snapshot was captured on. It is written here rather than in
- * `src/bios/` because `gemdos_resync_clock` is its only reconstructed caller; the ROM has four more
- * ($fc0eb0, $fc4be8, $fc4c44, $fc4d02), and the day one of those is ported this moves to a file of
- * its own.
- *
- * THE PROBE IS A WRITE AND A READ-BACK: put the chip in its probe mode, write a pattern into two of
- * its registers and read them back masked. A chip that is not there answers something else and the
- * ROM reports ABSENCE THROUGH THE CARRY FLAG (`ori #1,ccr`), which is why this returns a flag of its
- * own rather than the D0 the ROM leaves — D0 holds the pattern either way and says nothing.
- */
-/* The chip's geometry is `include/gemdos/process.h`'s, because the CASES declare the same registers
- * to the harness and must not spell them a second time. What is here is what only this file has: */
-#define RTC_NO_CLOCK          0xffffffffu /* `moveq #-1,d0` at $fc4cfe — what a read with no chip is */
-
-static int mega_st_clock_answers(void)
-{
-    uint8_t high, low;
-    uint16_t read_back;
-
-    hw_write8(RTC_BASE + RTC_MODE, RTC_MODE_PROBE);
-    /* `movep.w #$0a05,5(a0)` — one instruction, two BYTE stores two addresses apart, because the
-     * chip sits on every other byte of the bus. The ordered write ledger compares them one at a
-     * time (`hw.h`, Phase 10), so the reconstruction spells both. */
-    hw_write8(RTC_BASE + RTC_PROBE_HIGH, RTC_PROBE_PATTERN >> 8);
-    hw_write8(RTC_BASE + RTC_PROBE_LOW, RTC_PROBE_PATTERN & 0xff);
-
-    /* TWO SEQUENCED STATEMENTS, not one expression: `movep.w 5(a0),d1` reads +5 and THEN +7, and
-     * the ordered read ledger compares the stream in that order — where C leaves the evaluation
-     * order of two calls in one expression unspecified, so the compiler is free to swap them and
-     * make the differential red on a machine nobody changed. `read_clock_digits` is a loop for the
-     * same reason. */
-    high = io_read8(RTC_BASE + RTC_PROBE_HIGH);
-    low = io_read8(RTC_BASE + RTC_PROBE_LOW);
-    read_back = (uint16_t)((high << 8) | low);
-    if ((read_back & RTC_PROBE_MASK) != RTC_PROBE_PATTERN)
-        return 0;
-
-    hw_write8(RTC_BASE + RTC_RESET, RTC_RESET_VALUE);
-    hw_write8(RTC_BASE + RTC_MODE, RTC_MODE_RUN);
-    hw_write8(RTC_BASE + RTC_TEST, 0);
-    return 1;
-}
-
-/* $fc4ce6 — the chip's thirteen BCD digits into a thirteen-byte buffer, HIGHEST register first.
- *
- * The RP5C15 sits on every other byte of the bus and holds one BCD digit per register, four bits
- * wide. The ROM reads registers 1, 3, 5 ... 25 and files them at buffer[12], [11] ... [0] — so the
- * buffer runs year-tens, year-units, month-tens, ... seconds-units, which is what makes the
- * conversion below a straight walk up it.
- */
-static void read_clock_digits(uint8_t *buffer)
-{
-    unsigned index, reg = RTC_FIRST_DIGIT;
-
-    for (index = RTC_DIGITS; index-- > 0; reg += RTC_REGISTER_STEP)
-        buffer[index] = io_read8(RTC_BASE + reg) & RTC_DIGIT_MASK;
-}
-
-/* Where the two buffers are. The ROM reads the chip TWICE and compares, because the clock can tick
- * between two register reads and leave a time that never existed; two passes that agree digit for
- * digit are the only ones it accepts. */
-#define RTC_BUFFER_A         0x0e94
-#define RTC_BUFFER_B         0x0ea1
-
-/* Which pair of digits each field of the DOS date and time word is, as offsets into that buffer,
- * and how far each field is shifted once the two digits are a number. `asr.w #1` on the seconds is
- * not a shift left of -1: the DOS time word counts TWO-SECOND units. */
-#define RTC_YEAR_AT          0
-#define RTC_MONTH_AT         2
-#define RTC_DAY_AT           4
-#define RTC_HOUR_AT          7
-#define RTC_MINUTE_AT        9
-#define RTC_SECOND_AT        11
-#define RTC_BCD_TENS         10
-
-static uint16_t two_digits(const uint8_t *buffer, unsigned at)
-{
-    return (uint16_t)(buffer[at] * RTC_BCD_TENS + buffer[at + 1]);
-}
-
-/* $fc4c44 — the whole clock as one longword, the DOS date in the high half and the time in the low.
- *
- * `-1` if no chip answered, which is unreachable from the one caller below: it has already asked.
- *
- * THE FIELDS ARE ADDED AND NOT OR-ED, which is the ROM's own `add.w` and matters: two BCD digits
- * can spell a number wider than the field they go in (a minute of 99 is $63, and $63 << 5 reaches
- * into the hour), and a reconstruction that OR-ed would differ from the original on exactly the
- * malformed clock a dying battery produces.
- */
-static uint32_t mega_st_clock_now(uint8_t *image)
-{
-    /* THE TWO BUFFERS ARE POINTERS AND NOT IMAGE OFFSETS, which is a codegen choice and nothing
-     * else: the ledgers see the same thirteen reads of the same registers in the same order either
-     * way (the differential is what pins that), but an offset swapped each pass makes the compiler
-     * recompute `image + offset` per digit and pass the pair to an out-of-line `read_clock_digits`.
-     * Spelt as pointers, the compare is `move.b -(a2),d3 / cmp.b -(a0),d3` and the reader inlines.
-     * The host-only bound is taken ONCE here, where the two addresses are, rather than per byte. */
-    uint8_t *reading = gemdos_image_bytes(image, RTC_BUFFER_A, RTC_DIGITS);
-    uint8_t *previous = gemdos_image_bytes(image, RTC_BUFFER_B, RTC_DIGITS);
-    uint16_t date, time;
-    int agreed;
-
-    if (!mega_st_clock_answers())
-        return RTC_NO_CLOCK;
-
-    read_clock_digits(reading);
-    do {
-        uint8_t *swap = reading;
-        unsigned digit;
-
-        reading = previous;
-        previous = swap;
-        read_clock_digits(reading);
-        agreed = 1;
-        for (digit = RTC_DIGITS; digit-- > 0; )
-            if (reading[digit] != previous[digit]) {
-                agreed = 0;             /* the clock ticked mid-read: take the whole chip again */
-                break;
-            }
-    } while (!agreed);
-
-    time = (uint16_t)(two_digits(reading, RTC_SECOND_AT) >> 1);
-    time = (uint16_t)(time + (two_digits(reading, RTC_MINUTE_AT) << GEMDOS_TIME_MINUTE_SHIFT));
-    time = (uint16_t)(time + (two_digits(reading, RTC_HOUR_AT) << GEMDOS_TIME_HOUR_SHIFT));
-    date = two_digits(reading, RTC_DAY_AT);
-    date = (uint16_t)(date + (two_digits(reading, RTC_MONTH_AT) << GEMDOS_DATE_MONTH_SHIFT));
-    date = (uint16_t)(date + (two_digits(reading, RTC_YEAR_AT) << GEMDOS_DATE_YEAR_SHIFT));
-    return ((uint32_t)date << 16) | time;
-}
-
+ * The BIOS's probe ($fc4c0c) and read ($fc4c44) of the Mega ST's RP5C15 are host cores of their own,
+ * `static inline` in `include/bios/rtc.h` with the chip's geometry (boot BX4a, rulings R-BX4a-2 and -5):
+ * GEMDOS's resync below calls both, as the ROM's does. */
 /* $fc5092 — GEMDOS's own date and time words re-seeded from that clock, under an interrupt mask so
  * that the 200 Hz tick cannot roll the halves apart between the two stores.
  *
@@ -199,9 +72,9 @@ void gemdos_resync_clock(uint8_t *image)
     uint32_t clock;
     os_ipl_t mask;
 
-    if (!mega_st_clock_answers())
+    if (!rtc_clock_answers())
         return;
-    clock = mega_st_clock_now(image);
+    clock = rtc_clock_now(image);
 
     mask = os_ipl_raise();
     wr16(image + GEMDOS_TIME, (uint16_t)clock);

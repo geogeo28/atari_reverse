@@ -91,7 +91,7 @@ ROM_ADDRESSES_AS_DATA = {
                   "ROM_CONSOLE_REINIT": CODE, "ROM_CARTRIDGE_HOOKS": CODE, "ROM_DISPLAY_END": CODE,
                   "ROM_RESET_ENTRY": CODE},
     # B6 (`src/boot/late/late.c`): the ROM's routines the slice calls in place on both shores — the cartridge's hooks,
-    # GEMDOS's init and its Dsetdrv, the clock's probe (answered at its entry, R-B4-2) and its read, the ACSI's sector
+    # GEMDOS's init and its Dsetdrv, the clock's probe (run, the BX product's on ours: R-BX4a-1) and its read, the ACSI's sector
     # read (answered at its entry, D3) — the way on (B4's); and the OS header's date read in place (D11: an obligation,
     # nothing extracted).
     "late.c": {"ROM_CARTRIDGE_HOOKS": CODE, "ROM_GEMDOS_INIT": CODE, "GEMDOS_DSETDRV": CODE, "BIOS_RTC_PROBE": CODE,

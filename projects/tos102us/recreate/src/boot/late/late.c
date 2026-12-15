@@ -14,16 +14,16 @@
  *
  * THE ROM'S ROUTINES IT CALLS ARE THE ROM'S, ON BOTH SHORES, IN PLACE: the cartridge's hooks (the boot's, unported),
  * GEMDOS's init and its Dsetdrv (GEMDOS stays the ROM's in the boot: the orchestrator's standing call), hdv_boot (the
- * floppy driver's, unported: D4), the clock's probe and read (the BIOS's; the probe answered at its entry, R-B4-2), the
- * ACSI's sector read (the boot's; answered at its entry "no device", ruling D3). Each is called with the registers the
- * ROM's slice hands it. GEMDOS's init and Dsetdrv (GEMDOS_BUFFERS_FRAME_BYTES) and hdv_boot (FLOPPY_BOOT_FRAME_BYTES)
- * are called at the ROM's stack depth too; THE OTHER CALLS FROM INSIDE A ROUTINE THE ROM REACHES BY `bsr` ARE 4 BYTES
- * HIGHER ON OURS, UNPINNED BY NAME (nothing observes them today): the hooks with D0 = 3 ($fc053e; no cartridge, D2: the
- * hooks touch no stack), the boot-sector call `jsr $16da` ($fc0554; unreached, D12), the clock's probe and read
- * ($fc4be8: the probe answered at its entry, R-B4-2, its return in the masked stack residue; the read unreached), and
- * the ACSI's read ($fc055a: answered at its entry, D3, its return in the masked residue). The code a boot finds — a
- * boot sector, an ACSI sector, a reset-resident program — is called the ROM's way and is FOREIGN (D12 open): no run of
- * the slice reaches one.
+ * floppy driver's, unported: D4), the clock's probe and read (the BIOS's; the probe RUN since BX4a, the capture's plain
+ * ST declared: R-BX4a-1), the ACSI's sector read (the boot's; answered at its entry "no device", ruling D3). Each is
+ * called with the registers the ROM's slice hands it. GEMDOS's init and Dsetdrv (GEMDOS_BUFFERS_FRAME_BYTES) and
+ * hdv_boot (FLOPPY_BOOT_FRAME_BYTES) are called at the ROM's stack depth too; THE OTHER CALLS FROM INSIDE A ROUTINE THE
+ * ROM REACHES BY `bsr` ARE 4 BYTES HIGHER ON OURS, UNPINNED BY NAME (nothing observes them today): the hooks with D0 = 3
+ * ($fc053e; no cartridge, D2: the hooks touch no stack), the boot-sector call `jsr $16da` ($fc0554; unreached, D12), the
+ * clock's probe and read ($fc4be8: the probe's return in the masked stack residue; the read unreached), and the ACSI's
+ * read ($fc055a: answered at its entry, D3, its return in the masked residue). The code a boot finds — a boot sector,
+ * an ACSI sector, a reset-resident program — is called the ROM's way and is FOREIGN (D12 open): no run of the slice
+ * reaches one.
  *
  * THE REGISTERS THIS FILE MAY NOT TOUCH: D2-D7 and A2-A6 (the Makefile compiles it with them fixed) — the ROM's
  * routines clobber them freely and the ROM's slice hands its continuation whatever they left, so the C holds nothing

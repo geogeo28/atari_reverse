@@ -6,7 +6,7 @@ boot `$fc053c`, the ACSI's `$fc0558` and the reset-resident scan `$fc0e56` — a
 
 THE USER'S RULINGS THIS MODULE STANDS ON: D8 (the WARM and COLD machines, `boot.py`), D9 "Stretch rows" (each arm priced
 on each shore's own cycles, `bench/tier3.py`), "ROM-window overlay" and "Own link rule" (where our code lies, below) —
-2026-10-29; R-B4-2 "Answer it at its entry" (the clock's probe) — and D3 (2026-10-31): "NO kit interrupt source. The
+2026-10-29; D3 (2026-10-31): "NO kit interrupt source. The
 waiting routines are ANSWERED AT THEIR ENTRIES on both shores, labelled". The slice opens the interrupts (`move
 #$2300,sr`) and NONE IS DELIVERED inside a run (said on every label). And D4 (2026-11-01, R-D4-1..4): THE FLOPPY RUNS AS
 THE ROM'S THROUGH THE KIT'S FDC/DMA MODEL (a zero-time WD1772 + DMA, TRAP_MODEL.md "Phase 17") — hdv_init's drive probe
@@ -18,11 +18,15 @@ Dsetdrv stay the ROM's on both shores (OS both run); so do the cartridge's hooks
 driver — its hdv_boot / hdv_init and its lower driver, each called in place — but where `our_side(..., floppy=True)` lays
 ours (D4 P4, UD1).
 
-THE ANSWERS, AT TWO ENTRIES, ON BOTH SHORES ALIKE (`answered`), each value pinned to the ROM's text or to the capture
-(the ROM's own run on Hatari), each counted in the run's ANSWER LEDGER with what it was asked:
+THE ANSWER, AT ONE ENTRY, ON BOTH SHORES ALIKE (`answered`), its value pinned to the ROM's text, counted in the run's
+ANSWER LEDGER with what it was asked:
   * THE ACSI PROBE `$fc0586` (D3, "no device") — what the ROM's own probe leaves when the controller never answers: D0
     and D1 -1, A5/A6 the DMA's two registers, flock's byte cleared, Z clear (`ACSI_NO_DEVICE`).
-  * THE CLOCK'S PROBE `$fc4c0c` (R-B4-2) — carry set: no RP5C15 on the capture's plain ST.
+THE CLOCK'S PROBE `$fc4c0c`, ANSWERED AT ITS ENTRY UNTIL BX4a (R-B4-2), NOW RUNS (ruling R-BX4a-1, the user 2026-12-14:
+"retire R-B4-2 on B6 only"): every B6 run declares the capture's plain ST through KIT-2's column — the probe's two
+registers ones a store does not reach (`gemdos_process.the_capture_s_plain_st`, in `floppy_declared`) — so the ROM's probe
+runs on its shore, OURS (the BX product, laid on ours) on ours, each answering absence: the read stays unreached. B4's
+launch and the AES boots keep R-B4-2 (`boot_launch.AnsweringTheClock`).
 AND THREE ENTRIES OBSERVED, run as the ROM's: the cartridge's hooks (the init bit each arrival hands them: with no
 cartridge — D2 — nothing else reads it), GEMDOS's init and its Dsetdrv (with the drive word) — each arrival in the
 ledger, so the calls' order and Dsetdrv's argument are held. UNPINNED BY NAME: `_bootdev` other than 0 (a hard disk's
@@ -58,6 +62,7 @@ import boot_display
 import boot_hwinit
 import boot_launch
 import case
+import gemdos_process
 import layouts
 import stopped_cpu
 import transcription
@@ -100,7 +105,6 @@ GPIP_INTRQ = 0x20                       # GPIP bit 5: the FDC's interrupt line, 
 
 # ---- ANSWERED ENTRIES ---------------------------------------------------------------------------------------------------
 ACSI_PROBE = CONSTANTS["ROM_ACSI_READ_BOOT_SECTOR"]
-CLOCK_PROBE = boot_launch.CLOCK_PROBE
 # THE ACSI PROBE'S "NO DEVICE": its first command byte never acknowledged — `$fc062a` polls GPIP bit 5 until `_hz_200`
 # passes its count, then `moveq #-1,d1`; `$fc0606` `moveq #-1,d0`; `move.w #$80,(a6)`; `tst.b d0` (Z clear, N set);
 # `sf flock` ($fc060e: the byte `st` set at $fc0592). A5 and A6 the DMA's data and mode registers it `lea`s first.
@@ -112,11 +116,12 @@ CCR_XNZVC, CCR_N = 0x001f, 0x0008
 ACSI_WAIT_ADD = 0xfc062a
 SR_CARRY = boot_launch.SR_CARRY
 TARGET_MASK = 0xff                      # the ACSI's target: D7's low byte
-ANSWER_LABEL = ("D3 THE WAITING ROUTINES ANSWERED AT THEIR ENTRIES on both shores (no interrupt is delivered: the slice "
-                "opens them and none arrives): the ACSI probe ($fc0586) — no device; R-B4-2 THE CLOCK ($fc4c0c) — carry "
-                "set. D4 (R-D4-1..3): THE FLOPPY RUN AS THE ROM'S THROUGH THE KIT'S FDC/DMA MODEL — hdv_init's drive "
-                "probe and hdv_boot's Floprd unanswered; a zero-time WD1772 + DMA, the capture's blank disk lent "
-                "read-only in drive A:; the chip and PSG port A carried from the ROM's own runs")
+ANSWER_LABEL = ("D3 THE WAITING ROUTINE ANSWERED AT ITS ENTRY on both shores (no interrupt is delivered: the slice "
+                "opens them and none arrives): the ACSI probe ($fc0586) — no device. R-BX4a-1: THE CLOCK'S PROBE RUN on "
+                "the capture's plain ST, its two registers ones a store does not reach (KIT-2). D4 (R-D4-1..3): THE "
+                "FLOPPY RUN AS THE ROM'S THROUGH THE KIT'S FDC/DMA MODEL — hdv_init's drive probe and hdv_boot's Floprd "
+                "unanswered; a zero-time WD1772 + DMA, the capture's blank disk lent read-only in drive A:; the chip and "
+                "PSG port A carried from the ROM's own runs")
 
 # ---- THE FDC/DMA MODEL'S DRIVES (R-D4-1, R-D4-3): the capture's own, and the four arms the ROM's lower driver takes -------
 # THE CAPTURE'S (Hatari's default machine): the blank disk in drive A:, drive B: connected and EMPTY — its probe succeeds
@@ -236,16 +241,13 @@ def answered(machine):
         ram[addrs.SYSVAR_FLOCK] = 0
         laid = ((addrs.SYSVAR_FLOCK, b"\0"),)
         asked = ("the ACSI probe", registers["d7"] & TARGET_MASK)
-    elif pc == CLOCK_PROBE:
-        registers["sr"] |= SR_CARRY
-        asked = ("the clock's probe",)
     else:
         raise boot.Refused(f"{machine.label}: {pc:#x} is no answered entry of this slice")
     left = machine._replace(ram=bytes(ram), registers=_returned(registers, ram, sp))
     return left, asked, tuple((at, len(data)) for at, data in laid)
 
 
-ANSWERED = frozenset({ACSI_PROBE, CLOCK_PROBE})
+ANSWERED = frozenset({ACSI_PROBE})
 # ...AND ONE ENTRY OBSERVED, NOT ANSWERED: the cartridge's hooks, run as the ROM's, their init bit (D0's low word) put
 # in the ledger at each arrival — with no cartridge (D2: the port reads 0) the bit is read by nothing, so the ledger is
 # the one surface that holds it (measured: a hook bit mutated survived every other surface).
@@ -338,14 +340,30 @@ chip (`emu.fdc_state()` bytes; None = MR's power-on chip, the reset's — no sli
 
 
 def floppy_declared(drive_arm, carry, gpip):
-    """`boot.run`'s keywords for one leg through the FDC model: port A and the chip carried in, GPIP's other bits."""
+    """`boot.run`'s keywords for one leg through the FDC model: port A and the chip carried in, GPIP's other bits — and
+    the capture's plain ST (R-BX4a-1: the clock's probe runs, its two registers ones a store does not reach)."""
     return dict(psg_seed={addrs.PSG_PORT_A: carry.port_a}, hw_seed={addrs.MFP_GPIP: gpip},
-                fdc=boot.Fdc(drive_arm.drive_a, drive_arm.drive_b, carry.chip))
+                fdc=boot.Fdc(drive_arm.drive_a, drive_arm.drive_b, carry.chip),
+                io_seed=gemdos_process.the_capture_s_plain_st())
 
 
 def carried(done, carry):
     """The carry `done` (a leg's `Slice`) hands the next leg: port A after it, the chip it left."""
     return Carry(boot.port_a_after(done, carry.port_a), done.fdc_chip)
+
+
+def _refuse_the_bx_span_s_rom_bytes(label, laid):
+    """R-BX1c-5 on a run that lays the BX product (B6's since BX4a, R-BX4a-1)."""
+    import bx                           # (it imports modules that import this one)
+    if any(piece.at == bx.SPAN[0] for piece in boot.pieces_of(laid)):
+        bx.refuse_the_span_s_rom_bytes(label, laid)
+
+
+def the_rom_s_own_spans():
+    """The ROM's own column: its slice and the routines it ports, and (BX4a, R-BX4a-1: the clock's probe run in place) the
+    text of every routine the BX product ports."""
+    import bx
+    return (*THE_ROM_S_SPANS, *bx.rom_texts())
 
 
 def _legs(machine, until, laid, own, not_ran, observing, drive_arm, carry, gpip, budget=boot.SLICE_INSNS, also=()):
@@ -359,6 +377,7 @@ def _legs(machine, until, laid, own, not_ran, observing, drive_arm, carry, gpip,
         declared = floppy_declared(drive_arm, carry, gpip)
         if laid:
             done = boot.run(machine, stops, budget=budget, laid=laid, **declared)
+            _refuse_the_bx_span_s_rom_bytes(machine.label, laid)
             spent += _vet_who_ran(machine.label, own, not_ran)
             extra += _spans_cycles(also)
         else:
@@ -415,28 +434,32 @@ def the_rom_s(machine, laid=None, drive_arm=CAPTURE_DRIVES):
     """The ROM's own slice on `machine` from its machine at `$fc0452` to `$fc047a` (`laid`: with an overlay — or several,
     `boot.overlays` — it must not reach: the ROM's shore with and without it), the floppy through the FDC model on
     `drive_arm`'s drives."""
-    shore, _left = _run(start_of(machine), SPAN[1], laid, THE_ROM_S_SPANS, _spans_of(laid) if laid else (),
+    shore, _left = _run(start_of(machine), SPAN[1], laid, the_rom_s_own_spans(), _spans_of(laid) if laid else (),
                         drives(drive_arm), entry_carry(machine), gpip_of(machine), _budget(drive_arm))
     return shore
 
 
 def laid_with(code=None, floppy=False):
-    """What our side lays: the product (or `code`) — and, with `floppy`, OUR LOWER FLOPPY DRIVER beside it (D4 P4, R-P4-3:
-    its body and the jump at each ROM entry it ports, `boot_floppy.pieces`)."""
+    """What our side lays: the product (or `code`) and THE BX PRODUCT beside it (BX4a, R-BX4a-1: the clock's probe ours,
+    `bx.pieces`) — and, with `floppy`, OUR LOWER FLOPPY DRIVER too (D4 P4, R-P4-3: its body and the jump at each ROM entry
+    it ports, `boot_floppy.pieces`)."""
     import boot_floppy                  # (it imports this module)
-    return boot.overlays(overlay(code), *boot_floppy.pieces()) if floppy else overlay(code)
+    import bx
+    return boot.overlays(overlay(code), *bx.pieces(), *(boot_floppy.pieces() if floppy else ()))
 
 
 def our_side(machine, code=None, drive_arm=CAPTURE_DRIVES, floppy=False, also=()):
     """OUR slice on `machine` from the same machine, on its overlay (the product, or `code`; with `floppy`, our lower
     floppy driver too — R-P4-3's new rows, beside these with the ROM's driver), entered at our entry where the ROM's
     stands; refused by name if it ran a cycle of the ROM's slice or of the routines it ports (with `floppy`, of the
-    driver's ported text too). `also`: further spans whose cycles the same run reads (`Shore.also`)."""
+    driver's ported text too; since BX4a, of the BX product's). `also`: further spans whose cycles the same run reads
+    (`Shore.also`)."""
     import boot_floppy                  # (it imports this module)
+    import bx
     laid = laid_with(code, floppy)
     entered = boot.entered_at(start_of(machine), product().base)
     entered = entered._replace(label=f"{entered.label}; {boot.label_of(laid)}")
-    not_ran = (*THE_ROM_S_SPANS, *boot_floppy.NEVER_RUN) if floppy else THE_ROM_S_SPANS
+    not_ran = (*THE_ROM_S_SPANS, *bx.never_run(bx.PORTED), *(boot_floppy.NEVER_RUN if floppy else ()))
     shore, _left = _run(entered, SPAN[1], laid, _spans_of(laid), not_ran, drives(drive_arm), entry_carry(machine),
                         gpip_of(machine), _budget(drive_arm), also=also)
     assert shore.own, f"{entered.label}: the run never executed our code"
@@ -524,7 +547,7 @@ def priced(machine, floppy=False):
     spans (`boot_floppy.priced`: own == the call's cycles)."""
     import boot_floppy                  # (it imports this module)
     if floppy:
-        rom = _run(start_of(machine), SPAN[1], None, (*THE_ROM_S_SPANS, *boot_floppy.ROM_DRIVER_TEXT), (), drives(),
+        rom = _run(start_of(machine), SPAN[1], None, (*the_rom_s_own_spans(), *boot_floppy.ROM_DRIVER_TEXT), (), drives(),
                    entry_carry(machine), gpip_of(machine))[0]
         ours = our_side(machine, floppy=True, also=boot_floppy.ROM_TEXT_STILL_RUN)      # ONE run: both sums
         rom = rom._replace(own=rom.own - ours.also)

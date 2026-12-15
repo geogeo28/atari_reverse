@@ -63,31 +63,7 @@
 /* -35: `Fdup` found no free descriptor. The one error in this group that is not `GEMDOS_EIHNDL`. */
 #define GEMDOS_ENHNDL       0xffffffddu
 
-/* ---- the Mega ST battery clock ($fffc20), the one piece of hardware GEMDOS itself touches -------
- *
- * An RP5C15, absent on every plain ST including the machine the snapshot was captured on. It sits on
- * every other byte of the bus — one register per ODD address — and holds one BCD digit per register.
- * The geometry is HERE rather than in `src/gemdos/process.c` because `test/gemdos_process.py` has to
- * declare the same registers to the harness, and a case and the core it proves must not disagree
- * about which address is which (the header is parsed by `tools/addrs.py`).
- */
-#define RTC_BASE             0xfffc20   /* `movea.w #-992,a0`, sign-extended onto the 24-bit bus */
-#define RTC_RESET            0x01       /* +1: the reset register the present arm writes */
-#define RTC_RESET_VALUE      1          /* ...with this byte ($fc4cd4 `move.b #1,1(a0)`) */
-#define RTC_PROBE_HIGH       0x05       /* +5 and +7, which `movep.w` addresses as one word */
-#define RTC_PROBE_LOW        0x07
-#define RTC_MODE             0x1b       /* +27: the bank/mode register */
-#define RTC_TEST             0x1d       /* +29: the test register the present arm clears */
-#define RTC_MODE_PROBE       0x09       /* ...what the mode register is set to for the probe... */
-#define RTC_MODE_RUN         0x08       /* ...and what it is left at when a chip answered */
-#define RTC_PROBE_PATTERN    0x0a05     /* the word written into the two probe registers... */
-#define RTC_PROBE_MASK       0x0f0f     /* ...and the four bits of each that really latch */
-/* The DIGITS, read HIGHEST register first: the ROM reads registers 1, 3, 5 ... 25 and files them at
- * buffer[12], [11] ... [0], so the buffer runs year-tens, year-units, ... seconds-units. */
-#define RTC_DIGITS           13         /* `moveq #12,d0` and its `dbf` */
-#define RTC_FIRST_DIGIT      1          /* `moveq #1,d1`: register 1, then every second one */
-#define RTC_REGISTER_STEP    2
-#define RTC_DIGIT_MASK       0x0f       /* `andi.b #15` — the four bits a BCD digit really is */
+/* ---- the Mega ST battery clock ($fffc20): its geometry is `include/bios/rtc.h`'s (boot BX4a, R-BX4a-2) --- */
 
 /* ---- the process group's own constants ---------------------------------------------------------- */
 /* `Setexc($102, -1)` — the TERMINATE VECTOR, read (never written) by `Pterm` before it unwinds. The

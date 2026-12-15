@@ -28,7 +28,9 @@
 
 #include "addrs.h"
 #include "bios/bx.h"
+#include "bios/rtc.h"
 #include "boot/display.h"
+#include "boot/late.h"
 #include "vdi/font.h"
 #include "vdi/linea.h"
 #include "xbios/blitmode.h"
@@ -278,4 +280,301 @@ ONE_EXIT void bx_console_reinit(void)
     __asm__ volatile ("jmp (%c0).l" : : "i"(VDI_ROM_V_CLRWK));
     __builtin_unreachable();
 }
+
+#ifdef BX_RTC_C_TWIN
+/* BX4a's routines SHIP AS THE ROM'S BYTES, `rtc.S` (ruling R-BX4a-4, the user 2026-12-14). What follows is their C TWIN,
+ * built into `build/bx/twin.elf` alone (BX_RTC_C_TWIN; the Makefile's BX_TWIN rule), held to the same rows, priced by
+ * nothing (the B4 precedent: the launch's C twin). */
+/* ---- BX4a: the Mega ST's battery clock — XBIOS Gettime ($17) and Settime ($16), and the RP5C15's probe, read and set ----
+ * THE FORM (R-UD-14, R-BX4a-2): each routine IS its ROM entry (a `jmp` laid there), in C, the chip's geometry `bios/rtc.h`'s.
+ * The C does the work — the BCD digit math, the shifts and masks, the chip's registers through RTC_CHIP, the buffer swap.
+ * The rows hold every register the ROM leaves (R-BX1-6), so the working state sits where the ROM's does — D1 the
+ * read-back, the register walk and the stamp, D2 the digit, A1 / A2 the two buffers — in GLOBAL register variables: GCC
+ * has D0 / A0 alone (BX_CFLAGS). A1 and A2 already have their globals (Blitmode's body vector, prime's MFP base: a
+ * register takes one name, or GCC warns), so the buffers are those registers under CLOCK_READING / CLOCK_PREVIOUS.
+ * The asm left, each for a register or flag the rows check: the dispatch's A3 / A4 and `jmp (a3)`; the probe's carry,
+ * set (`ori`) and branched on (asm goto); and empty pins (no instruction) that hand a value in or out of a fixed
+ * register (D0 in, A0 / D2 out) or hold a step in its register where GCC, merging steps, would want a frame. */
+register uint32_t clock_routine __asm__("a3");  /* the dispatch's target: the RTC's routine, or the IKBD's (A4's) */
+register uint32_t ikbd_routine __asm__("a4");   /* ...the IKBD's, taken where no chip answered */
+register uint32_t clock_working __asm__("d1");   /* the ROM's D1: the read-back, the register walk, then the stamp */
+register uint8_t clock_digit __asm__("d2");      /* the last digit read (the ROM's D2's low byte) */
+
+#define RTC_CHIP ((volatile uint8_t *)RTC_BASE_SHORT)
+#define WORD_MASK 0xffffu
+#define BYTE_MASK 0xffu
+/* D2 left `value`, as the ROM leaves it (the rows hold D2): GCC never allocates the fixed register itself, so the value
+ * is handed to an empty asm as D2 — the `move` into it the only instruction. */
+#define LEAVE_IN_D2(value) do {                                                                                        \
+        register uint32_t d2_ __asm__("d2") = (value);                                                                 \
+        __asm__ volatile ("" : : "d"(d2_));                                                                            \
+    } while (0)
+/* A0 the chip at the return, as the ROM leaves it (the rows hold A0): GCC's only other register, used on the way. */
+#define HOLDS_THE_CHIP() do {                                                                                          \
+        register volatile uint8_t *chip_ __asm__("a0") = RTC_CHIP;                                                     \
+        __asm__ volatile ("" : : "a"(chip_));                                                                          \
+    } while (0)
+/* A step held in its data register (an empty asm on it, volatile so a volatile chip read is not moved across it): left
+ * to merge steps, GCC keeps a value on the stack (a frame BX_CFLAGS refuses) or wants a third data register, or folds a
+ * rotate into a shift (which sets X, a flag the rows hold). No instruction. */
+#define STEP(variable) __asm__ volatile ("" : "+d"(variable))
+#define CLOCK_READING ((uint8_t *)body_vector)          /* A1: the buffer the read fills (the ROM's `lea $e94,a1`) */
+#define CLOCK_PREVIOUS ((uint8_t *)mfp)                 /* A2: the other (`lea $ea1,a2`), swapped with A1 a pass */
+#define SWAP_BUFFERS() do {                                                                                            \
+        uint8_t *was_reading_ = CLOCK_READING;                                                                         \
+        body_vector = (volatile uint32_t *)CLOCK_PREVIOUS;                                                             \
+        mfp = was_reading_;                                                                                            \
+    } while (0)
+/* A value handed in by a register (an empty asm that sets it): the caller's D0 into the probe. No instruction. */
+#define HANDED_IN(variable, constraint) __asm__ volatile ("" : constraint(variable))
+
+/* $fc0e96 — XBIOS $17 Gettime: the RTC read (its ROM entry: our port through the jump laid there) or the IKBD's, through
+ * the dispatch Settime falls into (a `jra`: the ROM's `bra.s` into Settime's text, not a call). */
+void bx_gettime(void)
+{
+    clock_routine = ROM_RTC_READ;
+    ikbd_routine = BX_ROM_IKBD_GETTIME;
+    __asm__ volatile ("jra bx_clock_dispatch" : : "r"(clock_routine), "r"(ikbd_routine));
+    __builtin_unreachable();
+}
+
+/* $fc0ea4 — XBIOS $16 Settime(datetime), and at `$fc0eb0` the dispatch both share: the probe; where it answered absence
+ * (carry set: no C value carries it, so asm goto), the IKBD's routine in A3; then `jmp (a3)` — a jump to a register the
+ * call's argument still at 4(sp), which C has no spelling for. */
+void bx_settime(void)
+{
+    clock_routine = BX_ROM_RTC_SETTIME;
+    ikbd_routine = BX_ROM_IKBD_SETTIME;
+    __asm__ goto ("bx_clock_dispatch:\n\t"
+                  "bsr.w bx_rtc_probe\n\t"
+                  "bcc.s %l[present]"
+                  : : "r"(clock_routine), "r"(ikbd_routine) : "d0", "a0", "cc", "memory" : present);
+    clock_routine = ikbd_routine;
+present:
+    __asm__ volatile ("jmp (%0)" : : "a"(clock_routine) : "memory");
+    __builtin_unreachable();
+}
+
+/* $fc4c0c — rtc_probe: the chip put in its probe mode, the pattern written into two registers and read back masked; a
+ * chip that latched it is left running (reset, mode, test) and answers with the carry CLEAR; else the carry SET (`ori`:
+ * the flag the dispatch and the read branch on, which no C return carries). Left as the ROM's `movep.w` pair leaves
+ * them (the rows hold each): D0 the pattern in its low word, D1 the read-back masked in its, the high words the
+ * caller's; A0 the chip; the flags the compare's, read-back less pattern; X the caller's — so the byte pair is joined
+ * with a rotate, not a shift (a 68000 shift sets X). */
+ONE_EXIT void bx_rtc_probe(void)
+{
+    register uint32_t pattern __asm__("d0");
+    register uint32_t callers_d0 __asm__("a0");    /* D0's high word kept in A0 while D0 reads (A0 the chip after) */
+    uint16_t high_byte;
+
+    HANDED_IN(pattern, "=d");                       /* D0 the caller's: its high word kept, as the `move.w` keeps it */
+    callers_d0 = pattern;
+    __asm__ volatile ("" : "+a"(callers_d0));
+    RTC_CHIP[RTC_MODE] = RTC_MODE_PROBE;
+    RTC_CHIP[RTC_PROBE_HIGH] = RTC_PROBE_PATTERN >> 8;
+    RTC_CHIP[RTC_PROBE_LOW] = RTC_PROBE_PATTERN & BYTE_MASK;
+    /* The pair into D1's low word, its high word kept: the high byte rotated up in D0 (a rotate: no X), then the low
+     * byte into D1 in place, then the mask. */
+    high_byte = RTC_CHIP[RTC_PROBE_HIGH];
+    STEP(high_byte);
+    high_byte = (uint16_t)(high_byte << 8 | high_byte >> 8);
+    STEP(high_byte);
+    clock_working = (clock_working & ~(uint32_t)WORD_MASK) | high_byte;
+    STEP(clock_working);
+    clock_working = (clock_working & ~(uint32_t)BYTE_MASK) | RTC_CHIP[RTC_PROBE_LOW];
+    STEP(clock_working);
+    clock_working &= ~(uint32_t)WORD_MASK | RTC_PROBE_MASK;
+    __asm__ volatile ("" : "+a"(callers_d0));
+    pattern = (callers_d0 & ~(uint32_t)WORD_MASK) | RTC_PROBE_PATTERN;
+    HOLDS_THE_CHIP();
+    if ((uint16_t)clock_working != RTC_PROBE_PATTERN)
+        goto absent;
+    RTC_CHIP[RTC_RESET] = RTC_RESET_VALUE;
+    RTC_CHIP[RTC_MODE] = RTC_MODE_RUN;
+    RTC_CHIP[RTC_TEST] = 0;
+    __asm__ volatile ("" : : "d"(pattern));        /* D0 left the pattern on this arm too: a void return drops it */
+    return;
+absent:
+    __asm__ volatile ("ori.b #%c0,%%ccr" : : "i"(BX_CCR_CARRY), "d"(pattern) : "cc");    /* (D0 handed out, too) */
+}
+
+/* $fc4ce6 — the chip's thirteen digits (A0 the chip, the probe's) into the buffer A1 names, HIGHEST register first:
+ * registers 1, 3 ... 25 to buffer[12] ... [0], each its low four bits. */
+void bx_rtc_digits(void)
+{
+    register int16_t index __asm__("d0");   /* D0 the walk, as the ROM's `dbf d0` (its word left $ffff): else a frame */
+
+    clock_working = RTC_FIRST_DIGIT;
+    for (index = RTC_DIGITS - 1; index >= 0; index--) {
+        clock_digit = RTC_CHIP[(int16_t)clock_working];
+        STEP(clock_digit);              /* the digit masked in D2 itself, where the ROM leaves it: else through D0 */
+        clock_digit &= RTC_DIGIT_MASK;
+        STEP(clock_digit);
+        CLOCK_READING[index] = clock_digit;
+        clock_working += RTC_REGISTER_STEP;
+    }
+}
+
+/* Two BCD digits of the reading as a number: the tens times ten, the units ADDED (the ROM's `mulu.w` / `add.b`). */
+static inline uint32_t two_digits(unsigned at)
+{
+    uint32_t value = CLOCK_READING[at];
+
+    value *= RTC_BCD_TENS;
+    value += CLOCK_READING[at + 1];
+    return value;
+}
+
+/* Does the reading agree with the previous digit for digit? (D1 holds the digit compared, as the ROM's.) */
+static inline int readings_agree(void)
+{
+    int16_t index;
+
+    for (index = RTC_DIGITS - 1; index >= 0; index--) {
+        clock_working = CLOCK_READING[index];
+        if ((uint8_t)clock_working != CLOCK_PREVIOUS[index])
+            return 0;
+    }
+    return 1;
+}
+
+/* $fc4c44 — rtc_gettime: the chip read twice into the two buffers until two readings agree digit for digit (the clock
+ * may tick between two register reads), then the DOS date high and time low in D0 (and D1). THE FIELDS ARE ADDED AND
+ * NOT OR-ED, the ROM's own `add.w`: a malformed digit pair wider than its field carries into the next (`bios/rtc.h`).
+ * No chip: -1 (`$fc4cfe`). */
+ONE_EXIT uint32_t bx_rtc_gettime(void)
+{
+    uint32_t field;
+
+    __asm__ goto ("jbsr bx_rtc_probe\n\t"
+                  "bcs.w %l[no_clock]"
+                  : : : "d0", "d1", "a0", "cc", "memory" : no_clock);
+    body_vector = (volatile uint32_t *)RTC_BUFFER_A;
+    mfp = (volatile uint8_t *)RTC_BUFFER_B;
+    bx_rtc_digits();
+    do {
+        SWAP_BUFFERS();                                 /* the ROM's `exg a1,a2` */
+        bx_rtc_digits();
+    } while (!readings_agree());
+    /* The stamp built in D1, as the ROM's, each field made in D0 and ADDED, the ROM's `add.w` — not or-ed: a malformed
+     * pair wider than its field carries into the next. A field's carry out of its WORD is lost as the ROM's: the time's
+     * high word is shifted out under the date, and the year is added to the date in the high word (after the swap), its
+     * carry out of the long the word's. Shifts past 8 are two: a 68000 immediate shift counts 1 to 8. */
+    field = two_digits(RTC_SECOND_AT) >> 1;
+    clock_working = field;
+    STEP(clock_working);
+    field = two_digits(RTC_MINUTE_AT) << GEMDOS_TIME_MINUTE_SHIFT;
+    clock_working += field;
+    STEP(clock_working);
+    field = two_digits(RTC_HOUR_AT) << BX_SHIFT_IMMEDIATE_MAX;
+    STEP(field);
+    field <<= GEMDOS_TIME_HOUR_SHIFT - BX_SHIFT_IMMEDIATE_MAX;
+    clock_working += field;
+    STEP(clock_working);
+    clock_working <<= 16;
+    STEP(clock_working);
+    field = two_digits(RTC_DAY_AT);
+    clock_working |= field;
+    STEP(clock_working);
+    field = two_digits(RTC_MONTH_AT) << GEMDOS_DATE_MONTH_SHIFT;
+    clock_working += field;
+    STEP(clock_working);
+    clock_working = clock_working << 16 | clock_working >> 16;
+    STEP(clock_working);
+    field = two_digits(RTC_YEAR_AT) << BX_SHIFT_IMMEDIATE_MAX;
+    STEP(field);
+    field <<= GEMDOS_DATE_YEAR_SHIFT - BX_SHIFT_IMMEDIATE_MAX;
+    clock_working += field << 16;
+    STEP(clock_working);
+    HOLDS_THE_CHIP();
+    return clock_working;
+no_clock:
+    return RTC_NO_CLOCK;
+}
+
+/* One DOS field as two BCD digits at `at` in the buffer A1 names: the tens, then the units, the ROM's `divu.w #10`
+ * quotient and remainder. GCC's divide wants three data registers (BX has two), so the tenth is a multiply: the field
+ * times 65536/10 rounded up holds the tens in its high word and the fraction in its low, the fraction times ten the
+ * units in ITS high word. Exact below 16384; a DOS field is at most 127. Each step held in D0 (STEP), as the stamp's. */
+#define RTC_TENTH_RECIPROCAL 6554u
+static inline void split_digits(unsigned at, uint16_t field)
+{
+    uint32_t digits = field;
+
+    digits *= RTC_TENTH_RECIPROCAL;
+    STEP(digits);
+    digits = digits << 16 | digits >> 16;
+    CLOCK_READING[at] = (uint8_t)digits;
+    digits >>= 16;
+    STEP(digits);
+    digits *= RTC_BCD_TENS;
+    STEP(digits);
+    digits = digits << 16 | digits >> 16;
+    CLOCK_READING[at + 1] = (uint8_t)digits;
+}
+
+/* The argument's two words read from the caller's frame each time, as the ROM's `move.w 6(sp)` / `4(sp)`: kept in a
+ * register, GCC has none left for the split. */
+#define SETTIME_TIME(datetime) (((volatile uint16_t *)&(datetime))[1])
+#define SETTIME_DATE(datetime) (((volatile uint16_t *)&(datetime))[0])
+
+/* $fc4d02 — rtc_settime(datetime): the DOS time and date split into the buffer's thirteen digits (the weekday cleared),
+ * the divider reset, the 24-hour clock and the leap-year count (the year modulo four) set in bank 1, then the thirteen
+ * digits written to registers 1 ... 25. 0, D2 left the ROM's year divided by four (quotient high, remainder low: its
+ * `divu.w #4` / `swap`); no chip: -1. */
+ONE_EXIT uint32_t bx_rtc_settime(uint32_t datetime)
+{
+    uint32_t field, leap_count;
+    int16_t index;
+
+    __asm__ goto ("jbsr bx_rtc_probe\n\t"
+                  "bcs.w %l[no_clock]"
+                  : : : "d0", "d1", "a0", "cc", "memory" : no_clock);
+    body_vector = (volatile uint32_t *)RTC_BUFFER_A;
+    split_digits(RTC_SECOND_AT, (SETTIME_TIME(datetime) & GEMDOS_TIME_SECOND_MASK) * 2);
+    split_digits(RTC_MINUTE_AT, (SETTIME_TIME(datetime) >> GEMDOS_TIME_MINUTE_SHIFT)
+                                & (GEMDOS_TIME_MINUTE_MASK >> GEMDOS_TIME_MINUTE_SHIFT));
+    field = SETTIME_TIME(datetime) >> BX_SHIFT_IMMEDIATE_MAX;
+    STEP(field);
+    split_digits(RTC_HOUR_AT, field >> (GEMDOS_TIME_HOUR_SHIFT - BX_SHIFT_IMMEDIATE_MAX));
+    split_digits(RTC_DAY_AT, SETTIME_DATE(datetime) & GEMDOS_DATE_DAY_MASK);
+    split_digits(RTC_MONTH_AT, (SETTIME_DATE(datetime) >> GEMDOS_DATE_MONTH_SHIFT) & GEMDOS_DATE_MONTH_MASK);
+    field = SETTIME_DATE(datetime) >> BX_SHIFT_IMMEDIATE_MAX;
+    STEP(field);
+    split_digits(RTC_YEAR_AT, field >> (GEMDOS_DATE_YEAR_SHIFT - BX_SHIFT_IMMEDIATE_MAX));
+    CLOCK_READING[RTC_WEEKDAY_AT] = 0;
+    RTC_CHIP[RTC_DIVIDER_RESET] = RTC_DIVIDER_RESET_VALUE;
+    RTC_CHIP[RTC_MODE] = RTC_MODE_PROBE;
+    RTC_CHIP[RTC_HOUR_MODE] = RTC_HOUR_MODE_24;
+    /* The year again, in D1 (free till the walk): its remainder by four to the chip, then the pair D2 is left. */
+    clock_working = SETTIME_DATE(datetime) >> BX_SHIFT_IMMEDIATE_MAX;
+    STEP(clock_working);
+    clock_working >>= GEMDOS_DATE_YEAR_SHIFT - BX_SHIFT_IMMEDIATE_MAX;
+    STEP(clock_working);
+    leap_count = clock_working % RTC_LEAP_CYCLE;
+    RTC_CHIP[RTC_LEAP_YEAR] = (uint8_t)leap_count;
+    clock_working /= RTC_LEAP_CYCLE;
+    STEP(clock_working);
+    clock_working <<= 16;
+    STEP(clock_working);
+    clock_working |= leap_count;
+    STEP(clock_working);
+    LEAVE_IN_D2(clock_working);
+    RTC_CHIP[RTC_MODE] = RTC_MODE_RUN;
+    /* The walk: the counter stepped down BEFORE the register up, so the last X-setter is the ROM's `addq` (a counted
+     * loop GCC widens to a long, whose borrow leaves X set). */
+    clock_working = RTC_FIRST_DIGIT;
+    index = RTC_DIGITS - 1;
+    do {
+        RTC_CHIP[(int16_t)clock_working] = CLOCK_READING[index];
+        index--;
+        STEP(index);
+        clock_working += RTC_REGISTER_STEP;
+    } while (index >= 0);
+    HOLDS_THE_CHIP();
+    return 0;
+no_clock:
+    return RTC_NO_CLOCK;
+}
+#endif /* BX_RTC_C_TWIN */
 #endif

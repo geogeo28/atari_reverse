@@ -75,7 +75,10 @@ EVERY_JMP_INTO_THE_ROM = {"head": {}, "blob": {0xfc03b6: 1, 0xfc03e0: 1}, "displ
                           "bx jump 0xfc2104": {0xfcdc94: 1}, "bx jump 0xfc2150": {0xfcdc48: 1},
                           "bx jump 0xfc21c2": {0xfcdc2c: 1}, "bx jump 0xfc4dde": {0xfcdcce: 1},
                           "bx jump 0xfc4e06": {0xfcdcc6: 1}, "bx jump 0xfca99e": {0xfcdcee: 1},
-                          "bx jump 0xfca914": {0xfcdd4a: 1}, "bx jump 0xfca9b8": {0xfcdd24: 1}}
+                          "bx jump 0xfca914": {0xfcdd4a: 1}, "bx jump 0xfca9b8": {0xfcdd24: 1},
+                          "bx jump 0xfc0e96": {0xfcddd0: 1}, "bx jump 0xfc0ea4": {0xfcddde: 1},
+                          "bx jump 0xfc4c0c": {0xfcddf4: 1}, "bx jump 0xfc4c44": {0xfcde2c: 1},
+                          "bx jump 0xfc4d02": {0xfcdeea: 1}}
 NOT_A_SLICE_START = 0xfc0454            # inside B6's own span: an exit there is no slice's start
 APPENDED_EXIT = 0xfc0460
 
@@ -641,16 +644,18 @@ def test_a_foreign_xbios_vector_is_still_refused(what):
 # B5 runs our Blitmode probe and Line-A vector set (R-BX2-1/2): ours +594, the ROM's +592 with no blitter; ours +610, the
 # ROM's +608 with one (the ROM's ported BX text, `bc.replaced_calls`) — moves reported, not accepted. Since BX3 B5 runs our
 # console_reinit and its cells: ours +506, the ROM's +510 on a colour arm (ST low / medium: the 8x8 font); ours +514, the
-# ROM's +520 on a mono one (ST high: the 8x16) — moves reported, not accepted.
+# ROM's +520 on a mono one (ST high: the 8x16) — moves reported, not accepted. Since BX4a (R-BX4a-1) B6 runs the clock's
+# probe on the capture's plain ST, ours the BX product's: ours +96 (the probe's absent arm, `rtc.S`'s ROM bytes, 84, and its jump, 12), the ROM's
+# +84 (its probe in place, the ROM's BX text, `bc.replaced_calls`), in every chain — moves reported, not accepted.
 OWN = {
-    "boot chain, WARM": (2617420, 2652192),
-    "boot chain, COLD": (5535496, 5570268),
-    "boot chain, WARM, mono, ST low, blitter ABSENT": (2617488, 2652258),
-    "boot chain, WARM, colour, ST low, blitter PRESENT": (2617436, 2652208),
-    "boot chain, WARM, colour, ST medium, blitter ABSENT": (2617450, 2652218),
-    "boot chain, COLD, mono, ST low, blitter ABSENT": (5535564, 5570334),
-    "boot chain, COLD, colour, ST low, blitter PRESENT": (5535512, 5570284),
-    "boot chain, COLD, colour, ST medium, blitter ABSENT": (5535526, 5570294),
+    "boot chain, WARM": (2617516, 2652276),
+    "boot chain, COLD": (5535592, 5570352),
+    "boot chain, WARM, mono, ST low, blitter ABSENT": (2617584, 2652342),
+    "boot chain, WARM, colour, ST low, blitter PRESENT": (2617532, 2652292),
+    "boot chain, WARM, colour, ST medium, blitter ABSENT": (2617546, 2652302),
+    "boot chain, COLD, mono, ST low, blitter ABSENT": (5535660, 5570418),
+    "boot chain, COLD, colour, ST low, blitter PRESENT": (5535608, 5570368),
+    "boot chain, COLD, colour, ST medium, blitter ABSENT": (5535622, 5570378),
 }
 
 

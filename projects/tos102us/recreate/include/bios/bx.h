@@ -76,4 +76,16 @@
 #define BX_CONSOLE_CELL_WORDS      4          /* a row: the planes, the bytes a line, the height, the width */
 #define BX_CONSOLE_BLINK_VBLANKS   30         /* `moveq #30,d0`: the blink's rate and its first countdown */
 
+/* ---- BX4a: the Mega ST's battery clock (XBIOS Gettime / Settime, the RP5C15's probe, read and set; the chip's geometry
+ * `bios/rtc.h`'s; the probe `addrs.h`'s BIOS_RTC_PROBE and the read `boot/late.h`'s ROM_RTC_READ, B6's names) ---------- */
+#define BX_ROM_GETTIME             0xfc0e96   /* XBIOS $17: A3 the RTC read, A4 the IKBD's, on to the shared dispatch */
+#define BX_ROM_SETTIME             0xfc0ea4   /* XBIOS $16: A3 the RTC set, A4 the IKBD's; the dispatch falls in below */
+#define BX_ROM_CLOCK_DISPATCH      0xfc0eb0   /* ...the dispatch: `bsr.w` the probe, then `jmp (a3)` (A4 in A3 if none) */
+#define BX_ROM_SETTIME_END         0xfc0eba   /* ...past its `jmp (a3)`: the OS header's copy to RAM */
+#define BX_ROM_IKBD_GETTIME        0xfc1f52   /* the IKBD's clock asked for, waited on (unported: BX4b) */
+#define BX_ROM_IKBD_SETTIME        0xfc1f6c   /* the IKBD's clock set by packet (unported: BX4b) */
+#define BX_ROM_RTC_SETTIME         0xfc4d02   /* the chip set from the DOS date and time at 4(sp) */
+#define BX_SHIFT_IMMEDIATE_MAX     8          /* `asl.w #8`: the most an immediate shift moves, so wider ones take two */
+#define BX_CCR_CARRY               0x01       /* `ori.b #1,ccr`: the probe's "no chip" */
+
 #endif /* TOS102US_BIOS_BX_H */

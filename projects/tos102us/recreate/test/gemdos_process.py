@@ -46,7 +46,9 @@ from opcodes import RTS
 # case and the core it proves cannot disagree about a field offset they read from one file. The
 # ROUTINE addresses stay in `addrs.h`, where the registries key on them.
 GEMDOS_PROCESS_HEADER = Path(__file__).resolve().parents[1] / "include" / "gemdos" / "process.h"
-CONSTANTS = addrs.parse(GEMDOS_PROCESS_HEADER)
+# ...and the battery clock's geometry, `include/bios/rtc.h`'s since boot BX4a (R-BX4a-2: spelt once, beside its host core).
+RTC_HEADER = Path(__file__).resolve().parents[1] / "include" / "bios" / "rtc.h"
+CONSTANTS = {**addrs.parse(GEMDOS_PROCESS_HEADER), **addrs.parse(RTC_HEADER)}
 sys.modules[__name__].__dict__.update(CONSTANTS)
 
 # ---- the band this module owns, between `trap.py`'s and `test/isr.py`'s -------------------------
@@ -202,7 +204,7 @@ def terminate_vector_poke(routine=TERMINATE_ROUTINE_AT):
 # battery clock's machine is the one with the clock fitted. A plain ST takes the `bcs` at $fc5096 and
 # `gemdos_resync_clock` is a no-op there: since the kit's THIRD form — "a register a store does not
 # reach", `emu.store_not_reached` (R-BX-4) — that arm is a differential too (`plain_st` below).
-# The chip's GEOMETRY is `include/gemdos/process.h`'s and is already bound above (`CONSTANTS`) —
+# The chip's GEOMETRY is `include/bios/rtc.h`'s and is already bound above (`CONSTANTS`) —
 # `RTC_BASE`, `RTC_RESET`, `RTC_PROBE_HIGH`/`_LOW`, `RTC_DIGITS`, `RTC_FIRST_DIGIT` and
 # `RTC_REGISTER_STEP` — because the core reads the same registers and a second spelling here is how
 # a case and the core it proves come to disagree about which address is which. The header's three
@@ -273,6 +275,20 @@ def plain_st(probe_bytes):
     from harness import emu
 
     return {at: emu.store_not_reached(byte) for at, byte in probe_bytes.items()}
+
+
+# THE CAPTURE'S PLAIN ST (boot BX4a: R-BX4a-1 for B6's runs, R-BX4a-3 for the BX rows): its probe's two registers answer
+# a byte no chip drives. NO_CHIP_BYTE IS A DECLARATION, NOT A MEASUREMENT: nothing observes it past the io_reads ledger
+# (where both shores read it) and the probe's read-back D1 (the masked `$0f0f` of it, which the shores share) — any byte
+# but the pattern's halves takes the same absent arm, so no row can tell $ff from another. ONE declaration, for every run
+# that probes the capture's machine.
+NO_CHIP_BYTE = 0xff
+CAPTURE_PROBE_BYTES = {PROBE_HIGH_AT: NO_CHIP_BYTE, PROBE_LOW_AT: NO_CHIP_BYTE}
+
+
+def the_capture_s_plain_st():
+    """`io_seed` for the capture's plain ST: `plain_st` over `CAPTURE_PROBE_BYTES`."""
+    return plain_st(CAPTURE_PROBE_BYTES)
 
 
 # ---- entering a routine that does not return ---------------------------------------------------------

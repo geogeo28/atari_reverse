@@ -42,6 +42,7 @@ import boot_chain
 import boot_floppy
 import boot_hwinit
 import bx
+import gemdos_process
 import rom_data
 import transcription
 import vdi
@@ -58,10 +59,13 @@ BLITMODE, PROBE, MODE_SET, MODE_GET, LINEA = (bx.BLITMODE, bx.BLITTER_PROBE, bx.
 BX2_PORTS = (BLITMODE, PROBE, MODE_SET, MODE_GET, LINEA)
 CONSOLE, CELLS = bx.CONSOLE_REINIT, bx.CONSOLE_CELLS
 BX3_PORTS = (CONSOLE, CELLS)
+GETTIME, SETTIME, RTC_PROBE, RTC_GETTIME, RTC_SETTIME = bx.GETTIME, bx.SETTIME, bx.RTC_PROBE, bx.RTC_GETTIME, bx.RTC_SETTIME
+BX4A_PORTS = (GETTIME, SETTIME, RTC_PROBE, RTC_GETTIME, RTC_SETTIME)
 SETSCREEN, SETRES = addrs.XBIOS_SETSCREEN, addrs.VDI_ROM_SETRES
 BX2_CALLS = tuple(name for name, call in bx.CALLS.items() if call.driver in (BLITMODE, LINEA))
 BX3_CALLS = tuple(name for name, call in bx.CALLS.items() if call.driver in (SETSCREEN, SETRES))
-BCON_CALLS = tuple(name for name in bx.CALLS if name not in (*BX2_CALLS, *BX3_CALLS))
+BX4A_CALLS = tuple(name for name, call in bx.CALLS.items() if call.driver in BX4A_PORTS)
+BCON_CALLS = tuple(name for name in bx.CALLS if name not in (*BX2_CALLS, *BX3_CALLS, *BX4A_CALLS))
 ENTERED_AT_A_JUMP = tuple(name for name, call in bx.CALLS.items() if call.entry in bx.PORTED)
 PHASE_NEEDS = 5 * 1024                  # the phase's ~5 KB (R-BX1-5: "sized for the whole BX phase")
 XON = addrs.CON_DC1                     # XON is DC1, ^Q: the ROM's `move.b #$11,33(a0)` ($fc218e)
@@ -95,7 +99,12 @@ DEPTHS = {bx.AUX_NO_FLOW: 0x8, bx.AUX_XON: 0xc, bx.AUX_XON_BUSY: 0x8, bx.AUX_RTS
           # BX3: Setscreen's deepest is v_clrwk's under Vsync's frame; setres's its trap's frame and Setscreen's under it
           # (the trap's register save below `savptr`, the second window, apart: `test_a_trapping_call_s_save_is_exactly...`).
           **dict.fromkeys((bx.TO_LOW, bx.TO_MEDIUM, bx.TO_HIGH, bx.TO_RESERVED, bx.TO_MEDIUM_ELSEWHERE), 0x28),
-          **dict.fromkeys((bx.SETRES_LOW_TO_MEDIUM, bx.SETRES_MEDIUM_TO_LOW, bx.SETRES_RESERVED_TO_MEDIUM), 0x36)}
+          **dict.fromkeys((bx.SETRES_LOW_TO_MEDIUM, bx.SETRES_MEDIUM_TO_LOW, bx.SETRES_RESERVED_TO_MEDIUM), 0x36),
+          # BX4a: the probe's `bsr` frame, and Settime's IKBD arm two calls deeper (its send under ikbd_settime's).
+          **dict.fromkeys((bx.GETTIME_MEGA, bx.GETTIME_TICKED, bx.GETTIME_ADD_NOT_OR, bx.GETTIME_FLOATING, bx.GETTIME_PLAIN,
+                           bx.SETTIME_MEGA,
+                           bx.RTC_GETTIME_PLAIN, bx.RTC_SETTIME_PLAIN), 0x4),
+          bx.SETTIME_PLAIN: 0xc}
 AUX_FLOW_TAIL = (0xfc2162, 0xfc2196)    # AUX:'s flow tail, past `tst.b 32(a0) / beq` ($fc215c): mode 0 never enters it
 
 
@@ -113,13 +122,13 @@ def test_the_span_lies_past_the_floppy_s_in_the_rom_s_fc_page_and_is_sized_for_t
     assert bx.SPAN[1] - bx.SPAN[0] >= PHASE_NEEDS
 
 
-def test_the_product_is_linked_at_its_laid_address_and_holds_the_ten_ports():
-    """BX1b's three, BX2's five and BX3's two: each port's symbol in the product, its ROM text the entry to the next
-    routine's; every call priced."""
+def test_the_product_is_linked_at_its_laid_address_and_holds_the_fifteen_ports():
+    """BX1b's three, BX2's five, BX3's two and BX4a's five: each port's symbol in the product, its ROM text the entry to
+    the next routine's; every call priced."""
     product = bx.product()
     assert product.base == bx.SPAN[0]
-    assert set(bx.PORTED) == {PRT, AUX, PRIME, *BX2_PORTS, *BX3_PORTS} and all(port.symbol in product.symbols
-                                                                   for port in bx.PORTED.values())
+    assert set(bx.PORTED) == {PRT, AUX, PRIME, *BX2_PORTS, *BX3_PORTS, *BX4A_PORTS}
+    assert all(port.symbol in product.symbols for port in bx.PORTED.values())
     assert (bx.PORTED[PRIME].rom_text[1] - PRIME) == PRIME_TEXT_BYTES and bx.priced_calls() == tuple(bx.CALLS)
 
 
@@ -140,12 +149,23 @@ WIDENED = {
     # (Both aims stop at the code: the cells' 24-byte table, after it in the ROM and in our `.rodata`, counts on neither side.)
     CONSOLE: {0xfca93e: 2},
     CELLS: {},
+    # BX4a: every call is a port's of another (the dispatch's of the probe; the read's and the set's of the probe; the read's
+    # of its own digit walk) — none widened.
+    **dict.fromkeys(BX4A_PORTS, {}),
 }
-AIMS = {PRT: 50, AUX: 78, PRIME: 28, BLITMODE: 36, PROBE: 42, MODE_SET: 40, MODE_GET: 8, LINEA: 26, CONSOLE: 140, CELLS: 38}
+AIMS = {PRT: 50, AUX: 78, PRIME: 28, BLITMODE: 36, PROBE: 42, MODE_SET: 40, MODE_GET: 8, LINEA: 26, CONSOLE: 140, CELLS: 38,
+        GETTIME: 14, SETTIME: 22, RTC_PROBE: 56, RTC_GETTIME: 190, RTC_SETTIME: 220}
 PRIME_TEXT_BYTES = 26
 BAR = 1.10                              # R-BX-10's ceiling over the aim
 OURS_BYTES = {PRT: 50, AUX: 76, PRIME: 28,      # the product's, at -O2 (BX_CFLAGS)
-              BLITMODE: 36, PROBE: 42, MODE_SET: 32, MODE_GET: 8, LINEA: 18, CONSOLE: 134, CELLS: 38}
+              BLITMODE: 36, PROBE: 42, MODE_SET: 32, MODE_GET: 8, LINEA: 18, CONSOLE: 134, CELLS: 38,
+              # BX4a: `rtc.S`, the ROM's bytes (R-BX4a-4) — the `.word`s spell the ROM's `and #imm` and `0(a1)`.
+              GETTIME: 14, SETTIME: 22, RTC_PROBE: 56, RTC_GETTIME: 190, RTC_SETTIME: 220}
+# ...and their C TWIN's (`twin.elf`, R-BX4a-4): pinned exactly, NOT held to the bar — over it on the probe, the read and the
+# set (the read's digit pairs and the set's splits by shifts and adds, the `movep.w` pair by byte moves), recorded in STATUS.
+TWIN_BYTES = {GETTIME: 14, SETTIME: 22, RTC_PROBE: 82, RTC_GETTIME: 282, RTC_SETTIME: 348}
+# A port's OTHER symbols, its bytes counted with it: the read's digit walk (`$fc4ce6`), no ROM entry of its own to jump.
+PORT_HELPERS = {RTC_GETTIME: ("bx_rtc_digits",)}
 _WIDENING = {"w": 2, "s": 4}
 _WIDENING_IN_REACH = {"w": 0, "s": 2}
 BSR_W_REACH = 0x7ffe                    # a `bsr.w`'s d16 is taken from its PC + 2: -32,768 + 2 .. +32,767 + 2, the near end
@@ -182,13 +202,21 @@ def _widened(entry):
     return found
 
 
-@pytest.mark.parametrize("entry", (PRT, AUX, PRIME, *BX2_PORTS, *BX3_PORTS))
+@pytest.mark.parametrize("entry", (PRT, AUX, PRIME, *BX2_PORTS, *BX3_PORTS, *BX4A_PORTS))
 def test_each_port_s_byte_aim_is_its_rom_bytes_and_its_widening_and_ours_is_within_the_bar(entry):
     lo, hi = bx.PORTED[entry].rom_text
     assert _widened(entry) == WIDENED[entry]
     assert hi - lo + sum(WIDENED[entry].values()) == AIMS[entry]
     sizes = {symbol.name: symbol.size for symbol in transcription.symbol_table(bx.PRODUCT_DIRECTORY / "bx.elf")}
-    assert sizes[bx.PORTED[entry].symbol] == OURS_BYTES[entry] <= int(BAR * AIMS[entry])
+    ours = sum(sizes[symbol] for symbol in (bx.PORTED[entry].symbol, *PORT_HELPERS.get(entry, ())))
+    assert ours == OURS_BYTES[entry] <= int(BAR * AIMS[entry])
+
+
+@pytest.mark.parametrize("entry", BX4A_PORTS)
+def test_the_clock_s_c_twin_s_bytes_are_pinned_off_the_bar(entry):
+    """R-BX4a-4: the C twin's bytes, each port's with its helpers — pinned, priced by nothing (STATUS carries them)."""
+    sizes = {symbol.name: symbol.size for symbol in transcription.symbol_table(bx.PRODUCT_DIRECTORY / "twin.elf")}
+    assert sum(sizes[symbol] for symbol in (bx.PORTED[entry].symbol, *PORT_HELPERS.get(entry, ()))) == TWIN_BYTES[entry]
 
 
 def test_every_absolute_reference_into_the_span_is_the_vdi_s_or_the_line_a_s():
@@ -437,7 +465,8 @@ def test_the_device_tables_reach_the_three_drivers_and_the_ports_texts_end_where
     assert _rom_word(AUX_TEXT[1] - boot.WORD_BYTES) == RTS and _rom_word(PRT_TEXT[1] - boot.LONG_BYTES) == BRA_W
     assert _rom_word(bx.PORTED[PRIME].rom_text[1] - boot.WORD_BYTES) == RTS
     assert bx.bcon.table_entries(addrs.XCONOUT_TABLE)[bx.DEVICE_RS232] == addrs.XCONOUT_RS232
-    assert {call.driver for call in bx.CALLS.values()} == {AUX, PRT, addrs.XCONOUT_RS232, BLITMODE, LINEA, SETSCREEN, SETRES}
+    assert {call.driver for call in bx.CALLS.values()} == {AUX, PRT, addrs.XCONOUT_RS232, BLITMODE, LINEA, SETSCREEN, SETRES,
+                                                           GETTIME, SETTIME, RTC_GETTIME, RTC_SETTIME}
 
 
 def test_each_call_returns_its_byte_down_its_own_arm():
@@ -579,14 +608,30 @@ def test_a_call_entered_at_its_port_s_jump_runs_that_jump_alone_and_carries_the_
     """BX2's calls are ENTERED AT their port's jump (the XBIOS table's Blitmode, the boot's Line-A set): each runs that one
     jump (our Blitmode calls the probe, the get and the set by name; our Line-A set the set) — so all share one figure, the
     jump's 12 cycles plus the oracle's entry charge, which `tier3.bx_call_on` nets off (`test_tier3.py` pins it 12)."""
-    jumps = {bx.priced(name).jump for name in ENTERED_AT_A_JUMP}
-    assert set(ENTERED_AT_A_JUMP) == set(BX2_CALLS) and len(jumps) == 1 and jumps.pop() > boot_floppy.JMP_CYCLES
+    jumps = {bx.priced(name).jump for name in BX2_CALLS}
+    assert set(ENTERED_AT_A_JUMP) == {*BX2_CALLS, *BX4A_CALLS} and len(jumps) == 1 and jumps.pop() > boot_floppy.JMP_CYCLES
+
+
+def test_a_clock_call_runs_its_entry_s_jump_and_on_a_mega_st_the_read_s_or_the_set_s_too():
+    """BX4a's calls are entered at their port's jump (the XBIOS table's Gettime / Settime; the read and the set at their
+    own): BX2's one figure each — and where a Mega ST's chip answers, the dispatch's `jmp (a3)` runs the read's or the
+    set's laid jump too (our dispatch holds the ROM's address in A3, as the ROM's), one `jmp` more."""
+    entry_jump = bx.priced(BX2_CALLS[0]).jump
+    two_jumps = {bx.GETTIME_MEGA, bx.GETTIME_TICKED, bx.GETTIME_ADD_NOT_OR, bx.GETTIME_FLOATING, bx.SETTIME_MEGA}
+    assert {name: bx.priced(name).jump for name in BX4A_CALLS} == {
+        name: entry_jump + (boot_floppy.JMP_CYCLES if name in two_jumps else 0) for name in BX4A_CALLS}
 
 
 # ---- THE ROW KIND: BOTH SHORES -------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("name", bx.CALLS)
 def test_with_the_product_laid_each_call_is_the_rom_s_on_every_surface(name):
     assert bx.differences(name, bx.the_rom_s(name), bx.ours(name)) == []
+
+
+@pytest.mark.parametrize("name", BX4A_CALLS)
+def test_with_the_clock_s_c_twin_laid_each_clock_call_is_the_rom_s_on_every_surface(name):
+    """R-BX4a-4: the C twin held to the shipped `.S`'s rows — every surface the ROM's."""
+    assert bx.differences(name, bx.the_rom_s(name), bx.ours(name, bx.product(bx.TWIN))) == []
 
 
 # A RELAY OF AUX:'s NO-FLOW PATH — TEST-ONLY BYTES, NOT A PORT (BX1b's): laid at BX_LAID_AT, reached by the jump at AUX:'s
@@ -701,6 +746,25 @@ def test_the_probe_is_the_rom_s_bytes_but_the_handler_longword_which_is_our_tail
     assert struct.unpack_from(">I", ours, handler)[0] == body.symbols[bx.OUR_PROBE_FAULTED]
     assert body.symbols[bx.OUR_PROBE_TOUCH] - probe == aes_boot.BLITTER_PROBE_TOUCH - PROBE
     assert body.symbols[bx.OUR_PROBE_FAULTED] - probe == aes_boot.BLITTER_PROBE_FAULTED - PROBE
+
+
+def test_the_clock_is_the_rom_s_bytes_but_the_dispatch_s_call_of_the_probe():
+    """R-BX4a-4: `rtc.S` byte for byte the ROM's Gettime / Settime (`$fc0e96..$fc0eba`) and probe / read / set
+    (`$fc4c0c..$fc4dde`) — but the dispatch's `bsr.w` displacement, which reaches OUR probe; the `lea`s name the ROM
+    entries, where the jumps to our ports are laid, as the ROM's do."""
+    body = bx.product()
+    dispatch_lo, dispatch_hi = GETTIME, bx.CONSTANTS["BX_ROM_SETTIME_END"]
+    clock_lo, clock_hi = RTC_PROBE, bx.BLIT_MODE_SET
+    ours_dispatch = body.code[body.symbols["bx_gettime"] - body.base:][:dispatch_hi - dispatch_lo]
+    ours_clock = body.code[body.symbols["bx_rtc_probe"] - body.base:][:clock_hi - clock_lo]
+    rom_dispatch, rom_clock = bytes(BASE_IMAGE[dispatch_lo:dispatch_hi]), bytes(BASE_IMAGE[clock_lo:clock_hi])
+    call = bx.CONSTANTS["BX_ROM_CLOCK_DISPATCH"] - dispatch_lo + boot.WORD_BYTES        # the `bsr.w`'s displacement word
+    assert ours_clock == rom_clock
+    assert ours_dispatch[:call] == rom_dispatch[:call]
+    assert ours_dispatch[call + boot.WORD_BYTES:] == rom_dispatch[call + boot.WORD_BYTES:]
+    displacement = struct.unpack_from(">h", ours_dispatch, call)[0]
+    assert body.symbols["bx_settime"] + (bx.CONSTANTS["BX_ROM_CLOCK_DISPATCH"] - SETTIME) + boot.WORD_BYTES + displacement == (
+        body.symbols["bx_rtc_probe"])
 
 
 def test_our_blit_mode_get_is_the_rom_s_bytes():
@@ -848,3 +912,113 @@ def test_a_scheduled_store_outside_the_ram_is_refused_before_the_run():
     calls = {bx.TO_LOW: bx.CALLS[bx.TO_LOW]._replace(schedule=(*bx.vblank_schedule(), outside))}
     with pytest.raises(ValueError, match="outside the machine's"):
         bx.run(bx.TO_LOW, calls=calls)
+
+
+# ---- BX4a: THE CLOCK'S ROWS — each claim about the digits SERVED (R-BX-6), the ROM's shore and ours alike ---------------------
+RTC = bx.CONSTANTS["RTC_BASE"]
+IKBD_SET_CLOCK = 0x1b                   # the IKBD's "set time-of-day clock" command
+RTC_DIGIT_WRITES = tuple(RTC + bx.CONSTANTS["RTC_FIRST_DIGIT"] + index * bx.CONSTANTS["RTC_REGISTER_STEP"]
+                         for index in range(bx.CONSTANTS["RTC_DIGITS"]))
+
+
+def _both(name):
+    return bx.the_rom_s(name).slice, bx.ours(name).slice
+
+
+def _ticked_digits():
+    digits = list(gemdos_process.A_TIME)
+    digits[bx.CONSTANTS["RTC_YEAR_AT"]] = bx.TICKED_YEAR_TENS[-1]
+    return tuple(digits)
+
+
+@pytest.mark.parametrize("name, digits", [(bx.GETTIME_MEGA, gemdos_process.A_TIME), (bx.GETTIME_TICKED, _ticked_digits()),
+                                          (bx.GETTIME_ADD_NOT_OR, bx.ADD_NOT_OR_DIGITS),
+                                          (bx.GETTIME_FLOATING, gemdos_process.A_TIME)])
+def test_a_mega_st_s_gettime_answers_the_stamp_of_the_digits_served(name, digits):
+    """D0 the DOS date and time of the digits SERVED (the write-through registers read back the probe's bytes), on both
+    shores — the ticked row's from the passes that agree, read a third time."""
+    for done in _both(name):
+        assert done.stop == bx.RETURNS_TO and done.machine.registers["d0"] == bx.clock_stamp(gemdos_process.served(digits))
+    passes = {each: len(bx.run(each).io_reads) for each in (bx.GETTIME_MEGA, bx.GETTIME_TICKED)}
+    assert passes[bx.GETTIME_TICKED] - passes[bx.GETTIME_MEGA] == bx.CONSTANTS["RTC_DIGITS"]
+
+
+def test_a_malformed_date_s_fields_are_added_not_or_ed():
+    """The add-not-or row distinguishes: its digits' stamp ADDED is not their stamp OR-ED, and D0 is the added one."""
+    served = gemdos_process.served(bx.ADD_NOT_OR_DIGITS)
+    assert bx.clock_stamp(served) != bx.clock_stamp(served, int.__or__)
+    assert {done.machine.registers["d0"] for done in _both(bx.GETTIME_ADD_NOT_OR)} == {bx.clock_stamp(served)}
+
+
+def _probe_writes():
+    pattern = bx.CONSTANTS["RTC_PROBE_PATTERN"]
+    return ((RTC + bx.CONSTANTS["RTC_MODE"], 1, bx.CONSTANTS["RTC_MODE_PROBE"]),
+            (RTC + bx.CONSTANTS["RTC_PROBE_HIGH"], 1, pattern >> 8), (RTC + bx.CONSTANTS["RTC_PROBE_LOW"], 1, pattern & 0xff))
+
+
+def _probe_present_writes():
+    return (*_probe_writes(), (RTC + bx.CONSTANTS["RTC_RESET"], 1, bx.CONSTANTS["RTC_RESET_VALUE"]),
+            (RTC + bx.CONSTANTS["RTC_MODE"], 1, bx.CONSTANTS["RTC_MODE_RUN"]), (RTC + bx.CONSTANTS["RTC_TEST"], 1, 0))
+
+
+def _settime_digits(year, month, day, hour, minute, second):
+    """The buffer the ROM's set makes, written independently: each field's tens and units, the weekday 0."""
+    fields = {"YEAR": year, "MONTH": month, "DAY": day, "HOUR": hour, "MINUTE": minute, "SECOND": second}
+    digits = [0] * bx.CONSTANTS["RTC_DIGITS"]
+    for field, value in fields.items():
+        at = bx.CONSTANTS[f"RTC_{field}_AT"]
+        digits[at:at + 2] = divmod(value, bx.CONSTANTS["RTC_BCD_TENS"])
+    return digits
+
+
+def test_a_mega_st_s_settime_writes_the_chip_in_the_rom_s_order():
+    """THE WRITE LEDGER, IN ORDER, on both shores: the dispatch's probe, the set's own, the divider reset, bank 1's 24-hour
+    clock and leap count (2026 % 4) between the mode's two writes, then the thirteen digits from the highest buffer byte to
+    register 1 up. D0 0."""
+    digits = _settime_digits(46, 12, 14, 13, 45, 30)
+    mode = RTC + bx.CONSTANTS["RTC_MODE"]
+    expected = (*_probe_present_writes(), *_probe_present_writes(),
+                (RTC + bx.CONSTANTS["RTC_DIVIDER_RESET"], 1, bx.CONSTANTS["RTC_DIVIDER_RESET_VALUE"]),
+                (mode, 1, bx.CONSTANTS["RTC_MODE_PROBE"]),
+                (RTC + bx.CONSTANTS["RTC_HOUR_MODE"], 1, bx.CONSTANTS["RTC_HOUR_MODE_24"]),
+                (RTC + bx.CONSTANTS["RTC_LEAP_YEAR"], 1, 46 % bx.CONSTANTS["RTC_LEAP_CYCLE"]),
+                (mode, 1, bx.CONSTANTS["RTC_MODE_RUN"]),
+                *zip(RTC_DIGIT_WRITES, (1,) * len(digits), reversed(digits)))
+    for done in _both(bx.SETTIME_MEGA):
+        assert done.hardware_writes == expected and done.machine.registers["d0"] == 0
+
+
+def test_gettime_on_the_plain_st_hands_on_to_the_ikbd_s_clock():
+    """R-BX4a-3: no chip — the probe's three writes, its two reads the declared bytes, and the run at the IKBD's entry."""
+    for done in _both(bx.GETTIME_PLAIN):
+        assert done.stop == bx.IKBD_GETTIME and done.hardware_writes == _probe_writes()
+        assert done.io_reads == tuple((at, 1, byte) for at, byte in sorted(gemdos_process.CAPTURE_PROBE_BYTES.items()))
+
+
+def test_settime_on_the_plain_st_sets_the_ikbd_s_clock_by_packet():
+    """R-BX4a-3: no chip — after the probe, the ROM's ikbd_settime on both shores: every later write the ACIA's data, the
+    packet opening with the IKBD's set-clock command."""
+    for done in _both(bx.SETTIME_PLAIN):
+        probe, packet = done.hardware_writes[:len(_probe_writes())], done.hardware_writes[len(_probe_writes()):]
+        assert probe == _probe_writes() and packet and {at for at, _width, _value in packet} == {addrs.IKBD_ACIA_DATA}
+        assert packet[0][2] == IKBD_SET_CLOCK and done.stop == bx.RETURNS_TO
+
+
+# The plain-ST Settime's MEASURED instruction counts (the ROM's, ours: our one more is the 6-byte `jmp` laid at the ROM's
+# entry, its 12 cycles the shores' whole difference), pinned so the IKBD_PACKET_INSNS budget's margin (~2.6x) stays visible: a packet loop that grows toward the
+# budget reddens here first, not as a budget stop.
+SETTIME_PLAIN_INSNS = (23_006, 23_007)
+
+
+def test_settime_on_the_plain_st_runs_its_measured_instructions_well_under_the_packet_budget():
+    """NB4: each shore's instruction count, pinned, and under IKBD_PACKET_INSNS."""
+    counts = tuple(done.instructions for done in _both(bx.SETTIME_PLAIN))
+    assert counts == SETTIME_PLAIN_INSNS and max(counts) < bx.IKBD_PACKET_INSNS
+
+
+@pytest.mark.parametrize("name", (bx.RTC_GETTIME_PLAIN, bx.RTC_SETTIME_PLAIN))
+def test_the_read_and_the_set_entered_on_the_plain_st_answer_minus_one(name):
+    """R-BX4a-3: each entered at its own entry, the probe's absence: -1 in D0, nothing written past the probe's three."""
+    for done in _both(name):
+        assert done.machine.registers["d0"] == bx.CONSTANTS["RTC_NO_CLOCK"] and done.hardware_writes == _probe_writes()
+

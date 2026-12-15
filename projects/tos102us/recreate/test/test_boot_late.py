@@ -3,9 +3,11 @@ and the routines it ports with it (`$fc4a9e`, `$fc4be8`, `$fc053c`, `$fc0558`, `
 on the WARM and COLD machines (ruling D8, each A LABELLED STAGING), our side over a copy of the ROM window (rulings
 "ROM-window overlay", "Own link rule").
 
-THE WAITING ROUTINES ANSWERED AT THEIR ENTRIES on both shores (ruling D3, 2026-10-31; R-B4-2 for the clock) — the ACSI
-probe and the clock's — each answer's value held here to the ROM's text that would leave it and to the capture (Hatari's
-run of the ROM's own code) that holds it; each answer shown to write what it says and nothing else. THE FLOPPY RUN AS THE
+THE WAITING ROUTINE ANSWERED AT ITS ENTRY on both shores (ruling D3, 2026-10-31) — the ACSI probe — its value held
+here to the ROM's text that would leave it and to the capture (Hatari's run of the ROM's own code) that holds it; the
+answer shown to write what it says and nothing else. THE CLOCK'S PROBE RUN (R-BX4a-1, 2026-12-14: R-B4-2 retired on B6):
+the capture's plain ST declared (KIT-2's column), the ROM's probe on its shore and the BX product's on ours, the read
+unreached. THE FLOPPY RUN AS THE
 ROM'S THROUGH THE KIT'S FDC/DMA MODEL (ruling D4, R-D4-1..3, 2026-11-01): hdv_init's drive probe and hdv_boot's Floprd
 unanswered, their waits the ROM's own instruction-count loops; PSG port A and the chip carried from the ROM's runs
 (R-D4-2); the model's ordered ledger and the chip it leaves held exactly; the drive arms (B: absent, no drive, A: empty)
@@ -28,6 +30,7 @@ import boot
 import boot_display
 import boot_late as bl
 import case
+import gemdos_process
 import layouts
 import midboot_snapshot
 import rom_data
@@ -45,7 +48,6 @@ ACSI_TIMED_OUT = 0xfc0642               # `$fc062a`'s `moveq #-1,d1`: `_hz_200` 
 ACSI_FAILED = 0xfc0606                  # `moveq #-1,d0`: the probe's failure
 ACSI_FLAGS_SET = 0xfc060c               # `tst.b d0`: the flags it returns
 ACSI_FLOCK_TAKEN, ACSI_FLOCK_FREED = 0xfc0592, 0xfc060e     # `st flock` / `sf flock`
-CLOCK_PROBE_ABSENT = 0xfc4c3e           # the probe's `ori #1,ccr`: no RP5C15
 RS232_TABLE_LOADED = 0xfc2522           # `$fc2408`'s `movea.l #<the RS232 handlers' table>,a3`
 PRTBLK_END = 0xfc41a4                   # past Prtblk's own `rts` ($fc41a2): the text the overlay lies in ends
 DISPLAY_BIN = bl.RECREATE / "build" / "bootdisplay" / "display.bin"
@@ -196,10 +198,6 @@ def test_each_answer_writes_what_it_says_and_nothing_else(entry):
         registers["sr"] = before.registers["sr"] & ~0x1f | 0x08      # X (the wait's `add.l`, no carry) Z V C clear, N set
         ram[addrs.SYSVAR_FLOCK] = 0
         assert asked == ("the ACSI probe", 0x40) and laid == ((addrs.SYSVAR_FLOCK, 1),)
-    else:                           # the probe's absent arm: `ori #1,ccr` — the carry
-        assert _at(CLOCK_PROBE_ABSENT) == "orib #1,%ccr"
-        registers["sr"] = before.registers["sr"] | 0x01
-        assert asked == ("the clock's probe",)
     assert after.registers == registers and after.ram == bytes(ram)
 
 
@@ -325,14 +323,28 @@ def test_ours_is_the_rom_s_on_every_held_surface(a_pair):
 
 
 def test_the_answers_are_asked_in_the_rom_s_order(a_pair):
-    """The hooks with 1; GEMDOS's init; Dsetdrv of drive 0 (`_bootdev`); the clock once; the hooks with 3; the ACSI for
-    each of its eight targets in order — on both shores. The drive probe and Floprd are ANSWERED NO MORE (R-D4-3)."""
+    """The hooks with 1; GEMDOS's init; Dsetdrv of drive 0 (`_bootdev`); the hooks with 3; the ACSI for each of its eight
+    targets in order — on both shores. The drive probe and Floprd are ANSWERED NO MORE (R-D4-3), the clock's probe neither
+    (R-BX4a-1: `test_the_clock_s_probe_runs_on_the_capture_s_plain_st`)."""
     _machine, the_rom_s, ours = a_pair
     assert ours.answers == the_rom_s.answers
     hooks = "the cartridge's hooks"
     assert list(ours.answers) == [
-        (hooks, C["CARTRIDGE_HOOK_INTERRUPTS"]), ("GEMDOS's init",), ("Dsetdrv", 0), ("the clock's probe",),
+        (hooks, C["CARTRIDGE_HOOK_INTERRUPTS"]), ("GEMDOS's init",), ("Dsetdrv", 0),
         (hooks, C["CARTRIDGE_HOOK_FLOPPY_BOOT"]), *[("the ACSI probe", target) for target in ACSI_TARGETS]]
+
+
+def test_the_clock_s_probe_runs_on_the_capture_s_plain_st(a_pair):
+    """R-BX4a-1: the probe RUN on both shores (the ROM's, the BX product's laid), its read-back the declared plain ST's —
+    the two registers' reads the only declared I/O the slice makes, alike — and the read it guards never reached: no
+    store in the read's two buffers."""
+    import bx
+    _machine, the_rom_s, ours = a_pair
+    probe_reads = [(at, 1, byte) for at, byte in sorted(gemdos_process.CAPTURE_PROBE_BYTES.items())]
+    assert list(the_rom_s.slice.io_reads) == list(ours.slice.io_reads) == probe_reads
+    lo, hi = bx.CONSTANTS["RTC_BUFFER_A"], bx.CONSTANTS["RTC_BUFFER_B"] + bx.CONSTANTS["RTC_DIGITS"]
+    for shore in (the_rom_s, ours):
+        assert not any(start < hi and lo < start + length for start, length in shore.slice.stored)
 
 
 def test_the_slice_s_state_is_laid(a_pair):
@@ -352,17 +364,26 @@ def test_the_slice_s_state_is_laid(a_pair):
 
 def test_no_interrupt_is_delivered_and_only_the_floppy_is_touched(a_pair):
     """The slice opens the interrupts and none arrives (D3); every other device it reaches is answered at an entry. ITS
-    HARDWARE IS THE FLOPPY'S ALONE, on both shores: every store in the DMA block, the PSG's port A alone, no declared or
-    modelled read (GPIP's polls are the FDC model's own ledger's) — and that ledger's polls are GPIP's declared byte with
-    bit 5 LOW: the zero-time chip's INTRQ at the first poll, every wait; no command hangs."""
+    HARDWARE IS THE FLOPPY'S AND THE CLOCK PROBE'S ALONE, on both shores: every store in the DMA block but the probe's
+    three (R-BX4a-1: the mode, the pattern's two), the PSG's port A alone, no declared read but the probe's two
+    (`test_the_clock_s_probe_runs_on_the_capture_s_plain_st`), no modelled read (GPIP's polls are the FDC model's own
+    ledger's) — and that ledger's polls are GPIP's declared byte with bit 5 LOW: the zero-time chip's INTRQ at the first
+    poll, every wait; no command hangs."""
+    import bx
     machine, the_rom_s, ours = a_pair
     asserted = boot_display.GPIP_OF[bl.DISPLAY_ARM[machine].monitor] & ~bl.GPIP_INTRQ    # B5's arm's declaration
+    rtc, pattern = bx.CONSTANTS["RTC_BASE"], bx.CONSTANTS["RTC_PROBE_PATTERN"]
+    probe_writes = [(rtc + bx.CONSTANTS["RTC_MODE"], 1, bx.CONSTANTS["RTC_MODE_PROBE"]),
+                    (rtc + bx.CONSTANTS["RTC_PROBE_HIGH"], 1, pattern >> 8),
+                    (rtc + bx.CONSTANTS["RTC_PROBE_LOW"], 1, pattern & 0xff)]
     for shore in (the_rom_s, ours):
         slice_ = shore.slice
         assert slice_.hardware_writes
-        assert all(bl.DMA_BLOCK[0] <= at < bl.DMA_BLOCK[1] for at, _width, _value in slice_.hardware_writes)
+        outside = [write for write in slice_.hardware_writes if not bl.DMA_BLOCK[0] <= write[0] < bl.DMA_BLOCK[1]]
+        assert outside == probe_writes
         assert {register for _kind, register, _value in slice_.psg_events} == {addrs.PSG_PORT_A}
-        assert not slice_.io_reads and not slice_.hardware_reads and not slice_.faults
+        assert len(slice_.io_reads) == len(gemdos_process.CAPTURE_PROBE_BYTES)
+        assert not slice_.hardware_reads and not slice_.faults
         polls = [entry for entry in slice_.fdc_events if entry[0] == "poll"]
         assert polls and all(entry[1:] == (asserted, 1) for entry in polls)
         assert not [entry for entry in slice_.fdc_events if entry[0] in ("hang", "forced")]
@@ -390,8 +411,10 @@ def test_our_own_cost_is_pinned_exactly(a_pair):
 
 
 # ours, the ROM's: the same on WARM and COLD (the slice reads nothing they differ in). Ours 115,906 before the floppy ran
-# through the FDC model: +16, the two `lea`s that call hdv_boot at the ROM's depth (`FLOPPY_BOOT_FRAME_BYTES`).
-OWN_CYCLES = (115_922, 136_546)
+# through the FDC model: +16, the two `lea`s that call hdv_boot at the ROM's depth (`FLOPPY_BOOT_FRAME_BYTES`). Since BX4a
+# (R-BX4a-1) the clock's probe RUN on both: the ROM's +84 (its absent arm in place), ours +96 (the BX product's probe, `rtc.S`:
+# the ROM's bytes, 84 — R-BX4a-4 — and the jump laid at its entry, 12).
+OWN_CYCLES = (116_018, 136_630)
 
 
 # ---- THE END SURFACE: the mid-boot capture ---------------------------------------------------------------------------------
@@ -558,17 +581,18 @@ def test_the_chip_and_port_a_are_carried_leg_to_leg():
 
 
 # THE ARMS, each from the ROM's runs on both shores, held equal, each with its ledger: the drives the ROM counts, and the
-# timeouts the ROM's own count-down reaches (`(command, polls)` per hang); their instructions pinned (the ROM's shore).
-ARMS = {bl.B_ABSENT: dict(nflops=1, timeouts=(), instructions=17_008),
-        bl.A_ABSENT: dict(nflops=0, timeouts=((bl.WD1772_RESTORE, FLOPPY_SPIN_UP_COUNT - 1),), instructions=1_587_388),
+# timeouts the ROM's own count-down reaches (`(command, polls)` per hang); their instructions pinned (the ROM's shore;
+# +9 each since BX4a, R-BX4a-1: the clock's probe run, its absent arm's nine instructions).
+ARMS = {bl.B_ABSENT: dict(nflops=1, timeouts=(), instructions=17_017),
+        bl.A_ABSENT: dict(nflops=0, timeouts=((bl.WD1772_RESTORE, FLOPPY_SPIN_UP_COUNT - 1),), instructions=1_587_397),
         bl.A_EMPTY: dict(nflops=1, timeouts=((bl.WD1772_RESTORE, FLOPPY_SPIN_UP_COUNT - 1),
                                              *[(bl.WD1772_SEEK_VERIFY, FLOPPY_WAIT_COUNT - 1)] * 4),
-                         instructions=5_785_168),
+                         instructions=5_785_177),
         # R-P4b-1: A:'s spin-up times out (no drive), B:'s probe counts; hdv_boot's Floprd recovers A:'s unknown track
         # (the restore's, the seek's, the restore's waits on no drive, then the seek-verify's) and fails -6
         bl.A_ABSENT_B_PRESENT: dict(nflops=1, timeouts=((bl.WD1772_RESTORE, FLOPPY_SPIN_UP_COUNT - 1),
                                                        *[(bl.WD1772_SEEK_VERIFY, FLOPPY_WAIT_COUNT - 1)] * 3),
-                                    instructions=4_736_178)}
+                                    instructions=4_736_187)}
 
 
 @pytest.fixture(scope="module", params=sorted(ARMS))
@@ -633,8 +657,9 @@ def test_with_our_driver_the_slice_is_priced_on_each_shore_s_own_cycles(machine)
 
 # ours, the ROM's: OWN_CYCLES + the driver's calls in place — the two probes and, since P4b, hdv_boot's Floprd (ours
 # 30,780, the ROM's 31,152); since UD1 hdv_boot and hdv_init's own (ours 17,044, the ROM's 25,536 with its `sum_words`);
-# since BX1c hdv_boot's thunk `$fc0c2e` (44 on both: ours the ROM's instructions, R-BX1c-4).
-OWN_CYCLES_WITH_OUR_DRIVER = (163_790, 193_278)
+# since BX1c hdv_boot's thunk `$fc0c2e` (44 on both: ours the ROM's instructions, R-BX1c-4); since BX4a the clock's probe
+# (OWN_CYCLES' +96 / +84).
+OWN_CYCLES_WITH_OUR_DRIVER = (163_886, 193_362)
 
 
 def test_with_our_driver_the_end_surface_is_still_the_capture_but_d1():

@@ -2419,7 +2419,7 @@ checkmedia's Floprd timeout $44, equal on both shores). The chain's gem_entry se
 floprw's return into Rwabs and Floprd's return into floprw (`boot_chain.UPPER_DRIVER_S_DEAD_FRAMES`). The −16 verify
 failure stays unpinned by name (R-UD-13).
 
-### THE BX PRODUCT AND ITS ROW KIND — the rest of the BIOS / XBIOS, ported at ROM entries (`src/bios/bx/`, `test/bx.py`, boot BX1a, BX1b, BX2, BX3)
+### THE BX PRODUCT AND ITS ROW KIND — the rest of the BIOS / XBIOS, ported at ROM entries (`src/bios/bx/`, `test/bx.py`, boot BX1a, BX1b, BX2, BX3, BX4a)
 
 **The driver's three BIOS-region helpers** (BX1c, R-BX1c-1..4, R-BX-13): the critical-error call `$fc07e8`, the odd
 buffer's bounce `$fc0c0c` and hdv_boot's thunk `$fc0c2e` are ported into the floppy product, linked LAST in `upper.c`
@@ -2472,6 +2472,16 @@ dispatcher's register save below the staged `savptr`: a second dead window (`bx.
 held. The rows stage a console in use (`bx.CONSOLE_IN_USE`, R-BX3-1), since the snapshot's fresh one already holds every
 value the re-init resets. The host cores' halts stay until BIND (R-BX3-2). A port's byte aim widens only the calls OUT of a
 `bsr.w`'s reach from the span (`test_bx._widened`).
+
+**The clock** (BX4a, R-BX4a-1..6): Gettime `$fc0e96`, Settime `$fc0ea4` (with the dispatch `$fc0eb0`), the RP5C15's probe
+`$fc4c0c`, read `$fc4c44` and set `$fc4d02` SHIP AS `src/bios/bx/rtc.S`, the ROM's bytes but the dispatch's `bsr.w`
+displacement (R-BX4a-4, B4's precedent; `.word` encodings where GAS will not emit the ROM's form). Their C is KEPT AS A
+TWIN: `bx.c`'s clock under `-DBX_RTC_C_TWIN`, which the Makefile's twin rule links into `build/bx/twin.{elf,bin}` at the
+same `BX_LAID_AT` (`make bx` builds both; the twin is never laid with the product). `bx.product(bx.TWIN)` lays it, and
+the twin test holds every clock row on every surface with it; its bytes are pinned off the bar, its cycles recorded in
+STATUS, not asserted. The chip's geometry and the resync's cores live once, `static inline`, in `include/bios/rtc.h`
+(R-BX4a-5). B6 runs the probe on the capture's plain ST, declared through KIT-2's "store does not reach" column
+(`gemdos_process.the_capture_s_plain_st`, R-BX4a-1).
 
 The row kind (R-BX1-6): a BIOS / XBIOS call on BOTH shores as image runs (no host twin) — a Tier 1 case's machine entered
 at its ROM entry (Bconin, for BX1's AUX: / PRT: calls), the ROM's run to the return and ours with the product laid,

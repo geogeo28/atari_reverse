@@ -374,8 +374,8 @@ def _carried_through(legs, carry):
 
 
 def _answered_legs(machine, until, laid, mono, observing, floppy=None, **declared):
-    """`machine` run to `until` leg by leg — a stop at B5's poll answered (R-B5-1), at one of B6's waits answered (D3,
-    R-B4-2), at an observed entry (where `observing`) ledgered and run on: `(legs, spent, answers, carry)`. `floppy`:
+    """`machine` run to `until` leg by leg — a stop at B5's poll answered (R-B5-1), at B6's ACSI wait answered (D3; the
+    clock's probe run since BX4a, R-BX4a-1), at an observed entry (where `observing`) ledgered and run on: `(legs, spent, answers, carry)`. `floppy`:
     `(drives, carry, gpip)` — every leg through the FDC model, the carry handed leg to leg (B6's); else None."""
     stops = {until} | (boot_late.ANSWERED if not mono else boot_late.ANSWERED | {boot_display.SYNC_POLL})
     stops |= boot_late.OBSERVED if observing else frozenset()
@@ -541,9 +541,10 @@ def rom_own(step):
 
 # THE PRODUCTS EACH STEP LAYS beside the blob: an overlay's span is the ROM's own text in every other step (the head's lies
 # over GEMDOS's file system, which the launch runs: 1,782 cycles — D10's first item owed; a floppy jump over the ROM's
-# own driver), so it is ours in its own step only. B5 lays the display and the BX product (BX2, R-BX-11); B6 the late slice
-# and our lower floppy driver (R-P4-3); B4 the launch and our lower floppy driver (D4 P5a, R-P5-1).
-OVERLAY_OF = {HEAD: ("head",), B2: (), B3: (), B5: ("display", *BX_PRODUCTS), B6: ("late", *FLOPPY_PRODUCTS),
+# own driver), so it is ours in its own step only. B5 lays the display and the BX product (BX2, R-BX-11); B6 the late slice,
+# the BX product (BX4a, R-BX4a-1: the clock's probe) and our lower floppy driver (R-P4-3); B4 the launch and our lower floppy
+# driver (D4 P5a, R-P5-1).
+OVERLAY_OF = {HEAD: ("head",), B2: (), B3: (), B5: ("display", *BX_PRODUCTS), B6: ("late", *BX_PRODUCTS, *FLOPPY_PRODUCTS),
               B4: ("launch", *FLOPPY_PRODUCTS)}
 
 
@@ -553,20 +554,21 @@ def our_own(step):
 
 
 FLOPPY_STEPS = (B6, B4)                 # the steps that run our lower floppy driver (B6 since D4 P4a, B4 since P5a)
+BX_STEPS = (B5, B6)                     # ...and the BX product (B5 since BX2, B6 since BX4a)
 
 
 def replaced_calls(rom_step, our_step):
     """THE ROM'S OWN CYCLES IN THE CALLS OURS REPLACES (B6's and B4's driver calls; since BX2 B5's calls of the routines the
-    BX product ports — the ROM's text of them on its shore; 0 in any other step): the ROM's driver text
+    BX product ports — the ROM's text of them on its shore — and since BX4a B6's, the clock's probe; 0 in any other step):
+    the ROM's driver text
     ours ports (its whole lower driver; since UD1 hdv_init, hdv_boot and its `sum_words`) on its shore less the driver
     text ours still runs (none since P4d: no boot run takes the VBL) — read off each plain run.
     It depends on our driver never running the ROM's driver text on its own behalf: every ported entry's arrival rows hold
     the whole call in our spans (`boot_floppy.priced`, review RP4a's N6)."""
-    if rom_step.name == B5:             # (BX2) the probe, the Line-A set-up and its mode set: the ROM's in place, ours ported
-        return rom_step.spent["the ROM's BX text"]
-    if rom_step.name not in FLOPPY_STEPS:
-        return 0
-    return rom_step.spent["the ROM's floppy driver"] - our_step.spent["the ROM's floppy driver ours still runs"]
+    replaced = rom_step.spent["the ROM's BX text"] if rom_step.name in BX_STEPS else 0      # the ROM's in place, ours ported
+    if rom_step.name in FLOPPY_STEPS:
+        replaced += rom_step.spent["the ROM's floppy driver"] - our_step.spent["the ROM's floppy driver ours still runs"]
+    return replaced
 
 
 # EVERY ROM SPAN THE BOOT PORTS, whichever step's: the head, B2 (with `$fc0eba`), B3's stretch and `$fc2408`, B5, B6 (with

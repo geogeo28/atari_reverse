@@ -41,6 +41,7 @@ import boot_floppy
 import bus_error
 import case
 import gemdos
+import gemdos_process
 import iorec
 import layouts
 import transcription
@@ -50,7 +51,8 @@ from test_bios_bconout import GPIP_BUSY, PSG_MIXER_ON_ENTRY, PSG_PORT_A_ON_ENTRY
 
 RECREATE = Path(__file__).resolve().parents[1]
 PRODUCT_DIRECTORY = RECREATE / "build" / "bx"
-CONSTANTS = layouts.parse_constants((RECREATE / "include" / "bios" / "bx.h", RECREATE / "include" / "boot" / "display.h"))
+CONSTANTS = layouts.parse_constants(tuple(RECREATE / "include" / header for header in (
+    "bios/bx.h", "boot/display.h", "boot/late.h", "bios/rtc.h")))
 SPAN = (CONSTANTS["BX_LAID_AT"], CONSTANTS["BX_LAID_LIMIT"])
 STUB_BYTES, JMP_ABSOLUTE_LONG = boot_floppy.STUB_BYTES, boot_floppy.JMP_ABSOLUTE_LONG
 LABEL = ("THE BX PRODUCT, OURS (R-BX1-5, R-BX1-6): a 6-byte `jmp` laid at each ported ROM entry, our body over the VDI's text "
@@ -71,6 +73,12 @@ BLIT_MODE_SET, BLIT_MODE_GET = CONSTANTS["BX_ROM_BLIT_MODE_SET"], CONSTANTS["BX_
 LINEA_SET_VECTORS = CONSTANTS["BX_ROM_LINEA_SET_VECTORS"]
 CONSOLE_REINIT, CONSOLE_CELLS = CONSTANTS["BX_ROM_CONSOLE_REINIT"], CONSTANTS["BX_ROM_CONSOLE_CELLS"]
 HDV_INIT = boot_floppy.CONSTANTS["ROM_HDV_INIT"]
+# BX4a's six, each ROM text to the next routine's entry: Gettime to Settime (its `bra.s` into Settime's dispatch, a port's
+# text), Settime to the OS header's copy past its `jmp (a3)`; the probe to the read; the read WITH its digit walk and its
+# `-1` tail (`$fc4ce6`, `$fc4cfe`: no caller but the read, so no jump of their own) to the set; the set to the mode set.
+GETTIME, SETTIME = CONSTANTS["BX_ROM_GETTIME"], CONSTANTS["BX_ROM_SETTIME"]
+RTC_PROBE, RTC_GETTIME, RTC_SETTIME = addrs.BIOS_RTC_PROBE, CONSTANTS["ROM_RTC_READ"], CONSTANTS["BX_ROM_RTC_SETTIME"]
+IKBD_GETTIME, IKBD_SETTIME = CONSTANTS["BX_ROM_IKBD_GETTIME"], CONSTANTS["BX_ROM_IKBD_SETTIME"]
 PORTED = {                              # {ROM entry: Ported}
     XCONIN_PRT: Ported("bx_xconin_prt", (XCONIN_PRT, addrs.XCOSTAT_PRT)),
     XCONIN_RS232: Ported("bx_xconin_rs232", (XCONIN_RS232, addrs.XCOSTAT_RS232)),
@@ -82,13 +90,26 @@ PORTED = {                              # {ROM entry: Ported}
     LINEA_SET_VECTORS: Ported("bx_linea_set_body_vectors", (LINEA_SET_VECTORS, CONSTANTS["BX_ROM_LINEA_SET_VECTORS_END"])),
     CONSOLE_REINIT: Ported("bx_console_reinit", (CONSOLE_REINIT, LINEA_SET_VECTORS)),
     CONSOLE_CELLS: Ported("bx_console_cells", (CONSOLE_CELLS, CONSTANTS["BX_ROM_CONSOLE_CELLS_END"])),
+    GETTIME: Ported("bx_gettime", (GETTIME, SETTIME)),
+    SETTIME: Ported("bx_settime", (SETTIME, CONSTANTS["BX_ROM_SETTIME_END"])),
+    RTC_PROBE: Ported("bx_rtc_probe", (RTC_PROBE, RTC_GETTIME)),
+    RTC_GETTIME: Ported("bx_rtc_gettime", (RTC_GETTIME, RTC_SETTIME)),
+    RTC_SETTIME: Ported("bx_rtc_settime", (RTC_SETTIME, BLIT_MODE_SET)),
 }
 
 
+# WHICH BUILD (R-BX4a-4): the product that ships (`bx.elf`: BX4a's clock as the ROM's bytes, `rtc.S`) or its C TWIN
+# (`twin.elf`: `bx.c` under BX_RTC_C_TWIN in place of `rtc.S`, linked at the same address, never laid with the product) —
+# held to the same rows, priced by nothing (the B4 precedent, `boot_launch.PRODUCTS`).
+SHIPPED, TWIN = "the .S", "the C twin"
+PRODUCT_STEMS = {SHIPPED: "bx", TWIN: "twin"}
+
+
 @functools.cache
-def product():
-    """`Product` of `build/bx/` — refused by name unless it ends inside its span (`make bx`)."""
-    binary, elf = PRODUCT_DIRECTORY / "bx.bin", PRODUCT_DIRECTORY / "bx.elf"
+def product(which=SHIPPED):
+    """`Product` of `build/bx/` (`which` build) — refused by name unless it ends inside its span (`make bx`)."""
+    stem = PRODUCT_STEMS[which]
+    binary, elf = PRODUCT_DIRECTORY / f"{stem}.bin", PRODUCT_DIRECTORY / f"{stem}.elf"
     assert binary.is_file() and elf.is_file(), f"{PRODUCT_DIRECTORY} is not built: `make bx`"
     code = binary.read_bytes()
     assert SPAN[0] + len(code) <= SPAN[1], f"{elf}: {len(code)} bytes from {SPAN[0]:#x} run past BX_LAID_LIMIT {SPAN[1]:#x}"
@@ -122,8 +143,10 @@ def never_run(ported):
 # whether the blitter's registers FAULT (`faults`: the machine has no blitter — the probe's bus error declared on both
 # shores, `probe_faults`); and (BX3) the Phase-8 SCHEDULED WRITES the call's wait is released by (`schedule`: Setscreen's
 # Vsync, `vblank_schedule`).
-Call = namedtuple("Call", "entry registers pokes driver psg_seed hw_seed io_seed port stop faults schedule",
-                  defaults=(None, None, None, None, None, False, None))
+# and (BX4a) its instruction `budget`, where its run is longer than `CALL_INSNS` (Settime's IKBD packet), and the `label`
+# of the machine it declares (a Mega ST's chip, the capture's plain ST), appended to `CALL_LABEL`.
+Call = namedtuple("Call", "entry registers pokes driver psg_seed hw_seed io_seed port stop faults schedule budget label",
+                  defaults=(None, None, None, None, None, False, None, None, None))
 
 
 # ---- THE PROBE'S BUS ERROR (BX2; rulings D5 "Harness-local", R-BX2-1) -----------------------------------------------------
@@ -366,6 +389,88 @@ CALLS.update({
     SETRES_MEDIUM_TO_LOW: setres(addrs.SHIFTER_MODE_MEDIUM, ASK_LOW),
     SETRES_RESERVED_TO_MEDIUM: setres(CONSTANTS["SHIFTER_MODE_RESERVED"], ASK_MEDIUM),
 })
+
+
+# ---- BX4a: the Mega ST's battery clock — Gettime, Settime, and the RP5C15's read and set entered at their own entries -------
+# A MEGA ST (R-BX-6, each row labelled so): the chip declared as GEMDOS's cases declare it (`gemdos_process.battery_clock`)
+# — its thirteen digit registers, the probe's two and the reset register WRITE-THROUGH, so three digits read back what the
+# probe left (one value per address, no bank). Each row's claim is about the digits SERVED (`gemdos_process.served`), not the ones asked for.
+# A PLAIN ST (R-BX4a-3): the capture's — the probe's two registers ones a store does not reach
+# (`gemdos_process.the_capture_s_plain_st`, KIT-2's column).
+MEGA_ST_LABEL = "a Mega ST (R-BX-6): the RP5C15 declared, the digits served (`gemdos_process.served`)"
+PLAIN_ST_LABEL = "the capture's plain ST (R-BX4a-3): the probe's registers ones a store does not reach"
+TICKED_REGISTER = (CONSTANTS["RTC_BASE"] + CONSTANTS["RTC_FIRST_DIGIT"]                     # the year's tens: buffer[0]
+                   + (CONSTANTS["RTC_DIGITS"] - 1 - CONSTANTS["RTC_YEAR_AT"]) * CONSTANTS["RTC_REGISTER_STEP"])
+TICKED_YEAR_TENS = (8, 9, 9)            # the first reading's, then the two that agree: a tick between the passes
+# A MALFORMED DATE (a dying battery's): the day 99 (bits 0, 1, 5, 6) under the month 15 (bits 5-8 shifted), the year 87
+# odd (bit 9): ADDED (the ROM's `add.w`) the day carries into the month and the two into the year; OR-ED neither would.
+# (The time's two adds cannot be told apart on the declared chip: its write-through registers serve the minute 60 and the
+# seconds' units 1, so the seconds' half never reaches the minute's bits nor the two the hour's.)
+ADD_NOT_OR_DIGITS = (8, 7, 1, 5, 9, 9, 0, 1, 2, 0, 0, 0, 0)
+# THE CHIP IS FOUR BITS WIDE: the upper four of each digit register's byte float on the bus. A Mega ST whose undriven
+# upper bits read HIGH — each digit register's byte its digit with `FLOATING_HIGH` over it: the read's `andi #15` is all
+# that keeps them out of the stamp.
+FLOATING_HIGH = 0xf0
+# Settime's argument: 2026-12-14 13:45:30 — the year 46 (its remainder by four, the leap counter, 2).
+A_DOS_DATE = (46 << addrs.GEMDOS_DATE_YEAR_SHIFT) | (12 << addrs.GEMDOS_DATE_MONTH_SHIFT) | 14
+A_DOS_TIME = (13 << addrs.GEMDOS_TIME_HOUR_SHIFT) | (45 << addrs.GEMDOS_TIME_MINUTE_SHIFT) | (30 >> 1)
+WORD_MASK = 0xffff
+IKBD_PACKET_INSNS = 60_000              # Settime's IKBD arm: eight bytes, each after the 6301's 951-pass settling loop
+
+
+def clock_call(entry, io_seed, label, pokes=(), **declared):
+    """A clock call entered at `entry` (an XBIOS entry as the dispatcher leaves it: D0 the entry, A5 0), its machine's
+    chip declared by `io_seed` and named by `label`."""
+    return Call(entry, {"d0": entry, "a5": 0}, dict(pokes), entry, io_seed=io_seed, label=label, **declared)
+
+
+def a_mega_st(digits=gemdos_process.A_TIME, reads=None):
+    """The Mega ST's `io_seed`: the chip holding `digits` (`gemdos_process.battery_clock`), and any register given a
+    SEQUENCE of reads (`reads`: {address: [byte, ...]}, Phase 16)."""
+    return {**gemdos_process.battery_clock(digits), **{at: list(each) for at, each in (reads or {}).items()}}
+
+
+def settime_pokes(date=A_DOS_DATE, time=A_DOS_TIME):
+    """Settime's long at 4(sp): the DOS date its high word, the time its low."""
+    return case.args(">HH", date, time)
+
+
+GETTIME_MEGA = "Gettime, a Mega ST: the RTC read, the two passes agreeing"
+GETTIME_TICKED = "Gettime, a Mega ST whose clock ticks between the passes: read again (`exg`), the third pass agreeing"
+GETTIME_ADD_NOT_OR = "Gettime, a Mega ST with a malformed date (day 99, month 15): the fields ADDED, not or-ed"
+GETTIME_FLOATING = "Gettime, a Mega ST whose registers' upper four bits float high: each digit masked to its four"
+GETTIME_PLAIN = "Gettime, the capture's plain ST: no chip, on to the IKBD's clock (R-BX4a-3: stopped at its entry $fc1f52)"
+SETTIME_MEGA = "Settime(2026-12-14 13:45:30), a Mega ST: the digits, the divider, the 24-hour clock, the leap count"
+SETTIME_PLAIN = "Settime, the capture's plain ST: no chip, the IKBD's clock set by packet (R-BX4a-3, the ROM's on both shores)"
+RTC_GETTIME_PLAIN = "rtc_gettime ($fc4c44) entered, the capture's plain ST: -1 (R-BX4a-3)"
+RTC_SETTIME_PLAIN = "rtc_settime ($fc4d02) entered, the capture's plain ST: -1 (R-BX4a-3)"
+CALLS.update({
+    GETTIME_MEGA: clock_call(GETTIME, a_mega_st(), MEGA_ST_LABEL),
+    GETTIME_TICKED: clock_call(GETTIME, a_mega_st(reads={TICKED_REGISTER: TICKED_YEAR_TENS}), MEGA_ST_LABEL),
+    GETTIME_ADD_NOT_OR: clock_call(GETTIME, a_mega_st(ADD_NOT_OR_DIGITS), MEGA_ST_LABEL),
+    GETTIME_FLOATING: clock_call(GETTIME, a_mega_st(tuple(FLOATING_HIGH | digit for digit in gemdos_process.A_TIME)),
+                                 MEGA_ST_LABEL),
+    GETTIME_PLAIN: clock_call(GETTIME, gemdos_process.the_capture_s_plain_st(), PLAIN_ST_LABEL, stop=IKBD_GETTIME),
+    SETTIME_MEGA: clock_call(SETTIME, a_mega_st(), MEGA_ST_LABEL, settime_pokes()),
+    SETTIME_PLAIN: clock_call(SETTIME, gemdos_process.the_capture_s_plain_st(), PLAIN_ST_LABEL, settime_pokes(),
+                              budget=IKBD_PACKET_INSNS),
+    RTC_GETTIME_PLAIN: clock_call(RTC_GETTIME, gemdos_process.the_capture_s_plain_st(), PLAIN_ST_LABEL),
+    RTC_SETTIME_PLAIN: clock_call(RTC_SETTIME, gemdos_process.the_capture_s_plain_st(), PLAIN_ST_LABEL, settime_pokes()),
+})
+
+
+def clock_stamp(digits, combine=int.__add__):
+    """The DOS date (high) and time (low) the ROM's read makes of `digits` (buffer[0..12]): each field two digits, tens
+    times ten plus units, shifted into place and COMBINED (`combine`: the ROM's add, or an or a reconstruction might)."""
+    def two(at):
+        return digits[at] * CONSTANTS["RTC_BCD_TENS"] + digits[at + 1]
+    time = combine(combine(two(CONSTANTS["RTC_SECOND_AT"]) >> 1, two(CONSTANTS["RTC_MINUTE_AT"]) << addrs.GEMDOS_TIME_MINUTE_SHIFT),
+                   two(CONSTANTS["RTC_HOUR_AT"]) << addrs.GEMDOS_TIME_HOUR_SHIFT) & WORD_MASK
+    date = combine(combine(two(CONSTANTS["RTC_DAY_AT"]), two(CONSTANTS["RTC_MONTH_AT"]) << addrs.GEMDOS_DATE_MONTH_SHIFT),
+                   two(CONSTANTS["RTC_YEAR_AT"]) << addrs.GEMDOS_DATE_YEAR_SHIFT) & WORD_MASK
+    return date << 16 | time
+
+
 CALL_LABEL = ("A BX CALL — A LABELLED STAGING (ruling R-BX1-6): a Tier 1 case's machine (the post-boot snapshot, the case's "
               "pokes, the arguments over a return address at {returns:#x}, the entry's registers) entered at {entry:#x}")
 
@@ -378,8 +483,8 @@ def machine_of(name, calls=None):
     ram = make_image({**call.pokes, emu.STACK_TOP: struct.pack(">I", RETURNS_TO)})[:boot.RAM_BYTES]
     registers = {**dict.fromkeys(boot.REGISTER_NAMES, 0), "pc": call.entry, "isp": emu.STACK_TOP, "sr": CALLER_SR,
                  **call.registers}
-    return boot.BootMachine(name, bytes(ram), registers, b"",
-                            CALL_LABEL.format(returns=RETURNS_TO, entry=call.entry))
+    label = CALL_LABEL.format(returns=RETURNS_TO, entry=call.entry)
+    return boot.BootMachine(name, bytes(ram), registers, b"", f"{label}; {call.label}" if call.label else label)
 
 
 # THE SPAN'S ROM BYTES (R-BX1a-1 as R-BX1c-5 narrows it, the user 2026-12-13): a run that lays the product executes no ROM
@@ -398,8 +503,8 @@ def _spent_in_the_span_s_rom_bytes(laid):
 
 
 def stop_of(call):
-    """Where `call`'s run stops: its return (`RETURNS_TO`), or — a probe of one ROM instruction (`stop`, R-BX1c-5's end
-    probes) — the instruction after it."""
+    """Where `call`'s run stops: its return (`RETURNS_TO`), or its `stop` — past a probe of one ROM instruction (R-BX1c-5's
+    end probes), or the ROM routine a port hands on to (R-BX4a-3: Gettime's on a plain ST, the IKBD's entry)."""
     return RETURNS_TO if call.stop is None else call.stop
 
 
@@ -407,7 +512,7 @@ def _profiled_run(name, laid, calls):
     """`boot.run` profiles a run that lays something; the ROM's shore is profiled here (its own cycles read off it)."""
     call = (CALLS if calls is None else calls)[name]
     def go():
-        return boot.run(machine_of(name, calls), {stop_of(call)}, budget=CALL_INSNS, laid=laid,
+        return boot.run(machine_of(name, calls), {stop_of(call)}, budget=call.budget or CALL_INSNS, laid=laid,
                         psg_seed=call.psg_seed, hw_seed=call.hw_seed, io_seed=call.io_seed,
                         faults=probe_faults() if call.faults else (), schedule=call.schedule)
     if laid:
@@ -483,7 +588,8 @@ def ours(name, body=None, ported=None, calls=None):
 # set's none (a `jmp` into the mode set, which pushes nothing). BX3's: Setscreen's v_clrwk under Vsync's frame; setres's its
 # `trap #14` frame and Setscreen's under it.
 CALL_FRAMES = {DEVICE_DRIVERS[DEVICE_RS232]: 0xc, DEVICE_DRIVERS[DEVICE_PRINTER]: 0x28, addrs.XCONOUT_RS232: 0xe,
-               BLITMODE: 0x12, LINEA_SET_VECTORS: 0, addrs.XBIOS_SETSCREEN: 0x28, addrs.VDI_ROM_SETRES: 0x36}
+               BLITMODE: 0x12, LINEA_SET_VECTORS: 0, addrs.XBIOS_SETSCREEN: 0x28, addrs.VDI_ROM_SETRES: 0x36,
+               GETTIME: 0x4, SETTIME: 0xc, RTC_GETTIME: 0x4, RTC_SETTIME: 0x4}
 # ...and a call that TRAPS (setres's `trap #14` to Setscreen) leaves the ROM dispatcher's register save below `savptr`, which
 # the trap machine stages at `gemdos.SAVPTR_AT` (`vdi_screen.trap_pokes`): exactly its 46 bytes, the gap between the two
 # windows held (review RBX3's M3: one window down to the save would hide ~1.5 KB of it).

@@ -557,11 +557,16 @@ test guarded gates: $(BOOTFLOPPY_BIN)
 # Its sources lie one directory below kit.mk's sweeps (no host twin, R-BX1-6). ITS FLAGS: the form's guard — no spill, the C
 # never moves SP (`-Wframe-larger-than=0`) — and no null page (`late.c`'s reason); each port's fixed registers are its own:
 # BX1b's three (Bconin AUX: / PRT:, `$fc21c2`) leave D1-D7 / A1-A6 as the ROM's callees and own instructions leave them, so
-# all of those are fixed — GCC has D0 and A0, the ROM's own scratch pair (`bx.c`).
+# all of those are fixed — GCC has D0 and A0, the ROM's own scratch pair (`bx.c`). BX4a's clock ships as the ROM's bytes
+# (`rtc.S`, R-BX4a-4); ITS C TWIN (`bx.c` under BX_RTC_C_TWIN, in place of `rtc.S`) is linked alone at the same address
+# (the two are never laid together) as `twin.elf`, held to the same rows by `test/bx.py`, priced by nothing (B4's way).
 BX_DIR       := build/bx
 BX_ELF       := $(BX_DIR)/bx.elf
 BX_BIN       := $(BX_DIR)/bx.bin
-BX_SRC       := src/bios/bx/probe.S src/bios/bx/bx.c
+BX_SRC       := src/bios/bx/probe.S src/bios/bx/bx.c src/bios/bx/rtc.S
+BX_TWIN_ELF  := $(BX_DIR)/twin.elf
+BX_TWIN_BIN  := $(BX_DIR)/twin.bin
+BX_TWIN_SRC  := src/bios/bx/probe.S src/bios/bx/bx.c
 BX_CFLAGS    := $(BENCH_CFLAGS) -Wframe-larger-than=0 --param=min-pagesize=0 \
                 $(foreach register,d1 d2 d3 d4 d5 d6 d7 a1 a2 a3 a4 a5 a6,-ffixed-$(register))
 BX_LAID_AT   := $(call laid_at,BX_LAID_AT,include/bios/bx.h)
@@ -573,12 +578,20 @@ $(BX_ELF): $(BX_SRC) $(PROJECT_HEADERS) atari/target.mk $(PROJECT_MAKEFILE)
 	@mkdir -p $(BX_DIR)
 	m68k-elf-gcc $(BX_CFLAGS) -Wl,--build-id=none -Wl,-e0 -Wl,-Ttext=$(BX_LAID_AT) -Wl,--defsym=bx_memory=0 $(BX_SRC) -o $@
 
+$(BX_TWIN_ELF): $(BX_TWIN_SRC) $(PROJECT_HEADERS) atari/target.mk $(PROJECT_MAKEFILE)
+	@mkdir -p $(BX_DIR)
+	m68k-elf-gcc $(BX_CFLAGS) -DBX_RTC_C_TWIN -Wl,--build-id=none -Wl,-e0 -Wl,-Ttext=$(BX_LAID_AT) -Wl,--defsym=bx_memory=0 \
+	  $(BX_TWIN_SRC) -o $@
+
 $(BX_BIN): $(BX_ELF)
 	m68k-elf-objcopy -O binary $(BX_ELF) $(BX_BIN)
 
+$(BX_TWIN_BIN): $(BX_TWIN_ELF)
+	m68k-elf-objcopy -O binary $(BX_TWIN_ELF) $(BX_TWIN_BIN)
+
 .PHONY: bx
-bx: $(BX_BIN)
-test guarded gates: $(BX_BIN)
+bx: $(BX_BIN) $(BX_TWIN_BIN)
+test guarded gates: $(BX_BIN) $(BX_TWIN_BIN)
 
 # THE ROM-ONLY DERIVATIONS, MADE ONCE FOR THE TREE BEFORE ANY PROCESS THAT WILL ASK FOR THEM (`test/derived.py`): the
 # registry's import is twenty-five seconds of the ROM's own runs, which the bench makes and every xdist worker of both
