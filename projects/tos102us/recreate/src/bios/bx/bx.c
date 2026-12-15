@@ -576,5 +576,230 @@ ONE_EXIT uint32_t bx_rtc_settime(uint32_t datetime)
 no_clock:
     return RTC_NO_CLOCK;
 }
+
+/* ---- BX4b: the plain ST's clock, the 6301's — the clock packet's handler, the IKBD's Gettime and Settime --------------
+ * THE FORM (R-BX4b-5): the twin of `rtc.S`'s BX4b section. Its RAM is the ROM's `d16(a5)` where the ROM's is (A5 the
+ * caller's, LOW_RAM below) and absolute where the ROM's is; the 6301's sends are the ROM's own routines, called by
+ * register (an asm `jsr`, the B4 way: C has no call that hands D1 / D3 / A2 in). The BCD math is C — the handler's as
+ * the byte less six times its tens, Settime's split by the reciprocal of ten (`split_digits`'s: GCC's divide wants
+ * three data registers) — each step held in its register (STEP). */
+register volatile uint8_t *low_ram __asm__("a5");   /* the ROM's `d16(a5)`'s base: 0 under the dispatcher, as isr_acia's */
+#define LOW_RAM_BYTE(at) (low_ram[at])
+#define LOW_RAM_LONG(at) (*(volatile uint32_t *)(low_ram + (at)))
+#define BCD_TENS_SHIFT 4
+#define SET_PACKET_BYTE(field) (*(volatile uint8_t *)(BX_IKBD_CLOCK_SET_END - 1 - (field)))   /* walked down, the second first */
+enum { SECOND_FIELD, MINUTE_FIELD, HOUR_FIELD, DAY_FIELD, MONTH_FIELD, YEAR_FIELD };
+
+/* D1's byte to the 6301 through the ROM's send ($fc21f2: TDRE waited for, D2's word its settling count, A1 the ACIA).
+ * D1 is a global register variable, live into the asm without an operand: as one, GCC would copy it into D0. */
+#define IKBD_SEND(command) do {                                                                                        \
+        clock_working = (clock_working & ~BYTE_MASK) | (command);                                                      \
+        __asm__ volatile ("jsr %c0" : : "i"(BX_ROM_IKBD_SEND) : "cc", "memory");                                       \
+    } while (0)
+
+/* The packet byte at `at` as a number: its BCD tens times ten plus its units, as the byte less six times its tens (D2
+ * the tens, doubled twice: no multiply, no third register). */
+static inline uint8_t packet_number(unsigned at)
+{
+    uint8_t number = *(volatile uint8_t *)(IKBD_CLOCK_PACKET + at);
+
+    clock_digit = number;
+    STEP(clock_digit);
+    clock_digit >>= BCD_TENS_SHIFT;
+    STEP(clock_digit);
+    clock_digit += clock_digit;
+    STEP(clock_digit);
+    number -= clock_digit;
+    STEP(number);
+    clock_digit += clock_digit;
+    STEP(clock_digit);
+    number -= clock_digit;
+    STEP(number);
+    return number;
+}
+
+/* The stamp in D1 shifted past the next field and the field ADDED into its low byte (the ROM's `add.b`: no carry past it). */
+#define ADD_FIELD(shift, number) do {                                                                                  \
+        clock_working <<= (shift);                                                                                     \
+        STEP(clock_working);                                                                                           \
+        (number) += (uint8_t)clock_working;                                                                            \
+        STEP(number);                                                                                                  \
+        clock_working &= ~BYTE_MASK;                                                                                   \
+        STEP(clock_working);                                                                                           \
+        clock_working |= (number);                                                                                     \
+        STEP(clock_working);                                                                                           \
+    } while (0)
+
+/* $fc1f08 — clockvec, KBDVECS': the $fc packet's six BCD bytes made the DOS stamp at $e50, the year less 80 (one before
+ * 1980 wraps), the seconds halved, and the wait at $e92 released. Its registers are no surface: isr_acia's `movem` /
+ * `rte` restores every one it touches, so the row holds its stores and its stack — and its RAM is absolute, the ROM's
+ * `d16(a5)` on its own `lea 0,a5` (in C a store through a null base, which GCC turns into a trap). */
+void bx_ikbd_clock_packet(void)
+{
+    uint8_t number;
+
+    number = packet_number(0) - BX_IKBD_CLOCK_YEAR_BASE;
+    clock_working = number;
+    STEP(clock_working);
+    number = packet_number(1);
+    ADD_FIELD(BX_IKBD_PAST_MONTH, number);
+    number = packet_number(2);
+    ADD_FIELD(BX_IKBD_PAST_DAY, number);
+    number = packet_number(3);
+    ADD_FIELD(BX_IKBD_PAST_HOUR, number);
+    number = packet_number(4);
+    ADD_FIELD(BX_IKBD_PAST_MINUTE, number);
+    number = packet_number(5) >> 1;
+    ADD_FIELD(BX_IKBD_PAST_SECOND, number);
+    *(volatile uint32_t *)BX_IKBD_CLOCK_STAMP = clock_working;
+    *(volatile uint8_t *)BX_IKBD_CLOCK_WAITING = 0;
+}
+
+/* $fc1f52 — the IKBD's Gettime: the wait set, the 6301 asked, the wait spun on until the handler releases it, the stamp
+ * in D0. D1's low byte the command, D2's word and A1 the send's, as the ROM's; nothing here sets X. */
+ONE_EXIT uint32_t bx_ikbd_gettime(void)
+{
+    LOW_RAM_BYTE(BX_IKBD_CLOCK_WAITING) = BX_IKBD_CLOCK_WAIT;
+    IKBD_SEND(BX_IKBD_ASK_CLOCK);
+    while (LOW_RAM_BYTE(BX_IKBD_CLOCK_WAITING))
+        ;
+    return LOW_RAM_LONG(BX_IKBD_CLOCK_STAMP);
+}
+
+/* One field of Settime's argument (the long it kept at $e54, read again per field: no register is left to hold it),
+ * shifted down past the fields under it and masked, in D1. A shift past 8 is split (a 68000 immediate counts 1 to 8):
+ * sixteen first (`clr.w` / `swap`, no count register), then eight, then the rest. */
+#define WORD_BITS 16
+#define ARGUMENT_FIELD(shift, mask) do {                                                                               \
+        unsigned left_ = (shift);                                                                                      \
+                                                                                                                       \
+        clock_working = LOW_RAM_LONG(BX_IKBD_CLOCK_SET_ARG);                                                           \
+        STEP(clock_working);                                                                                           \
+        if (left_ >= WORD_BITS) {                                                                                      \
+            clock_working >>= WORD_BITS;                                                                               \
+            STEP(clock_working);                                                                                       \
+            left_ -= WORD_BITS;                                                                                        \
+        }                                                                                                              \
+        if (left_ > BX_SHIFT_IMMEDIATE_MAX) {                                                                          \
+            clock_working >>= BX_SHIFT_IMMEDIATE_MAX;                                                                  \
+            STEP(clock_working);                                                                                       \
+            left_ -= BX_SHIFT_IMMEDIATE_MAX;                                                                           \
+        }                                                                                                              \
+        clock_working >>= left_;                                                                                       \
+        STEP(clock_working);                                                                                           \
+        clock_working &= (mask);                                                                                       \
+        STEP(clock_working);                                                                                           \
+    } while (0)
+
+/* D1's field (a DOS field: at most 127) as two BCD digits in `digits` (D0): the tens from the field times 65536/10
+ * rounded up (its high word: exact below 16384), the units in D1 the field less ten tens — twice the tens taken, then
+ * eight: no multiply by ten (GCC's shifts and adds want a third data register), each step held in its register. */
+/* A global register variable held at a step (STEP's, for the D1 global while D0 is live): under STEP's "d" GCC's
+ * register allocator reserves D0 for the operand and sends the live D0 value to the stack (a frame BX_CFLAGS refuses);
+ * "r" names any register, which the global's own D1 satisfies. No instruction. */
+#define HOLD(variable) __asm__ volatile ("" : "+r"(variable))
+#define TENS_DIGIT_SHIFT 3                      /* eight tens: the field less two tens, less eight more, leaves the units */
+#define BCD_OF(digits) do {                                                                                            \
+        (digits) = clock_working;                                                                                      \
+        STEP(digits);                                                                                                  \
+        (digits) = (uint16_t)(digits) * RTC_TENTH_RECIPROCAL;                                                          \
+        STEP(digits);                                                                                                  \
+        (digits) >>= 16;                                                                                               \
+        STEP(digits);                                                                                                  \
+        clock_working -= (digits);                                                                                     \
+        HOLD(clock_working);                                                                                           \
+        clock_working -= (digits);                                                                                     \
+        HOLD(clock_working);                                                                                           \
+        (digits) <<= TENS_DIGIT_SHIFT;                                                                                 \
+        STEP(digits);                                                                                                  \
+        clock_working -= (digits);                                                                                     \
+        HOLD(clock_working);                                                                                           \
+        (digits) <<= BCD_TENS_SHIFT - TENS_DIGIT_SHIFT;                                                                \
+        STEP(digits);                                                                                                  \
+        (digits) += clock_working;                                                                                     \
+        STEP(digits);                                                                                                  \
+    } while (0)
+#define PUT_BCD(field) do {                                                                                            \
+        uint32_t digits_;                                                                                              \
+                                                                                                                       \
+        BCD_OF(digits_);                                                                                               \
+        SET_PACKET_BYTE(field) = (uint8_t)digits_;                                                                     \
+    } while (0)
+
+/* D1 as the ROM's last put leaves it: the tens digit in its high word over the units (its `divs.w` remainder, swapped
+ * down) — the BCD or-ed in sixteen up over the units BCD_OF leaves, each digit masked where it lies. */
+#define BCD_TENS_MASK 0xf0u
+#define BCD_UNITS_MASK 0x0fu
+#define YEAR_TENS_OVER_UNITS (((uint32_t)BCD_TENS_MASK << 16) | BCD_UNITS_MASK)
+
+/* $fc1f6c — the IKBD's Settime(datetime): the argument kept at $e54, its six fields BCD from $e5d down to $e58 (the
+ * seconds doubled), $80 ADDED to the year's (a ROM bug kept: X its carry), then the set command, the six bytes and the
+ * interrogate command sent. Left as the ROM's (the rows hold each): D0 the caller's high word over the year's BCD word,
+ * D1 the year's tens digit in its high word over the interrogate command, A0 the packet (the put's walk), D3's word and
+ * A2 the send loop's, D2's word and A1 the send's; the caller's D0 kept in A0 meanwhile, free till the walk's end. */
+ONE_EXIT void bx_ikbd_settime(uint32_t datetime)
+{
+    register uint32_t callers_d0 __asm__("a0");
+    uint32_t bcd;
+
+    {
+        register uint32_t entry_d0 __asm__("d0");
+
+        HANDED_IN(entry_d0, "=d");
+        entry_d0 &= ~(uint32_t)WORD_MASK;       /* its high word alone kept: added back over the BCD at the end */
+        STEP(entry_d0);
+        callers_d0 = entry_d0;
+        __asm__ volatile ("" : "+a"(callers_d0));
+    }
+    LOW_RAM_LONG(BX_IKBD_CLOCK_SET_ARG) = datetime;
+    ARGUMENT_FIELD(0, GEMDOS_TIME_SECOND_MASK);
+    clock_working += clock_working;
+    STEP(clock_working);
+    PUT_BCD(SECOND_FIELD);
+    ARGUMENT_FIELD(BX_IKBD_PAST_SECOND, GEMDOS_TIME_MINUTE_MASK >> GEMDOS_TIME_MINUTE_SHIFT);
+    PUT_BCD(MINUTE_FIELD);
+    ARGUMENT_FIELD(BX_IKBD_PAST_SECOND + BX_IKBD_PAST_MINUTE, (1u << BX_IKBD_PAST_HOUR) - 1);
+    PUT_BCD(HOUR_FIELD);
+    ARGUMENT_FIELD(BX_IKBD_PAST_SECOND + BX_IKBD_PAST_MINUTE + BX_IKBD_PAST_HOUR, GEMDOS_DATE_DAY_MASK);
+    PUT_BCD(DAY_FIELD);
+    ARGUMENT_FIELD(BX_IKBD_PAST_SECOND + BX_IKBD_PAST_MINUTE + BX_IKBD_PAST_HOUR + BX_IKBD_PAST_DAY,
+                   GEMDOS_DATE_MONTH_MASK);
+    PUT_BCD(MONTH_FIELD);
+    ARGUMENT_FIELD(BX_IKBD_PAST_SECOND + BX_IKBD_PAST_MINUTE + BX_IKBD_PAST_HOUR + BX_IKBD_PAST_DAY + BX_IKBD_PAST_MONTH,
+                   BX_IKBD_YEAR_FIELD_MASK);
+    LEAVE_IN_D2(clock_working);                 /* D2 the argument shifted past every field, the year: the ROM's last `lsr` */
+    /* The year's put, and then the two registers the ROM's leaves: D1 made while D0 is free (a step held on D1 while D0
+     * is live costs GCC a stack slot), then D0 the caller's high word over the BCD (the ROM's `move.w` / `add.w` keep
+     * it): A0's word over the byte just stored, read back — `or.b`, the low word A0's cleared. */
+    BCD_OF(bcd);
+    SET_PACKET_BYTE(YEAR_FIELD) = (uint8_t)bcd;
+    bcd <<= 16;
+    clock_working |= bcd;
+    HOLD(clock_working);
+    clock_working &= YEAR_TENS_OVER_UNITS;
+    HOLD(clock_working);
+    __asm__ volatile ("" : "+a"(callers_d0));
+    bcd = callers_d0;
+    STEP(bcd);
+    bcd |= SET_PACKET_BYTE(YEAR_FIELD);
+    STEP(bcd);
+    SET_PACKET_BYTE(YEAR_FIELD) += BX_IKBD_CLOCK_YEAR_FLAG;
+    IKBD_SEND(BX_IKBD_SET_CLOCK);
+    /* The loop's count in D3 and its bytes in A2, loaded by the call's own glue (`moveq` / `lea`, the ROM's): handed in
+     * by register variables, GCC would want the packet's address in a register of its own, and has none. */
+    __asm__ volatile ("moveq #%c1,%%d3\n\t"
+                      "lea %c2,%%a2\n\t"
+                      "jsr %c0"
+                      : : "i"(BX_ROM_IKBD_SEND_MANY), "i"(BX_IKBD_SET_PACKET_LAST), "i"(BX_IKBD_CLOCK_SET_PACKET)
+                      : "cc", "memory");
+    IKBD_SEND(BX_IKBD_ASK_CLOCK);
+    /* A0 the put's walk's end, as the ROM leaves it — by the pin's own `lea`: assigned in C, the address would be shared
+     * with the year's store through a register GCC does not have. */
+    {
+        register uint32_t leave_d0 __asm__("d0") = bcd;
+
+        __asm__ volatile ("lea %c1,%0" : "=a"(callers_d0) : "i"(BX_IKBD_CLOCK_SET_PACKET), "d"(leave_d0));
+    }
+}
 #endif /* BX_RTC_C_TWIN */
 #endif

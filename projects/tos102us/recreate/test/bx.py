@@ -34,10 +34,12 @@ from pathlib import Path
 from harness import BASE_IMAGE, addrs, emu, make_image
 
 import abi
+import acia
 import aes_boot
 import bcon
 import boot
 import boot_floppy
+import boot_hwinit
 import bus_error
 import case
 import gemdos
@@ -48,6 +50,7 @@ import transcription
 import vdi
 import vdi_screen
 from test_bios_bconout import GPIP_BUSY, PSG_MIXER_ON_ENTRY, PSG_PORT_A_ON_ENTRY, TSR_EMPTY, TSR_SENDING
+from test_bios_ikbd import ACIA_LINE_ASSERTED, ACIA_LINE_IDLE, ISRB_HELD
 
 RECREATE = Path(__file__).resolve().parents[1]
 PRODUCT_DIRECTORY = RECREATE / "build" / "bx"
@@ -79,6 +82,10 @@ HDV_INIT = boot_floppy.CONSTANTS["ROM_HDV_INIT"]
 GETTIME, SETTIME = CONSTANTS["BX_ROM_GETTIME"], CONSTANTS["BX_ROM_SETTIME"]
 RTC_PROBE, RTC_GETTIME, RTC_SETTIME = addrs.BIOS_RTC_PROBE, CONSTANTS["ROM_RTC_READ"], CONSTANTS["BX_ROM_RTC_SETTIME"]
 IKBD_GETTIME, IKBD_SETTIME = CONSTANTS["BX_ROM_IKBD_GETTIME"], CONSTANTS["BX_ROM_IKBD_SETTIME"]
+# BX4b's three: the clock packet's handler (KBDVECS' clockvec, B3's store) to the IKBD's Gettime, that to its Settime, and
+# Settime WITH its two BCD helpers (`$fc1fda`, `$fc1fee`: no caller but the handler and Settime, so no jump of their own) to
+# the next routine's entry.
+IKBD_CLOCK_PACKET = boot_hwinit.CONSTANTS["ROM_IKBD_CLOCK_PACKET"]
 PORTED = {                              # {ROM entry: Ported}
     XCONIN_PRT: Ported("bx_xconin_prt", (XCONIN_PRT, addrs.XCOSTAT_PRT)),
     XCONIN_RS232: Ported("bx_xconin_rs232", (XCONIN_RS232, addrs.XCOSTAT_RS232)),
@@ -95,6 +102,9 @@ PORTED = {                              # {ROM entry: Ported}
     RTC_PROBE: Ported("bx_rtc_probe", (RTC_PROBE, RTC_GETTIME)),
     RTC_GETTIME: Ported("bx_rtc_gettime", (RTC_GETTIME, RTC_SETTIME)),
     RTC_SETTIME: Ported("bx_rtc_settime", (RTC_SETTIME, BLIT_MODE_SET)),
+    IKBD_CLOCK_PACKET: Ported("bx_ikbd_clock_packet", (IKBD_CLOCK_PACKET, IKBD_GETTIME)),
+    IKBD_GETTIME: Ported("bx_ikbd_gettime", (IKBD_GETTIME, IKBD_SETTIME)),
+    IKBD_SETTIME: Ported("bx_ikbd_settime", (IKBD_SETTIME, CONSTANTS["BX_ROM_IKBD_SETTIME_END"])),
 }
 
 
@@ -144,9 +154,13 @@ def never_run(ported):
 # shores, `probe_faults`); and (BX3) the Phase-8 SCHEDULED WRITES the call's wait is released by (`schedule`: Setscreen's
 # Vsync, `vblank_schedule`).
 # and (BX4a) its instruction `budget`, where its run is longer than `CALL_INSNS` (Settime's IKBD packet), and the `label`
-# of the machine it declares (a Mega ST's chip, the capture's plain ST), appended to `CALL_LABEL`.
-Call = namedtuple("Call", "entry registers pokes driver psg_seed hw_seed io_seed port stop faults schedule budget label",
-                  defaults=(None, None, None, None, None, False, None, None, None))
+# of the machine it declares (a Mega ST's chip, the capture's plain ST), appended to `CALL_LABEL`; and (BX4b, R-BX4b-1) the
+# SR an INTERRUPTED call is entered at (`frame`: a LABELLED STAGING — the exception frame a 68000 stacks, the caller's SR
+# over `RETURNS_TO`, in place of the return address; `machine_of`), and the key of its dead frames' window where a row runs
+# deeper than its driver's other rows (`window`, `CALL_FRAMES`: Gettime's wait, past the poll its stop rows never reach).
+Call = namedtuple("Call", "entry registers pokes driver psg_seed hw_seed io_seed port stop faults schedule budget label frame "
+                          "window",
+                  defaults=(None, None, None, None, None, False, None, None, None, None, None))
 
 
 # ---- THE PROBE'S BUS ERROR (BX2; rulings D5 "Harness-local", R-BX2-1) -----------------------------------------------------
@@ -459,6 +473,92 @@ CALLS.update({
 })
 
 
+# ---- BX4b: the plain ST's clock, the 6301's -----------------------------------------------------------------------------
+# THE CLOCK PACKET'S HANDLER (R-BX4b-1, the user 2026-12-14): KBDVECS' clockvec run where the machine runs it — in the
+# ACIA's interrupt, `isr_acia` ($fc29ce, the ROM's on both shores) entered over an exception frame (`frame`), its packet
+# machine (`ikbdsys`, the ROM's) calling the snapshot's clockvec ($fc1f08: B3 stores it; ours through the jump laid there)
+# once the packet's last byte is in. The 6301's bytes a Phase-16 sequence on the IKBD data port, one per pass of the
+# handler's loop, the MFP's GPIP the matching sequence (the line held till the last), the MIDI chip interrupting with
+# nothing to say (`test_bios_ikbd.real_vector_spec`'s shape). Its registers are no surface: the handler's `movem` / `rte`
+# restores every one clockvec touches (the row's registers are its entry's, all 0: what is checked is the restore, not
+# clockvec's own use of them) — the row holds the stamp, the wait's release and the stack.
+ISR_SR = 0x2600                         # the ACIA's MFP interrupt taken: supervisor, IPL 6
+IKBD_CLOCK_HEADER = 0xfc                # the 6301's time-of-day report: its header, six BCD bytes after it
+CLOCK_PACKET_LABEL = "the capture's plain ST, the 6301 answering the clock (R-BX4b-1: its seven bytes on the IKBD data port)"
+# R-BX4b-2: two packets — 1999-12-14 13:45:30, in range (the Gettime wait's stamp), and the same day in 1926: before 1980,
+# its year less 80 a byte that wraps (`subi.b #80`), the stamp's year field what is left of it.
+IN_RANGE_PACKET = (0x99, 0x12, 0x14, 0x13, 0x45, 0x30)
+PRE_1980_PACKET = (0x26, 0x12, 0x14, 0x13, 0x45, 0x30)
+
+
+def clock_packet(packet):
+    """The ACIA's interrupt taken for the 6301's time-of-day report `packet` (six BCD bytes): one pass per byte, the
+    header first."""
+    sent = [IKBD_CLOCK_HEADER, *packet]
+    line = [ACIA_LINE_ASSERTED] * (len(sent) - 1) + [ACIA_LINE_IDLE]
+    chips = acia.both_chips(midi_status=acia.QUIET, ikbd_status=acia.READY, ikbd_data=sent)
+    # A Phase-7 named slot: its constant through `hw_seed`, the routing `emu.seed_split` applies at the harness door.
+    status = addrs.IKBD_ACIA_STATUS
+    return Call(addrs.ISR_ACIA, {}, {}, addrs.ISR_ACIA, hw_seed={status: chips.pop(status)},
+                io_seed={addrs.MFP_GPIP: line, addrs.MFP_ISRB: ISRB_HELD, **chips},
+                port=IKBD_CLOCK_PACKET, frame=ISR_SR, label=CLOCK_PACKET_LABEL)
+
+
+CLOCK_PACKET_IN_RANGE = "the clock packet's handler, 1999-12-14 13:45:30: the DOS stamp at $e50, the wait at $e92 released"
+CLOCK_PACKET_PRE_1980 = "the clock packet's handler, a 1926 packet: the year less 80 wraps (`subi.b`), the stamp keeps it"
+CALLS.update({
+    CLOCK_PACKET_IN_RANGE: clock_packet(IN_RANGE_PACKET),
+    CLOCK_PACKET_PRE_1980: clock_packet(PRE_1980_PACKET),
+})
+
+
+def packet_stamp(name=CLOCK_PACKET_IN_RANGE):
+    """The DOS stamp the ROM's own handler leaves at $e50 for `name`'s packet — DERIVED, not written down (R-BX4b-2: the
+    wait's stores the handler's, from one declaration, the packet): the first of `clockvec_stores`."""
+    _stamp_at, _width, stamp = clockvec_stores(name)[0]
+    return stamp
+
+
+# THE IKBD'S GETTIME WAITS (R-BX-5): it sets $e92, asks the 6301, and spins on $e92 until the clock packet's handler —
+# an interrupt, in a machine — stores the stamp and releases it. A LABELLED Phase-8 SCHEDULED WRITE stands for that
+# interrupt at the poll: before $e92's SECOND read (the first sees the wait still set, so the spin is run), the
+# handler's two stores, the stamp it leaves for the in-range packet (`packet_stamp`) and the release.
+WAIT_POLL = 2                           # $e92's reads to the release: the `move.b #-1` writes it, the first `tst.b` spins
+
+
+@functools.cache
+def clockvec_stores(name=CLOCK_PACKET_IN_RANGE):
+    """clockvec's stores on the ROM's own run of `name` — (address, width, value), in the order made: the ROM row's stores
+    outside the stack at or past the stamp (the packet machine's own, its state and the packet's bytes, sit under it),
+    held to be exactly the stamp's long and the wait's byte."""
+    done, stamp, waiting = run(name), CONSTANTS["BX_IKBD_CLOCK_STAMP"], CONSTANTS["BX_IKBD_CLOCK_WAITING"]
+    stores = tuple((at, width) for at, width in done.stored
+                   if stamp <= at and not emu.STACK_GUARD_LO <= at < emu.STACK_TOP)
+    assert stores == ((stamp, boot.LONG_BYTES), (waiting, 1)), f"clockvec's stores moved: {stores}"
+    return tuple((at, width, int.from_bytes(done.machine.ram[at:at + width], "big")) for at, width in stores)
+
+
+def clock_packet_schedule():
+    """The handler's stores (`clockvec_stores`), scheduled at the wait's poll (`WAIT_POLL`), in its own order."""
+    waiting = CONSTANTS["BX_IKBD_CLOCK_WAITING"]
+    return tuple({"read": waiting, "nth": WAIT_POLL, "addr": at, "width": width, "value": value}
+                 for at, width, value in clockvec_stores())
+
+
+GETTIME_WAIT_WINDOW = "Gettime's wait"   # (`Call.window`): its frames under the send's settling `bsr`, past its stop rows'
+GETTIME_WAIT = ("Gettime, the capture's plain ST: the IKBD's clock asked, the wait released by the clock packet's handler "
+                "(R-BX-5: its two stores scheduled at the poll)")
+# Settime's year byte: its BCD with $80 ADDED (a ROM bug kept) — for 2079 (BCD $99) the add CARRIES: X set on the way out.
+CARRY_DOS_DATE = (99 << addrs.GEMDOS_DATE_YEAR_SHIFT) | (12 << addrs.GEMDOS_DATE_MONTH_SHIFT) | 14
+SETTIME_PLAIN_CARRY = "Settime(2079-12-14 13:45:30), the capture's plain ST: the year's BCD $99 plus $80 carries (X set)"
+CALLS.update({
+    GETTIME_WAIT: clock_call(GETTIME, gemdos_process.the_capture_s_plain_st(), PLAIN_ST_LABEL, schedule=clock_packet_schedule,
+                              window=GETTIME_WAIT_WINDOW),
+    SETTIME_PLAIN_CARRY: clock_call(SETTIME, gemdos_process.the_capture_s_plain_st(), PLAIN_ST_LABEL,
+                                    settime_pokes(CARRY_DOS_DATE), budget=IKBD_PACKET_INSNS),
+})
+
+
 def clock_stamp(digits, combine=int.__add__):
     """The DOS date (high) and time (low) the ROM's read makes of `digits` (buffer[0..12]): each field two digits, tens
     times ten plus units, shifted into place and COMBINED (`combine`: the ROM's add, or an or a reconstruction might)."""
@@ -475,15 +575,30 @@ CALL_LABEL = ("A BX CALL — A LABELLED STAGING (ruling R-BX1-6): a Tier 1 case'
               "pokes, the arguments over a return address at {returns:#x}, the entry's registers) entered at {entry:#x}")
 
 
+FRAME_LABEL = ("AN INTERRUPTED CALL — A LABELLED STAGING (ruling R-BX4b-1): the exception frame at {at:#x} (SR {sr:#06x}, "
+               "PC {returns:#x}) in place of the return address, entered at SR {entered:#06x}")
+
+
+def entry_stack(call):
+    """What `call` finds at `emu.STACK_TOP`: the return address its caller's `jsr` left — or, an interrupted call
+    (`frame`), the 68000's exception frame, the caller's SR over the PC its `rte` returns to."""
+    if call.frame is None:
+        return struct.pack(">I", RETURNS_TO)
+    return struct.pack(">HI", CALLER_SR, RETURNS_TO)
+
+
 def machine_of(name, calls=None):
     """`name`'s call as a `boot.BootMachine` standing at its entry: the megabyte `harness.make_image` stages for a Tier 1
-    case, the return address at `emu.STACK_TOP` (`emu.run`'s own frame), every register zero but the call's, SR the TRAP
-    caller's (`CALLER_SR`, R-BX1b-5)."""
+    case, the return address at `emu.STACK_TOP` (`emu.run`'s own frame) or an interrupted call's exception frame
+    (`entry_stack`), every register zero but the call's, SR the TRAP caller's (`CALLER_SR`, R-BX1b-5) or the interrupt's."""
     call = (CALLS if calls is None else calls)[name]
-    ram = make_image({**call.pokes, emu.STACK_TOP: struct.pack(">I", RETURNS_TO)})[:boot.RAM_BYTES]
-    registers = {**dict.fromkeys(boot.REGISTER_NAMES, 0), "pc": call.entry, "isp": emu.STACK_TOP, "sr": CALLER_SR,
+    ram = make_image({**call.pokes, emu.STACK_TOP: entry_stack(call)})[:boot.RAM_BYTES]
+    entered = CALLER_SR if call.frame is None else call.frame
+    registers = {**dict.fromkeys(boot.REGISTER_NAMES, 0), "pc": call.entry, "isp": emu.STACK_TOP, "sr": entered,
                  **call.registers}
     label = CALL_LABEL.format(returns=RETURNS_TO, entry=call.entry)
+    if call.frame is not None:
+        label += "; " + FRAME_LABEL.format(at=emu.STACK_TOP, sr=CALLER_SR, returns=RETURNS_TO, entered=entered)
     return boot.BootMachine(name, bytes(ram), registers, b"", f"{label}; {call.label}" if call.label else label)
 
 
@@ -511,10 +626,11 @@ def stop_of(call):
 def _profiled_run(name, laid, calls):
     """`boot.run` profiles a run that lays something; the ROM's shore is profiled here (its own cycles read off it)."""
     call = (CALLS if calls is None else calls)[name]
+    schedule = call.schedule() if callable(call.schedule) else call.schedule     # a DERIVED schedule (BX4b's wait)
     def go():
         return boot.run(machine_of(name, calls), {stop_of(call)}, budget=call.budget or CALL_INSNS, laid=laid,
                         psg_seed=call.psg_seed, hw_seed=call.hw_seed, io_seed=call.io_seed,
-                        faults=probe_faults() if call.faults else (), schedule=call.schedule)
+                        faults=probe_faults() if call.faults else (), schedule=schedule)
     if laid:
         return go()
     emu.prof_enable(True)
@@ -586,21 +702,29 @@ def ours(name, body=None, ported=None, calls=None):
 # Giaccess's, Bconout(AUX:)'s through the ring put ($fc2878) and the transmitter's ring get under prime's saved SR.
 # BX2's: Blitmode's under its probe's `bsr` — the bus error's fourteen-byte frame where there is no blitter; the Line-A vector
 # set's none (a `jmp` into the mode set, which pushes nothing). BX3's: Setscreen's v_clrwk under Vsync's frame; setres's its
-# `trap #14` frame and Setscreen's under it.
+# `trap #14` frame and Setscreen's under it. BX4b's: Gettime's wait, its OWN window (`Call.window`: the five BX4a Gettime
+# rows keep their 0x4), under the send's settling `bsr`; the clock packet's
+# handler under isr_acia's save, the packet machine's `movem` and its push of the packet, and clockvec's BCD `bsr`.
 CALL_FRAMES = {DEVICE_DRIVERS[DEVICE_RS232]: 0xc, DEVICE_DRIVERS[DEVICE_PRINTER]: 0x28, addrs.XCONOUT_RS232: 0xe,
                BLITMODE: 0x12, LINEA_SET_VECTORS: 0, addrs.XBIOS_SETSCREEN: 0x28, addrs.VDI_ROM_SETRES: 0x36,
-               GETTIME: 0x4, SETTIME: 0xc, RTC_GETTIME: 0x4, RTC_SETTIME: 0x4}
+               GETTIME: 0x4, SETTIME: 0xc, RTC_GETTIME: 0x4, RTC_SETTIME: 0x4, addrs.ISR_ACIA: 0x48,
+               GETTIME_WAIT_WINDOW: 0x8}
 # ...and a call that TRAPS (setres's `trap #14` to Setscreen) leaves the ROM dispatcher's register save below `savptr`, which
 # the trap machine stages at `gemdos.SAVPTR_AT` (`vdi_screen.trap_pokes`): exactly its 46 bytes, the gap between the two
 # windows held (review RBX3's M3: one window down to the save would hide ~1.5 KB of it).
 TRAP_SAVE_AREAS = {addrs.VDI_ROM_SETRES: (gemdos.FRAME_AT, gemdos.SAVPTR_AT)}
 
 
+def window_of(call):
+    """The key of `call`'s dead frames in `CALL_FRAMES`: its own `window` where it has one, else its driver."""
+    return call.driver if call.window is None else call.window
+
+
 def frames(call):
-    """The megabyte `differences` does not hold: the call's own dead frames, `CALL_FRAMES[driver]` under its entry SP, and a
-    trapping call's register save (`TRAP_SAVE_AREAS`)."""
+    """The megabyte `differences` does not hold: the call's own dead frames, `CALL_FRAMES[window_of(call)]` under its entry
+    SP, and a trapping call's register save (`TRAP_SAVE_AREAS`)."""
     save_area = TRAP_SAVE_AREAS.get(call.driver)
-    return ((emu.STACK_TOP - CALL_FRAMES[call.driver], emu.STACK_TOP), *((save_area,) if save_area else ()))
+    return ((emu.STACK_TOP - CALL_FRAMES[window_of(call)], emu.STACK_TOP), *((save_area,) if save_area else ()))
 
 
 def differences(name, rom, mine, calls=None):

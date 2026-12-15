@@ -2483,6 +2483,14 @@ STATUS, not asserted. The chip's geometry and the resync's cores live once, `sta
 (R-BX4a-5). B6 runs the probe on the capture's plain ST, declared through KIT-2's "store does not reach" column
 (`gemdos_process.the_capture_s_plain_st`, R-BX4a-1).
 
+**The 6301's clock** (BX4b, R-BX4b-1..8): clockvec `$fc1f08`, the IKBD's Gettime `$fc1f52` and Settime `$fc1f6c` (with the
+BCD put `$fc1fda` and read `$fc1fee`) ship in the same `rtc.S`, the ROM's bytes but each send's `jsr` abs.l, with the same
+C twin rule; the product holds eighteen ports. clockvec's rows enter the ROM's `isr_acia` over a staged exception frame —
+`Call.frame`, the SR the interrupt was taken at, the caller's SR and `RETURNS_TO` stacked in place of a return address —
+the 6301's packet a Phase-16 sequence on its data port. Gettime's wait is a labelled Phase-8 schedule whose stores are
+clockvec's own on the ROM's run (`bx.clockvec_stores`), its dead frames its own `CALL_FRAMES` window (`Call.window`).
+Tsetdate / Tsettime's accepting arms wait for their own trap-#14 slice (R-BX4b-7).
+
 The row kind (R-BX1-6): a BIOS / XBIOS call on BOTH shores as image runs (no host twin) — a Tier 1 case's machine entered
 at its ROM entry (Bconin, for BX1's AUX: / PRT: calls), the ROM's run to the return and ours with the product laid,
 compared under the floppy's rules (`boot_floppy.slice_differences`: the stop, every register, the megabyte and the

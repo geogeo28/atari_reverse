@@ -214,3 +214,139 @@ bx_rtc_settime:
 2:  moveq   #-1,%d0
     rts
     .size   bx_rtc_settime,.-bx_rtc_settime
+
+/* ---- BX4b: the plain ST's clock, the 6301's (ruling R-BX4b-5, the user 2026-12-14: the ROM's bytes, its C twin under
+ * BX_RTC_C_TWIN) — `[$fc1f08, $fc2004)` in the ROM's own order, so every call between them keeps its form: the clock
+ * packet's handler (KBDVECS' clockvec), the IKBD's Gettime and Settime, Settime's BCD put and the handler's BCD get. The
+ * four sends to the 6301 reach the ROM's ACIA routines OUT of a `bsr.w`'s reach from the span: each a `jsr` abs.l, +2 B
+ * (R-BX1b-1's widening); GAS re-measures the branches the widening moves. Every RAM operand the ROM's own, `d16(a5)` on
+ * A5 = 0 (the dispatcher's, isr_acia's own `lea 0,a5`) or abs.l where the ROM spells it so. */
+#define OP_AND_W_IMM_D0     0xc07c      /* `and.w #imm,d0` */
+#define BCD_TENS_SHIFT      4           /* the tens digit's place in a BCD byte */
+#define BCD_UNITS_MASK      0x0f
+#define BCD_TENS_MASK       0xf0
+#define BCD_RADIX           10
+#define SECOND_FIELD_MASK   GEMDOS_TIME_SECOND_MASK
+#define HOUR_FIELD_MASK     0x1f
+#define DAY_FIELD_MASK      GEMDOS_DATE_DAY_MASK
+#define MONTH_FIELD_MASK    GEMDOS_DATE_MONTH_MASK
+#define SETTIME_ARGUMENT_AT 4           /* the DOS date and time, one long at 4(sp) */
+
+/* $fc1f08 — clockvec: the $fc packet's six BCD bytes at $e47 (year, month, day, hour, minute, second) made the DOS stamp
+ * at $e50 — each field ADDED into the stamp's low byte (`add.b`) after the shift past it, the year less 80 (1980's two
+ * digits: one before 1980 wraps), the seconds halved — and the wait at $e92 released. */
+    .globl  bx_ikbd_clock_packet
+    .type   bx_ikbd_clock_packet,@function
+bx_ikbd_clock_packet:
+    lea     (0).l,%a5
+    lea     IKBD_CLOCK_PACKET(%a5),%a0
+    bsr.w   bx_ikbd_bcd_get
+    subi.b  #BX_IKBD_CLOCK_YEAR_BASE,%d0
+    move.b  %d0,%d2
+    asl.l   #BX_IKBD_PAST_MONTH,%d2
+    bsr.w   bx_ikbd_bcd_get
+    add.b   %d0,%d2
+    asl.l   #BX_IKBD_PAST_DAY,%d2
+    bsr.w   bx_ikbd_bcd_get
+    add.b   %d0,%d2
+    asl.l   #BX_IKBD_PAST_HOUR,%d2
+    bsr.w   bx_ikbd_bcd_get
+    add.b   %d0,%d2
+    asl.l   #BX_IKBD_PAST_MINUTE,%d2
+    bsr.w   bx_ikbd_bcd_get
+    add.b   %d0,%d2
+    asl.l   #BX_IKBD_PAST_SECOND,%d2
+    bsr.w   bx_ikbd_bcd_get
+    lsr.b   #1,%d0
+    add.b   %d0,%d2
+    move.l  %d2,BX_IKBD_CLOCK_STAMP(%a5)
+    move.b  #0,BX_IKBD_CLOCK_WAITING(%a5)
+    rts
+    .size   bx_ikbd_clock_packet,.-bx_ikbd_clock_packet
+
+/* $fc1f52 — the IKBD's Gettime: the wait set, the 6301 asked for its clock, the wait spun until the packet's handler
+ * releases it, the stamp it left in D0. */
+    .globl  bx_ikbd_gettime
+    .type   bx_ikbd_gettime,@function
+bx_ikbd_gettime:
+    move.b  #BX_IKBD_CLOCK_WAIT,BX_IKBD_CLOCK_WAITING(%a5)
+    move.b  #BX_IKBD_ASK_CLOCK,%d1
+    jsr     (BX_ROM_IKBD_SEND).l
+1:  tst.b   BX_IKBD_CLOCK_WAITING(%a5)
+    bne.s   1b
+    move.l  BX_IKBD_CLOCK_STAMP(%a5),%d0
+    rts
+    .size   bx_ikbd_gettime,.-bx_ikbd_gettime
+
+/* $fc1f6c — the IKBD's Settime(datetime): the argument kept at $e54, its six fields BCD from $e5d down to $e58 (the
+ * seconds doubled), $80 ADDED to the year's BCD (a ROM bug kept: a year past 2019 is no BCD), then the set command, the
+ * six bytes and the interrogate command sent. */
+    .globl  bx_ikbd_settime
+    .type   bx_ikbd_settime,@function
+bx_ikbd_settime:
+    move.l  SETTIME_ARGUMENT_AT(%sp),BX_IKBD_CLOCK_SET_ARG(%a5)
+    lea     (BX_IKBD_CLOCK_SET_END).l,%a0
+    move.l  BX_IKBD_CLOCK_SET_ARG(%a5),%d2
+    move.b  %d2,%d0
+    andi.b  #SECOND_FIELD_MASK,%d0
+    asl.b   #1,%d0
+    bsr.s   bx_ikbd_bcd_put
+    lsr.l   #BX_IKBD_PAST_SECOND,%d2
+    move.b  %d2,%d0
+    andi.b  #MINUTE_FIELD_MASK,%d0
+    bsr.s   bx_ikbd_bcd_put
+    lsr.l   #BX_IKBD_PAST_MINUTE,%d2
+    move.b  %d2,%d0
+    andi.b  #HOUR_FIELD_MASK,%d0
+    bsr.s   bx_ikbd_bcd_put
+    lsr.l   #BX_IKBD_PAST_HOUR,%d2
+    move.b  %d2,%d0
+    andi.b  #DAY_FIELD_MASK,%d0
+    bsr.s   bx_ikbd_bcd_put
+    lsr.l   #BX_IKBD_PAST_DAY,%d2
+    move.b  %d2,%d0
+    andi.b  #MONTH_FIELD_MASK,%d0
+    bsr.s   bx_ikbd_bcd_put
+    lsr.l   #BX_IKBD_PAST_MONTH,%d2
+    move.b  %d2,%d0
+    andi.b  #BX_IKBD_YEAR_FIELD_MASK,%d0
+    bsr.s   bx_ikbd_bcd_put
+    addi.b  #BX_IKBD_CLOCK_YEAR_FLAG,(%a0)
+    move.b  #BX_IKBD_SET_CLOCK,%d1
+    jsr     (BX_ROM_IKBD_SEND).l
+    moveq   #BX_IKBD_SET_PACKET_LAST,%d3
+    lea     (BX_IKBD_CLOCK_SET_PACKET).l,%a2
+    jsr     (BX_ROM_IKBD_SEND_MANY).l
+    move.b  #BX_IKBD_ASK_CLOCK,%d1
+    jsr     (BX_ROM_IKBD_SEND).l
+    rts
+    .size   bx_ikbd_settime,.-bx_ikbd_settime
+
+/* $fc1fda — Settime's BCD put: D0's byte as two BCD digits stored at -(a0) — the ROM's `divs.w #10` quotient the tens,
+ * its remainder the units. */
+    .type   bx_ikbd_bcd_put,@function
+bx_ikbd_bcd_put:
+    moveq   #0,%d1
+    move.b  %d0,%d1
+    divs.w  #BCD_RADIX,%d1
+    asl.w   #BCD_TENS_SHIFT,%d1
+    move.w  %d1,%d0
+    swap    %d1
+    add.w   %d1,%d0
+    move.b  %d0,-(%a0)
+    rts
+    .size   bx_ikbd_bcd_put,.-bx_ikbd_bcd_put
+
+/* $fc1fee — clockvec's BCD get: the byte at (a0)+ as a number in D0's word, the tens times ten (`mulu.w`, D1) plus the
+ * units. */
+    .type   bx_ikbd_bcd_get,@function
+bx_ikbd_bcd_get:
+    move.b  (%a0)+,%d0
+    move.b  %d0,%d1
+    .word   OP_AND_W_IMM_D0,BCD_UNITS_MASK      /* and.w #BCD_UNITS_MASK,d0 */
+    .word   OP_AND_W_IMM_D1,BCD_TENS_MASK       /* and.w #BCD_TENS_MASK,d1 */
+    asr.w   #BCD_TENS_SHIFT,%d1
+    mulu.w  #BCD_RADIX,%d1
+    add.w   %d1,%d0
+    rts
+    .size   bx_ikbd_bcd_get,.-bx_ikbd_bcd_get

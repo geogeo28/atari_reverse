@@ -657,10 +657,16 @@ cmt 0xfc26e6 channel -> (register, bit) via a SIGNED byte compare (cmpi.b #8 / b
 fn 0xfc2fd8 initmous_common_parameters
 cmt 0xfc2fd8 Initmous's common tail: xparam, yparam, 16-topmode (a BYTE subtract), $07, buttons.
 fn 0xfc3028 mouse_discard_handler
+fn 0xfc1f08 ikbd_clock_packet
+cmt 0xfc1f08 clockvec: the $fc time-of-day packet's six BCD bytes ($e47) made the DOS stamp at $e50 (each field ADDED after its shift, the year less 80 a byte that wraps before 1980, the seconds halved), $e92 released. Reached from ikbdsys's jsr (a2) under isr_acia $fc29ce. Boot BX4b: ships as recreate/src/bios/bx/rtc.S (the ROM's bytes), a 6-byte jmp laid here; C twin in bx.c under -DBX_RTC_C_TWIN.
 fn 0xfc1f52 ikbd_gettime
-cmt 0xfc1f52 The IKBD clock read: sets $e92 = $ff, sends command $1c, spins until the ACIA handler clears it, returns the packed time at $e50. Needs the scheduled-write model to run.
+cmt 0xfc1f52 The IKBD clock read: $e92 := $ff, command $1c, spins until clockvec ($fc1f08) clears it, returns the stamp at $e50. Boot BX4b: rtc.S, a 6-byte jmp laid here; C twin.
 fn 0xfc1f6c ikbd_settime
-cmt 0xfc1f6c The IKBD clock write: unpacks the GEMDOS datetime into six BCD bytes at $e5e and sends $1b plus six bytes. Runs clean under the model -- ready to reconstruct.
+cmt 0xfc1f6c The IKBD clock write: the DOS datetime kept at $e54, six BCD bytes down to $e58 (seconds doubled; $80 ADDED to the year's BCD, a ROM bug kept), then $1b, the six, $1c sent. Boot BX4b: rtc.S, a 6-byte jmp laid here; C twin.
+fn 0xfc1fda ikbd_bcd_put
+cmt 0xfc1fda Settime's BCD put: D0's byte as BCD at -(a0), divs.w #10. Boot BX4b: in rtc.S (Settime's text, no jump).
+fn 0xfc1fee ikbd_bcd_get
+cmt 0xfc1fee clockvec's BCD get: (a0)+ as a number in D0.w, mulu.w #10. Boot BX4b: in rtc.S (its two and.w #imm as .word).
 fn 0xfc4c0c rtc_probe
 fn 0xfc4c44 rtc_gettime
 fn 0xfc4d02 rtc_settime

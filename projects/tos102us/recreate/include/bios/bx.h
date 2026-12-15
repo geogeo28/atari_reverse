@@ -82,10 +82,46 @@
 #define BX_ROM_SETTIME             0xfc0ea4   /* XBIOS $16: A3 the RTC set, A4 the IKBD's; the dispatch falls in below */
 #define BX_ROM_CLOCK_DISPATCH      0xfc0eb0   /* ...the dispatch: `bsr.w` the probe, then `jmp (a3)` (A4 in A3 if none) */
 #define BX_ROM_SETTIME_END         0xfc0eba   /* ...past its `jmp (a3)`: the OS header's copy to RAM */
-#define BX_ROM_IKBD_GETTIME        0xfc1f52   /* the IKBD's clock asked for, waited on (unported: BX4b) */
-#define BX_ROM_IKBD_SETTIME        0xfc1f6c   /* the IKBD's clock set by packet (unported: BX4b) */
+#define BX_ROM_IKBD_GETTIME        0xfc1f52   /* the IKBD's clock asked for, waited on (BX4b) */
+#define BX_ROM_IKBD_SETTIME        0xfc1f6c   /* the IKBD's clock set by packet (BX4b) */
 #define BX_ROM_RTC_SETTIME         0xfc4d02   /* the chip set from the DOS date and time at 4(sp) */
 #define BX_SHIFT_IMMEDIATE_MAX     8          /* `asl.w #8`: the most an immediate shift moves, so wider ones take two */
 #define BX_CCR_CARRY               0x01       /* `ori.b #1,ccr`: the probe's "no chip" */
+
+/* ---- BX4b: the plain ST's clock, the 6301's — the clock packet's handler (`boot/hwinit.h`'s ROM_IKBD_CLOCK_PACKET, the
+ * clockvec B3 stores), the IKBD's Gettime (BX_ROM_IKBD_GETTIME) and Settime (BX_ROM_IKBD_SETTIME) ---------------------- */
+#define BX_ROM_IKBD_BCD_PUT        0xfc1fda   /* D0 a field: its two BCD digits stored at -(a0) (Settime's alone) */
+#define BX_ROM_IKBD_BCD_GET        0xfc1fee   /* (a0)+ a packet byte: its two BCD digits a number in D0 (clockvec's) */
+#define BX_ROM_IKBD_SETTIME_END    0xfc2004   /* ...past the BCD read: the next routine's text */
+#define BX_ROM_IKBD_SEND           0xfc21f2   /* D1's byte to the 6301, TDRE waited for and the settling loop run */
+#define BX_ROM_IKBD_SEND_MANY      0xfc221c   /* D3 + 1 bytes from (a2)+ through the one-byte send (Ikbdws' loop) */
+#define BX_IKBD_CLOCK_STAMP        0xe50      /* long: the DOS date (high) and time (low) the last clock packet made */
+#define BX_IKBD_CLOCK_SET_ARG      0xe54      /* long: Settime's argument, kept */
+#define BX_IKBD_CLOCK_SET_PACKET   0xe58      /* 6 bytes: the set packet's BCD, the year first */
+#define BX_IKBD_CLOCK_SET_END      0xe5e      /* ...one past them, where the BCD put walks down from */
+#define BX_IKBD_CLOCK_WAITING      0xe92      /* byte: $ff while Gettime waits for the packet, cleared by its handler */
+#define BX_IKBD_CLOCK_WAIT         (-1)       /* `move.b #-1,$e92(a5)`: the wait Gettime sets */
+#define BX_IKBD_SET_CLOCK          0x1b       /* the 6301's "set time-of-day clock", six BCD bytes after it */
+#define BX_IKBD_ASK_CLOCK          0x1c       /* ...and its "interrogate time-of-day clock": a $fc packet answers */
+#define BX_IKBD_CLOCK_YEAR_BASE    80         /* `subi.b #80`: the packet's year less 1980's two digits */
+#define BX_IKBD_CLOCK_YEAR_FLAG    0x80       /* `addi.b #$80`: added to the set packet's BCD year (a ROM bug kept) */
+/* The stamp's fields packed from the year down, each shift the width of the field it moves past (addrs.h's DOS layout): the
+ * month's, the day's, then the date's word past the hour's (16 less the hour's place), the minute's, the halved second's.
+ * Plain integers, so the harness reads every one (`layouts.parse_constants` takes no expression); each held to the layout
+ * it is the width of by the `_Static_assert`s under the guard. */
+#define BX_IKBD_PAST_MONTH         4
+#define BX_IKBD_PAST_DAY           GEMDOS_DATE_MONTH_SHIFT
+#define BX_IKBD_PAST_HOUR          5
+#define BX_IKBD_PAST_MINUTE        6
+#define BX_IKBD_PAST_SECOND        GEMDOS_TIME_MINUTE_SHIFT
+#define BX_IKBD_YEAR_FIELD_MASK    0x7f       /* the DOS date's seven year bits: `andi.b` on Settime's year */
+#define BX_IKBD_SET_PACKET_LAST    5          /* `moveq #5,d3`: the send loop's count, six bytes */
+
+#ifndef __ASSEMBLER__
+_Static_assert(BX_IKBD_PAST_MONTH == GEMDOS_DATE_YEAR_SHIFT - GEMDOS_DATE_MONTH_SHIFT, "the month's width");
+_Static_assert(BX_IKBD_PAST_HOUR == 16 - GEMDOS_TIME_HOUR_SHIFT, "the hour's width, past the date's word");
+_Static_assert(BX_IKBD_PAST_MINUTE == GEMDOS_TIME_HOUR_SHIFT - GEMDOS_TIME_MINUTE_SHIFT, "the minute's width");
+_Static_assert(BX_IKBD_YEAR_FIELD_MASK == (1u << (16 - GEMDOS_DATE_YEAR_SHIFT)) - 1, "the year's seven bits");
+#endif
 
 #endif /* TOS102US_BIOS_BX_H */

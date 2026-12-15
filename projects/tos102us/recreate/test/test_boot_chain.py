@@ -78,7 +78,8 @@ EVERY_JMP_INTO_THE_ROM = {"head": {}, "blob": {0xfc03b6: 1, 0xfc03e0: 1}, "displ
                           "bx jump 0xfca914": {0xfcdd4a: 1}, "bx jump 0xfca9b8": {0xfcdd24: 1},
                           "bx jump 0xfc0e96": {0xfcddd0: 1}, "bx jump 0xfc0ea4": {0xfcddde: 1},
                           "bx jump 0xfc4c0c": {0xfcddf4: 1}, "bx jump 0xfc4c44": {0xfcde2c: 1},
-                          "bx jump 0xfc4d02": {0xfcdeea: 1}}
+                          "bx jump 0xfc4d02": {0xfcdeea: 1}, "bx jump 0xfc1f08": {0xfcdfc6: 1},
+                          "bx jump 0xfc1f52": {0xfce010: 1}, "bx jump 0xfc1f6c": {0xfce02c: 1}}
 NOT_A_SLICE_START = 0xfc0454            # inside B6's own span: an exit there is no slice's start
 APPENDED_EXIT = 0xfc0460
 
