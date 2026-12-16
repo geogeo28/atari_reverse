@@ -364,6 +364,14 @@ fn 0xfc3088 Setprt
 fn 0xfc309a Kbrate
 fn 0xfc30bc Kbdvbase
 fn 0xfc31fa Prtblk   # ctx
+fn 0xfc41a4 prtblk_put_char
+fn 0xfc41f0 prtblk_put_string
+fn 0xfc421e prtblk_lst_stat
+fn 0xfc4230 prtblk_lst_out
+fn 0xfc424c prtblk_aux_stat
+fn 0xfc425e prtblk_aux_out
+cmt 0xfc421e Dead ROM text: no caller in the ROM (R-PB-5). prv_lsto's wrapper.
+cmt 0xfc424c Dead ROM text: no caller in the ROM (R-PB-5). prv_auxo's wrapper.
 fn 0xfc427a vdi_escape
 fn 0xfc4698 Cursconf
 fn 0xfc5216 Fdup

@@ -46,6 +46,7 @@ import gemdos
 import gemdos_process
 import iorec
 import layouts
+import staging
 import transcription
 import vdi
 import vdi_screen
@@ -86,6 +87,11 @@ IKBD_GETTIME, IKBD_SETTIME = CONSTANTS["BX_ROM_IKBD_GETTIME"], CONSTANTS["BX_ROM
 # Settime WITH its two BCD helpers (`$fc1fda`, `$fc1fee`: no caller but the handler and Settime, so no jump of their own) to
 # the next routine's entry.
 IKBD_CLOCK_PACKET = boot_hwinit.CONSTANTS["ROM_IKBD_CLOCK_PACKET"]
+# PB1's four, Prtblk's output helpers, each ROM text to the next routine's entry: put_char to put_string, that to lst_stat,
+# lst_out to aux_stat, aux_out to the next routine's. The two status wrappers between (`$fc421e`, `$fc424c`) have no caller:
+# dead ROM text, unported (R-PB-5).
+PRTBLK_PUT_CHAR, PRTBLK_PUT_STRING = CONSTANTS["BX_ROM_PRTBLK_PUT_CHAR"], CONSTANTS["BX_ROM_PRTBLK_PUT_STRING"]
+PRTBLK_LST_OUT, PRTBLK_AUX_OUT = CONSTANTS["BX_ROM_PRTBLK_LST_OUT"], CONSTANTS["BX_ROM_PRTBLK_AUX_OUT"]
 PORTED = {                              # {ROM entry: Ported}
     XCONIN_PRT: Ported("bx_xconin_prt", (XCONIN_PRT, addrs.XCOSTAT_PRT)),
     XCONIN_RS232: Ported("bx_xconin_rs232", (XCONIN_RS232, addrs.XCOSTAT_RS232)),
@@ -105,6 +111,10 @@ PORTED = {                              # {ROM entry: Ported}
     IKBD_CLOCK_PACKET: Ported("bx_ikbd_clock_packet", (IKBD_CLOCK_PACKET, IKBD_GETTIME)),
     IKBD_GETTIME: Ported("bx_ikbd_gettime", (IKBD_GETTIME, IKBD_SETTIME)),
     IKBD_SETTIME: Ported("bx_ikbd_settime", (IKBD_SETTIME, CONSTANTS["BX_ROM_IKBD_SETTIME_END"])),
+    PRTBLK_PUT_CHAR: Ported("bx_prtblk_put_char", (PRTBLK_PUT_CHAR, PRTBLK_PUT_STRING)),
+    PRTBLK_PUT_STRING: Ported("bx_prtblk_put_string", (PRTBLK_PUT_STRING, CONSTANTS["BX_ROM_PRTBLK_LST_STAT"])),
+    PRTBLK_LST_OUT: Ported("bx_prtblk_lst_out", (PRTBLK_LST_OUT, CONSTANTS["BX_ROM_PRTBLK_AUX_STAT"])),
+    PRTBLK_AUX_OUT: Ported("bx_prtblk_aux_out", (PRTBLK_AUX_OUT, CONSTANTS["BX_ROM_PRTBLK_HELPERS_END"])),
 }
 
 
@@ -559,6 +569,125 @@ CALLS.update({
 })
 
 
+# ---- PB1: Prtblk's output helpers, reached by the ROM's Prtblk (R-BX-9, R-PB-1..6; R-BX-7(a): small blocks, real drivers) ---
+# Each row enters THE ROM'S PRTBLK (`$fc31fa`, ported at PB2) with D0 the entry and A5 0, as the XBIOS dispatcher's `jsr`
+# leaves them (its A0, the entry too, and A1, savptr, are not staged: no ported path reads either first). The block's long
+# at 4(sp), the block (`PRTBLK_BLOCK_FORMAT`: Prtblk copies its 30 bytes to `$2a50`) and the bytes it prints staged in the
+# snapshot's empty TPA, `_dumpflg` 1 (the dump in progress: Scrdmp's default sets it so, and text mode prints while it
+# holds) — in a band of their own above the stack (`staging.HIGH_BANDS`: the free TPA under it is Tier 3's blob's room on
+# our shore, so a row reading it there would measure the blob's layout, `test_room_poison.py`). Its `bsr`s land on our
+# jumps at put_char / put_string; ours reach the snapshot's drivers through prv_lst /
+# prv_aux — PRT: idle (GPIP's BUSY bit clear, the strobe's PSG seeded, `PRINTER_PSG_SEED`), AUX: an empty transmitter.
+PRTBLK = CONSTANTS["BX_ROM_PRTBLK"]
+PRTBLK_BLOCK_FORMAT = ">IHHHHHHHIHHI"   # source, offset, width, height, left, right, srcres, dstres, palette, type, port, masks
+PRTBLK_BAND_BYTES = 0x200
+PRTBLK_BAND_AT = staging.HIGH_BANDS.claim(0xe7000, PRTBLK_BAND_BYTES, "test/bx.py: Prtblk's block, its pens and its source")
+PRTBLK_BLOCK_AT = PRTBLK_BAND_AT                # the 30-byte block
+PRTBLK_PALETTE_AT = PRTBLK_BAND_AT + 0x40       # the graphics block's sixteen pens (32 bytes)
+PRTBLK_SOURCE_AT = PRTBLK_BAND_AT + 0x100       # the text's bytes, or the block's screen (16 bytes at most)
+PRTBLK_PRINTING = 1                     # `_dumpflg` while a dump runs: text mode's `cmpi.w #1` before each byte
+PORT_PRINTER, PORT_AUX = 0, 1           # the block's port word: 0 the printer (`$2a4e` := 1), 1 AUX:
+TEXT_FIRST = ord("A")                   # the text's bytes: "ABC..."
+RES_HIGH, DST_FINAL, TYPE_ATARI_MONO = 2, 0, 0
+GRAPHICS_WIDTH, GRAPHICS_HEIGHT = 16, 8   # one high-resolution word a row: 24,970 instructions, 700 PSG events (R-PB-3)
+GRAPHICS_SCREEN_BYTE, GRAPHICS_SCREEN_EVERY_THIRD = 0xa5, 0x3c   # dots set on every pass of the band's columns
+GRAPHICS_PALETTE = struct.pack(">16H", 0x777, *[0] * 15)          # pen 0 white: the high-res background bit clear
+PRINTER_SEEDS = dict(psg_seed=PRINTER_PSG_SEED, hw_seed={addrs.MFP_GPIP: GPIP_BUSY ^ 1})
+PRINTER_BUSY_SEEDS = dict(psg_seed=PRINTER_PSG_SEED, hw_seed={addrs.MFP_GPIP: GPIP_BUSY})
+
+
+def prtblk_call(block, source, seeds, port, label, pokes=(), **declared):
+    """The ROM's Prtblk entered over `block` (its fields, `PRTBLK_BLOCK_FORMAT`) printing `source`, `seeds` the port's
+    chips, `port` the helper the row exercises; D0 / A5 the dispatcher's (clock_call's precedent)."""
+    staged = {PRTBLK_BLOCK_AT: struct.pack(PRTBLK_BLOCK_FORMAT, *block), PRTBLK_SOURCE_AT: source,
+              addrs.SYSVAR_DUMPFLG: struct.pack(">h", PRTBLK_PRINTING), **case.args(">I", PRTBLK_BLOCK_AT), **dict(pokes)}
+    return Call(PRTBLK, {"d0": PRTBLK, "a5": 0}, staged, PRTBLK, port=port, label=label, **seeds, **declared)
+
+
+def text_block(count, port):
+    """Text mode (height 0): `count` bytes from the source to `port`."""
+    return (PRTBLK_SOURCE_AT, 0, count, 0, 0, 0, 0, 0, 0, 0, port, 0)
+
+
+def text_call(count, port, label, first=TEXT_FIRST, tsr=None, **declared):
+    """Prtblk in text mode, `count` bytes from `first` ("ABC..." by default) to `port` — the printer's chips, or AUX:'s
+    TSR (`tsr`: by default empty, read three times a byte)."""
+    seeds = PRINTER_SEEDS if port == PORT_PRINTER else dict(
+        io_seed={addrs.MFP_TSR: tsr or [TSR_EMPTY] * (TSR_OUT_READS * count)})
+    return prtblk_call(text_block(count, port), bytes(range(first, first + count)), seeds, PRTBLK_PUT_CHAR, label,
+                       **declared)
+
+
+def graphics_call(seeds=None, label=None, **declared):
+    """Prtblk on a 16x8 high-resolution block to the printer (Atari, monochrome, final): its escapes through put_string —
+    `seeds` the printer's chips and `label` its machine's (by default idle)."""
+    screen = bytes(GRAPHICS_SCREEN_EVERY_THIRD if at % 3 == 0 else GRAPHICS_SCREEN_BYTE
+                   for at in range(GRAPHICS_WIDTH // 8 * GRAPHICS_HEIGHT))
+    block = (PRTBLK_SOURCE_AT, 0, GRAPHICS_WIDTH, GRAPHICS_HEIGHT, 0, 0, RES_HIGH, DST_FINAL, PRTBLK_PALETTE_AT,
+             TYPE_ATARI_MONO, PORT_PRINTER, 0)
+    return prtblk_call(block, screen, seeds or PRINTER_SEEDS, PRTBLK_PUT_STRING, label or PRINTER_LABEL,
+                       {PRTBLK_PALETTE_AT: GRAPHICS_PALETTE}, budget=IKBD_PACKET_INSNS, window=PRTBLK_GRAPHICS_WINDOW,
+                       **declared)
+
+
+# ALT-HELP AGAIN (R-BX-8): the keyboard's `addq.w #1,_dumpflg` on the 1 the dump runs under, a LABELLED Phase-8 SCHEDULED
+# WRITE at text mode's test before the third byte — two printed, the dump abandoned (`_dumpflg` -1, D0 0).
+ALT_HELP_AGAIN = PRTBLK_PRINTING + 1
+ALT_HELP_AT_TEST = 3
+# THE PRINTER BUSY (R-PB-4): prv_lst ($fc2090) waits on GPIP's BUSY bit for 6,000 ticks of `_hz_200` (its `cmpi.l`) past
+# the tick it read on entry. A LABELLED Phase-8 SCHEDULED WRITE on `_hz_200` stands for the 30 s: the snapshot's tick plus
+# the timeout, stored before the wait's first `move.l _hz_200,d3` — the driver answers 0, put_char -1, Prtblk -1.
+PRINTER_TIMEOUT_TICKS = 6000
+SNAPSHOT_HZ_200 = struct.unpack_from(">I", BASE_IMAGE, addrs.SYSVAR_HZ_200)[0]
+HZ_200_READS_TO_THE_WAIT = 3            # the retry window's `move.l` ($fc209a), the wait's start ($fc20aa), its first poll
+
+
+def alt_help_schedule():
+    return ({"read": addrs.SYSVAR_DUMPFLG, "nth": ALT_HELP_AT_TEST, "addr": addrs.SYSVAR_DUMPFLG, "width": 2,
+             "value": ALT_HELP_AGAIN},)
+
+
+def printer_timeout_schedule():
+    return ({"read": addrs.SYSVAR_HZ_200, "nth": HZ_200_READS_TO_THE_WAIT, "addr": addrs.SYSVAR_HZ_200,
+             "width": boot.LONG_BYTES, "value": SNAPSHOT_HZ_200 + PRINTER_TIMEOUT_TICKS},)
+
+
+# D0's HIGH WORD (review RPB1's B1): the ROM's path to AUX: moves only words and bytes into D0, so where the driver leaves
+# D0 alone — the transmitter BUSY (prime's `tst.b TSR / bpl`: one TSR read a byte, AUX_XON_BUSY's io_seed shape) — the
+# caller's high word comes back out of Prtblk: the dispatcher's D0 (`$00fc31fa`, every row's entry), under a byte >= $80
+# (its sign extension a candidate for the high word too).
+HIGH_BYTE = 0xc1
+AUX_BUSY_LABEL = "the snapshot's RS232 driver, the transmitter BUSY (TSR read once a byte)"
+PRINTER_LABEL = "the snapshot's printer driver, idle (GPIP's BUSY clear)"
+PRINTER_BUSY_LABEL = "the snapshot's printer driver, the printer BUSY"
+AUX_LABEL = "the snapshot's RS232 driver, an empty transmitter (TSR read three times a byte)"
+PRTBLK_GRAPHICS_WINDOW = "Prtblk's graphics"   # (`Call.window`): its band loop's frames, under the text rows'
+PRT_TEXT_ONE = "Prtblk, text mode: one byte to PRT: — the ROM's Prtblk through our put_char and lst_out"
+PRT_TEXT_EIGHT = "Prtblk, text mode: eight bytes to PRT:"
+AUX_TEXT_ONE = "Prtblk, text mode: one byte to AUX: — through our put_char and aux_out"
+AUX_TEXT_EIGHT = "Prtblk, text mode: eight bytes to AUX:"
+PRT_GRAPHICS = "Prtblk, a 16x8 high-resolution block to PRT: (Atari, final) — the escapes through our put_string"
+PRT_ALT_HELP = ("Prtblk, text mode, eight bytes to PRT: with Alt-Help pressed again after the second (R-BX-8: `_dumpflg` "
+                "written at its third test) — the dump abandoned")
+PRT_TIMED_OUT = ("Prtblk, text mode, one byte to PRT: with the printer BUSY — the driver's timeout on `_hz_200` (R-PB-4: "
+                 "scheduled at its wait), put_char -1, Prtblk -1")
+AUX_TEXT_BUSY = ("Prtblk, text mode: $c1 to AUX: with the transmitter busy — the byte left in the ring, D0's high word the "
+                 "dispatcher's carried through (review RPB1's B1)")
+PRT_GRAPHICS_TIMED_OUT = ("Prtblk, the 16x8 block to PRT: with the printer BUSY — the first escape's first byte times out "
+                          "(R-PB-4), put_string -1, Prtblk -1")
+CALLS.update({
+    PRT_TEXT_ONE: text_call(1, PORT_PRINTER, PRINTER_LABEL),
+    PRT_TEXT_EIGHT: text_call(8, PORT_PRINTER, PRINTER_LABEL),
+    AUX_TEXT_ONE: text_call(1, PORT_AUX, AUX_LABEL),
+    AUX_TEXT_EIGHT: text_call(8, PORT_AUX, AUX_LABEL),
+    PRT_GRAPHICS: graphics_call(),
+    PRT_ALT_HELP: text_call(8, PORT_PRINTER, PRINTER_LABEL, schedule=alt_help_schedule()),
+    PRT_TIMED_OUT: prtblk_call(text_block(1, PORT_PRINTER), bytes([TEXT_FIRST]), PRINTER_BUSY_SEEDS, PRTBLK_PUT_CHAR,
+                               PRINTER_BUSY_LABEL, schedule=printer_timeout_schedule()),
+    AUX_TEXT_BUSY: text_call(1, PORT_AUX, AUX_BUSY_LABEL, first=HIGH_BYTE, tsr=[TSR_SENDING]),
+    PRT_GRAPHICS_TIMED_OUT: graphics_call(PRINTER_BUSY_SEEDS, PRINTER_BUSY_LABEL, schedule=printer_timeout_schedule()),
+})
+
 def clock_stamp(digits, combine=int.__add__):
     """The DOS date (high) and time (low) the ROM's read makes of `digits` (buffer[0..12]): each field two digits, tens
     times ten plus units, shifted into place and COMBINED (`combine`: the ROM's add, or an or a reconstruction might)."""
@@ -704,11 +833,13 @@ def ours(name, body=None, ported=None, calls=None):
 # set's none (a `jmp` into the mode set, which pushes nothing). BX3's: Setscreen's v_clrwk under Vsync's frame; setres's its
 # `trap #14` frame and Setscreen's under it. BX4b's: Gettime's wait, its OWN window (`Call.window`: the five BX4a Gettime
 # rows keep their 0x4), under the send's settling `bsr`; the clock packet's
-# handler under isr_acia's save, the packet machine's `movem` and its push of the packet, and clockvec's BCD `bsr`.
+# handler under isr_acia's save, the packet machine's `movem` and its push of the packet, and clockvec's BCD `bsr`. PB1's:
+# the ROM's Prtblk's text mode under put_char's frame, the output's save and the driver's (PRT:'s through Giaccess); its
+# graphics, its OWN window (`Call.window`), its band loop's deeper frame over put_string's and put_char's.
 CALL_FRAMES = {DEVICE_DRIVERS[DEVICE_RS232]: 0xc, DEVICE_DRIVERS[DEVICE_PRINTER]: 0x28, addrs.XCONOUT_RS232: 0xe,
                BLITMODE: 0x12, LINEA_SET_VECTORS: 0, addrs.XBIOS_SETSCREEN: 0x28, addrs.VDI_ROM_SETRES: 0x36,
                GETTIME: 0x4, SETTIME: 0xc, RTC_GETTIME: 0x4, RTC_SETTIME: 0x4, addrs.ISR_ACIA: 0x48,
-               GETTIME_WAIT_WINDOW: 0x8}
+               GETTIME_WAIT_WINDOW: 0x8, PRTBLK: 0x7e, PRTBLK_GRAPHICS_WINDOW: 0x8a}
 # ...and a call that TRAPS (setres's `trap #14` to Setscreen) leaves the ROM dispatcher's register save below `savptr`, which
 # the trap machine stages at `gemdos.SAVPTR_AT` (`vdi_screen.trap_pokes`): exactly its 46 bytes, the gap between the two
 # windows held (review RBX3's M3: one window down to the save would hide ~1.5 KB of it).

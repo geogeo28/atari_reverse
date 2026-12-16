@@ -124,4 +124,17 @@ _Static_assert(BX_IKBD_PAST_MINUTE == GEMDOS_TIME_HOUR_SHIFT - GEMDOS_TIME_MINUT
 _Static_assert(BX_IKBD_YEAR_FIELD_MASK == (1u << (16 - GEMDOS_DATE_YEAR_SHIFT)) - 1, "the year's seven bits");
 #endif
 
+/* ---- PB1: Prtblk's output helpers (XBIOS $24's own; R-BX-9, R-PB-1..6) — each a 6-byte `jmp` at its entry (R-P4-2) ------ */
+#define BX_ROM_PRTBLK              0xfc31fa   /* XBIOS Prtblk: the ROM's (PB2), the rows' entry — its `bsr`s land on ours */
+#define BX_ROM_PRTBLK_PUT_CHAR     0xfc41a4   /* the byte of its word argument to the printer or AUX: by `$2a4e`; D0 0 or -1 */
+#define BX_ROM_PRTBLK_PUT_STRING   0xfc41f0   /* the bytes its long argument names up to a `$ff`, each through put_char */
+#define BX_ROM_PRTBLK_LST_STAT     0xfc421e   /* prv_lsto's wrapper: NO CALLER in the ROM — dead text, kept (R-PB-5) */
+#define BX_ROM_PRTBLK_LST_OUT      0xfc4230   /* its word argument through prv_lst, D3-D7 / A3-A6 saved, A5 0 */
+#define BX_ROM_PRTBLK_AUX_STAT     0xfc424c   /* prv_auxo's wrapper: dead, kept (R-PB-5) */
+#define BX_ROM_PRTBLK_AUX_OUT      0xfc425e   /* ...through prv_aux */
+#define BX_ROM_PRTBLK_HELPERS_END  0xfc427a   /* past aux_out: the next routine's text */
+#define BX_PRTBLK_TO_PRINTER       0x2a4e     /* byte: Prtblk's port, 1 the printer (port 0), 0 AUX: */
+#define BX_PRTBLK_STRING_END       (-1)       /* `cmpi.b #-1,(a0)`: put_string's terminator */
+#define BX_PRTBLK_FAILED           (-1)       /* `moveq #-1,d0`: put_char / put_string's failure */
+
 #endif /* TOS102US_BIOS_BX_H */

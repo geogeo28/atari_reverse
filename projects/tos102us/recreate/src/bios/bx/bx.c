@@ -30,6 +30,7 @@
 #include "bios/bx.h"
 #include "bios/rtc.h"
 #include "boot/display.h"
+#include "boot/head.h"
 #include "boot/late.h"
 #include "vdi/font.h"
 #include "vdi/linea.h"
@@ -46,6 +47,12 @@
 #define IN_ITS_REGISTER(variable) __asm__ ("" : "+r"(variable))
 /* One exit (`upper.c`'s ONE_EXIT): left to reorder its blocks GCC copies the exit idiom into each arm. */
 #define ONE_EXIT __attribute__((optimize("no-reorder-blocks")))
+/* Sized for the bar (R-PB1-1, the user 2026-12-15): put_string's -O2 code is 58 B against its 46 B ROM text; at -Os, 50. */
+#define SIZE_TIGHT __attribute__((optimize("Os")))
+/* A value handed in by a register (an empty asm that sets it): the caller's D0 into the probe, or into put_char and
+ * put_string (whose ROM keeps the caller's D0 high word: B1 of review RPB1). No instruction. */
+#define HANDED_IN(variable, constraint) __asm__ volatile ("" : constraint(variable))
+#define WORD_MASK 0xffffu
 
 register volatile uint8_t *mfp __asm__("a2");    /* prime's `lea $fffffa01,a2`: left to the caller, as the ROM's */
 
@@ -281,6 +288,120 @@ ONE_EXIT void bx_console_reinit(void)
     __builtin_unreachable();
 }
 
+/* ---- PB1: Prtblk's output helpers — put_char, put_string and the two outputs (the ROM's Alcyon C) -------------------------
+ * Alcyon's convention at each entry: the argument on the stack above the return, the answer in D0. Alcyon passes a WORD
+ * argument as the top word of the stack slot (put_char's at 4(sp), its byte at 5(sp)); GCC passes a LONG there — so
+ * put_char takes the long and its character is the long's HIGH word. EVERY OP ON THE ROM'S PATH IS A WORD OR BYTE OP
+ * (`move.b` / `ext.w`, the outputs' `move.w 6(sp),d0`, `clr.w`): D0's HIGH WORD IS THE CALLER'S wherever the driver leaves
+ * D0 alone (AUX:'s busy transmitter, its flow tail's early return) — so put_char and put_string take D0 in and carry its
+ * high word through. */
+
+/* A word parked on the stack for the BIOS routine (Alcyon's word argument, `move.w`: it sets the flags). */
+#define PUSH_WORD(value) __asm__ volatile ("move.w %0,-(%%sp)" : : "d"(value) : "cc", "memory")
+#define ALCYON_WORD_SHIFT 16    /* Alcyon's word argument: the top word of the long slot GCC passes */
+/* Each helper IS a ROM entry the ROM's Prtblk calls (through its jump): inlined into its caller, it would be a copy. */
+#define AN_ENTRY __attribute__((noinline))
+/* D0 with its low word replaced, its high word kept: the ROM's word-sized moves into D0. */
+#define WITH_LOW_WORD(d0, word) (((d0) & ~(uint32_t)WORD_MASK) | (uint16_t)(word))
+
+/* The character routine behind prv_lst / prv_aux: the BIOS's, which may change D3-D7 / A3-A6 (Prtblk keeps them) and wants
+ * A5 0 — so it is called with them saved and A5 cleared, the character stacked twice (its device word and its character
+ * word, both the character: the ROM's own pair of pushes), A0 the vector it is reached through, D0 as the ROM's
+ * `move.w 6(sp),d0` leaves it. THE BIOS ROUTINE'S REGISTER AND STACK CONTRACT, the one call idiom: none of it is
+ * expressible in C under BX_CFLAGS' fixed registers. */
+static inline __attribute__((always_inline)) uint32_t output_through(uint32_t vector, uint32_t d0_in)
+{
+    register uint32_t routine __asm__("a0") = RAM_LONG(vector);
+    register uint32_t answer __asm__("d0") = d0_in;   /* the routine's argument register and its answer: the contract */
+
+    __asm__ volatile ("movem.l %%d3-%%d7/%%a3-%%a6,-(%%sp)" : : : "memory");
+    PUSH_WORD(answer);
+    PUSH_WORD(answer);
+    __asm__ volatile ("suba.l %%a5,%%a5" : : : "memory");   /* the routine's low-RAM base (A5 fixed: the C holds nothing) */
+    __asm__ volatile ("jsr (%1)" : "+d"(answer), "+a"(routine) : : "cc", "memory");
+    __asm__ volatile ("addq.w #4,%%sp" : : : "memory");     /* the ROM's `addq.w`: an address register, no flags */
+    __asm__ volatile ("movem.l (%%sp)+,%%d3-%%d7/%%a3-%%a6" : : : "memory");
+    return answer;
+}
+
+/* $fc4230 / $fc425e — lst_out / aux_out: out through the vector with D0 as their one caller, our put_char, hands it in
+ * the long at 4(sp) — its high word put_char's D0's, its low word the character (Alcyon's 6(sp): the ROM's
+ * `move.w 6(sp),d0` over the caller's D0); the routine's answer. */
+AN_ENTRY uint32_t bx_prtblk_lst_out(uint32_t d0_with_character)
+{
+    return output_through(SYSVAR_PRV_LST, d0_with_character);
+}
+
+AN_ENTRY uint32_t bx_prtblk_aux_out(uint32_t d0_with_character)
+{
+    return output_through(SYSVAR_PRV_AUX, d0_with_character);
+}
+
+/* put_char's and put_string's 0: the ROM's `clr.w d0`, its high word the last output's — the printer driver's (it writes
+ * D0 whole), or on AUX: the caller's carried through. */
+#define LOW_WORD_CLEARED(answer) ((answer) & ~(uint32_t)WORD_MASK)
+
+/* $fc41a4 — put_char: the byte of its word argument (the long's high word), sign-extended into D0's low word over the
+ * caller's high word (the ROM's `move.b 9(a6),d0 / ext.w d0`), to the printer — -1 when the output answers 0 (the driver
+ * timed out) — or to AUX:, whose answer is not read; else 0 in the low word. */
+AN_ENTRY uint32_t bx_prtblk_put_char(uint32_t word_argument)
+{
+    register uint32_t entry __asm__("d0");
+    register uint32_t callers_d0 __asm__("a0");      /* D0's high word kept in A0 while D0 extends the byte (the twin's) */
+    uint16_t *slot_words = (uint16_t *)&word_argument;
+    uint32_t character, answer;
+
+    HANDED_IN(entry, "=d");
+    callers_d0 = entry;
+    __asm__ volatile ("" : "+a"(callers_d0));
+    /* The extended byte parked in the slot's low word (dead: under Prtblk's frame), then merged under D0's high word from
+     * there — one data register can't hold both. */
+    slot_words[1] = (int8_t)(word_argument >> ALCYON_WORD_SHIFT);
+    __asm__ volatile ("" : "+a"(callers_d0));
+    character = WITH_LOW_WORD(callers_d0, slot_words[1]);
+    if (RAM_BYTE(BX_PRTBLK_TO_PRINTER)) {
+        answer = bx_prtblk_lst_out(character);
+        if (!(uint16_t)answer)
+            return BX_PRTBLK_FAILED;
+    } else {
+        answer = bx_prtblk_aux_out(character);
+    }
+    return LOW_WORD_CLEARED(answer);
+}
+
+/* put_string's call of put_char — the argument built, the call, the pop: D0 goes in live (put_char reads its high word, and
+ * the ROM's `move.b (a0),d0 / ext.w` keeps it), so the byte is written into the argument slot's Alcyon byte (5(sp) at
+ * put_char's entry) straight from memory — D0 is the only data register, and it is taken. */
+#define PUT_CHAR_FROM(byte_at, answer)                                                                                  \
+    __asm__ volatile ("subq.l #4,%%sp\n\t"                                                                             \
+                      "move.b (%1),1(%%sp)\n\t"                                                                         \
+                      "jbsr bx_prtblk_put_char\n\t"                                                                     \
+                      "addq.l #4,%%sp"                                                                                  \
+                      : "+d"(answer), "+a"(byte_at) : : "cc", "memory")
+
+/* $fc41f0 — put_string: each byte up to the `$ff` through put_char, D0 carried from one call to the next; -1 at the first
+ * refusal, else 0 in the low word. The pointer is VOLATILE so it lives in its argument slot across the calls (D0 and A0
+ * are the only registers, both the call's). The ROM steps the slot BEFORE it tests put_char's answer, ours only past a
+ * byte accepted: the slot is Prtblk's own local, inside the call's dead frames, and Prtblk reloads it before every call
+ * — so the two never differ on a held surface. SIZE_TIGHT: R-PB1-1. */
+SIZE_TIGHT AN_ENTRY uint32_t bx_prtblk_put_string(const int8_t *volatile string)
+{
+    register uint32_t answer __asm__("d0");
+
+    HANDED_IN(answer, "=d");
+    for (; *string != BX_PRTBLK_STRING_END; string++) {
+        register const int8_t *at __asm__("a0") = string;
+
+        PUT_CHAR_FROM(at, answer);
+        __asm__ goto ("tst.w %0\n\t"                   /* the low word tested where it stands: no data register spare */
+                      "jne %l1"
+                      : : "d"(answer) : "cc" : refused);
+    }
+    return LOW_WORD_CLEARED(answer);
+refused:
+    return BX_PRTBLK_FAILED;
+}
+
 #ifdef BX_RTC_C_TWIN
 /* BX4a's routines SHIP AS THE ROM'S BYTES, `rtc.S` (ruling R-BX4a-4, the user 2026-12-14). What follows is their C TWIN,
  * built into `build/bx/twin.elf` alone (BX_RTC_C_TWIN; the Makefile's BX_TWIN rule), held to the same rows, priced by
@@ -301,7 +422,6 @@ register uint32_t clock_working __asm__("d1");   /* the ROM's D1: the read-back,
 register uint8_t clock_digit __asm__("d2");      /* the last digit read (the ROM's D2's low byte) */
 
 #define RTC_CHIP ((volatile uint8_t *)RTC_BASE_SHORT)
-#define WORD_MASK 0xffffu
 #define BYTE_MASK 0xffu
 /* D2 left `value`, as the ROM leaves it (the rows hold D2): GCC never allocates the fixed register itself, so the value
  * is handed to an empty asm as D2 — the `move` into it the only instruction. */
@@ -325,8 +445,6 @@ register uint8_t clock_digit __asm__("d2");      /* the last digit read (the ROM
         body_vector = (volatile uint32_t *)CLOCK_PREVIOUS;                                                             \
         mfp = was_reading_;                                                                                            \
     } while (0)
-/* A value handed in by a register (an empty asm that sets it): the caller's D0 into the probe. No instruction. */
-#define HANDED_IN(variable, constraint) __asm__ volatile ("" : constraint(variable))
 
 /* $fc0e96 — XBIOS $17 Gettime: the RTC read (its ROM entry: our port through the jump laid there) or the IKBD's, through
  * the dispatch Settime falls into (a `jra`: the ROM's `bra.s` into Settime's text, not a call). */

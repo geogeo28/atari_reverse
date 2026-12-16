@@ -2489,7 +2489,17 @@ C twin rule; the product holds eighteen ports. clockvec's rows enter the ROM's `
 `Call.frame`, the SR the interrupt was taken at, the caller's SR and `RETURNS_TO` stacked in place of a return address —
 the 6301's packet a Phase-16 sequence on its data port. Gettime's wait is a labelled Phase-8 schedule whose stores are
 clockvec's own on the ROM's run (`bx.clockvec_stores`), its dead frames its own `CALL_FRAMES` window (`Call.window`).
-Tsetdate / Tsettime's accepting arms wait for their own trap-#14 slice (R-BX4b-7).
+Tsetdate / Tsettime's accepting arms close at BIND, reached at their own entries once our GEMDOS dispatcher is laid (R-TSET-1).
+
+**Prtblk's output helpers** (PB1, R-PB-1..6, R-PB1-1): put_char `$fc41a4`, put_string `$fc41f0`, lst_out `$fc4230` and
+aux_out `$fc425e`, in C; the product holds twenty-two ports. Their rows enter the ROM's CALLER, Prtblk `$fc31fa`, with D0
+and A5 as the XBIOS dispatcher leaves them, its block, pens and source staged in a claimed `staging.HIGH_BANDS` band (the
+free TPA under the stack is the Tier 3 blob's room, `test_room_poison`). Alcyon passes a word argument as the top word of
+GCC's long slot (`ALCYON_WORD_SHIFT`), and every op on the ROM's path is word- or byte-sized, so D0's high word is the
+caller's wherever the driver leaves D0 alone: put_char and put_string take D0 in and carry it (an AUX: row with the
+transmitter busy pins it). Ours is shallower than the ROM's Alcyon frames: the ROM's depths stay in DEPTHS, ours as measured
+in `test_bx.OUR_DEPTHS`, inside the ROM's window (R-PB-2). The printer's timeout is a labelled Phase-8 schedule on `_hz_200`
+(R-PB-4). lst_stat / aux_stat stay ROM text (no caller, R-PB-5).
 
 The row kind (R-BX1-6): a BIOS / XBIOS call on BOTH shores as image runs (no host twin) — a Tier 1 case's machine entered
 at its ROM entry (Bconin, for BX1's AUX: / PRT: calls), the ROM's run to the return and ours with the product laid,

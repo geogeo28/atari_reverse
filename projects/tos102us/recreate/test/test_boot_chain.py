@@ -76,10 +76,12 @@ EVERY_JMP_INTO_THE_ROM = {"head": {}, "blob": {0xfc03b6: 1, 0xfc03e0: 1}, "displ
                           "bx jump 0xfc21c2": {0xfcdc2c: 1}, "bx jump 0xfc4dde": {0xfcdcce: 1},
                           "bx jump 0xfc4e06": {0xfcdcc6: 1}, "bx jump 0xfca99e": {0xfcdcee: 1},
                           "bx jump 0xfca914": {0xfcdd4a: 1}, "bx jump 0xfca9b8": {0xfcdd24: 1},
-                          "bx jump 0xfc0e96": {0xfcddd0: 1}, "bx jump 0xfc0ea4": {0xfcddde: 1},
-                          "bx jump 0xfc4c0c": {0xfcddf4: 1}, "bx jump 0xfc4c44": {0xfcde2c: 1},
-                          "bx jump 0xfc4d02": {0xfcdeea: 1}, "bx jump 0xfc1f08": {0xfcdfc6: 1},
-                          "bx jump 0xfc1f52": {0xfce010: 1}, "bx jump 0xfc1f6c": {0xfce02c: 1}}
+                          "bx jump 0xfc0e96": {0xfcde70: 1}, "bx jump 0xfc0ea4": {0xfcde7e: 1},
+                          "bx jump 0xfc4c0c": {0xfcde94: 1}, "bx jump 0xfc4c44": {0xfcdecc: 1},
+                          "bx jump 0xfc4d02": {0xfcdf8a: 1}, "bx jump 0xfc1f08": {0xfce066: 1},
+                          "bx jump 0xfc1f52": {0xfce0b0: 1}, "bx jump 0xfc1f6c": {0xfce0cc: 1},
+                          "bx jump 0xfc41a4": {0xfcde08: 1}, "bx jump 0xfc41f0": {0xfcde46: 1},
+                          "bx jump 0xfc4230": {0xfcddd0: 1}, "bx jump 0xfc425e": {0xfcddec: 1}}
 NOT_A_SLICE_START = 0xfc0454            # inside B6's own span: an exit there is no slice's start
 APPENDED_EXIT = 0xfc0460
 
