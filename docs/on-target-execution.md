@@ -374,6 +374,18 @@ reads correctly, in the one place the harness can never look: a loop over hardwa
   loop, a ledger publish measured in `projects/blackice/spike/REPORT.md`, and BLACK ICE meeting it again on a
   different palette copy (`projects/blackice/atari/README.md`, "Faults found on the way"). Assume any
   compiler-visible copy between two fixed addresses can become this instruction.
+- **Fourth sighting, and which side is wrong (TOS 1.02 recreate, PB2).** A 30-byte copy of an argument block into a
+  fixed RAM address, `volatile int8_t *copy = (int8_t *)0x2a50; do { *copy++ = *block++; } while (--left);`, compiled
+  (`m68k-elf-gcc` 16.1.0, plain `-O2`, three lines reproduce it) to `move.l #$2a50,d0 / sub.l a0,d0 / 1: move.b
+  (a0)+,0(a0,d0.l)`. GCC's RTL means the ORIGINAL A0 in the destination (GCC Internals, "Embedded Side-Effects on
+  Addresses"); the 68000 — and Musashi (`m68k_op_move_8_ix_pi`) — use the incremented one. So it is a GCC m68k
+  code-generation bug, not an emulator quirk, and the differential caught it only because a row ran the copy (229 rows
+  red). A copy between two pointer *variables* (`move.b (a0)+,(a1)+`) is not affected.
+- **Make it a standing surface, not a review habit:** `projects/tos102us/recreate/test/test_gcc_move_hazard.py` objdumps
+  every target product and refuses any MOVE whose `(An)+` / `-(An)` source register reappears in its memory
+  destination's address (base or index), exempting only a destination with its own side effect on that register (the
+  hand-written `move.l (a1)+,(a1)+` idiom, which GCC never emits). It compiles the reduction itself to prove the scan
+  still names it. The scan sees code no row runs; the rows only see what they execute.
 - **Working rule:** **run the smoke tests on more than one TOS ROM.** It costs one environment
   variable and it is what turned this from "works here" into a located bug. EmuTOS is forgiving in
   ways real TOS is not; the two disagreeing is a finding, and the two agreeing byte-for-byte (as the

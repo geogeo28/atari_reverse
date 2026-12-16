@@ -18,8 +18,9 @@
  * THE WHOLE TPA ($ca00..$f8000, measured) while the runner that called it is still running. Over a COPY of the image's
  * ROM bytes that no instruction of the slice runs or reads (held: the ROM's own slice is the same run with and without
  * each overlay, `test_boot_launch.py`), neither over the AES's text (Tier 3's AES_OWN_SPANS guard). THE .S within a
- * 16-bit displacement of every ROM byte it reaches in place: over Prtblk's text ($fc31fa.., XBIOS 36: unported, run by
- * nothing of the slice). THE TWIN over the VDI's text. Each linked there by its own Makefile rule (`build/bootlaunch/`).
+ * 16-bit displacement of every ROM byte it reaches in place: over Prtblk's text ($fc31fa.., XBIOS 36: run by nothing of
+ * the slice; ported at PB2 — this overlay in it exempted from the ported-text vet under R-PB2-2 until BIND relinks
+ * it). THE TWIN over the VDI's text. Each linked there by its own Makefile rule (`build/bootlaunch/`).
  */
 #ifndef TOS102US_BOOT_LAUNCH_H
 #define TOS102US_BOOT_LAUNCH_H

@@ -363,7 +363,7 @@ fn 0xfc3074 Dosound
 fn 0xfc3088 Setprt
 fn 0xfc309a Kbrate
 fn 0xfc30bc Kbdvbase
-fn 0xfc31fa Prtblk   # ctx
+fn 0xfc31fa Prtblk
 fn 0xfc41a4 prtblk_put_char
 fn 0xfc41f0 prtblk_put_string
 fn 0xfc421e prtblk_lst_stat

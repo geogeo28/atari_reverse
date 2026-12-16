@@ -2501,6 +2501,19 @@ transmitter busy pins it). Ours is shallower than the ROM's Alcyon frames: the R
 in `test_bx.OUR_DEPTHS`, inside the ROM's window (R-PB-2). The printer's timeout is a labelled Phase-8 schedule on `_hz_200`
 (R-PB-4). lst_stat / aux_stat stay ROM text (no caller, R-PB-5).
 
+**Prtblk itself** (PB2, R-PB2-1..3): XBIOS 36 `$fc31fa` in `src/bios/bx/prtblk.c`, the product's SECOND translation unit,
+at the target ABI (R-PB-1): built with `BX_PRTBLK_CFLAGS` (BENCH_CFLAGS with D1 / D2 / A0 / A1 / A2 fixed) and linked into
+`bx.elf` and `twin.elf`; the product holds twenty-three ports. It is plain C over the ROM's statics at their addresses,
+and leaves as the ROM does, on one `tst.l` of a modelled argument slot. One inline idiom, the parameter block's
+`move.b (a0)+,(a1)+ / dbf` copy (`COPY_BYTES`, R-PB2-3). THE MASK (R-PB2-1): on the Prtblk rows only, D1 and A1 at the
+return are Prtblk's own scratch and masked, labelled per row (`Call.masked`), each mask held to exactly the registers
+the two shores leave apart. THE OVERLAY-WINDOW EXEMPTION (R-PB2-2): B4's launch, B5's display and B6's late overlays lie
+in Prtblk's text, so every vet that lists the ported BX text cuts each overlay's window on the run that lays it
+(`bx.never_run_beside`) until BIND relinks them. Its rows reach every instruction of the ROM's Prtblk; AUX: graphics
+stays unpinned (R-PB-6). `test/test_gcc_move_hazard.py` holds every target product free of a GCC m68k miscompile met
+here (a MOVE whose `(An)+` source register is reused in its destination's address: `docs/on-target-execution.md`,
+class 6).
+
 The row kind (R-BX1-6): a BIOS / XBIOS call on BOTH shores as image runs (no host twin) — a Tier 1 case's machine entered
 at its ROM entry (Bconin, for BX1's AUX: / PRT: calls), the ROM's run to the return and ours with the product laid,
 compared under the floppy's rules (`boot_floppy.slice_differences`: the stop, every register, the megabyte and the

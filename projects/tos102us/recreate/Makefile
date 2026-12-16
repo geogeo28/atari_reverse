@@ -564,6 +564,12 @@ BX_DIR       := build/bx
 BX_ELF       := $(BX_DIR)/bx.elf
 BX_BIN       := $(BX_DIR)/bx.bin
 BX_SRC       := src/bios/bx/probe.S src/bios/bx/bx.c src/bios/bx/rtc.S
+# PB2's Prtblk (R-PB-1): its own translation unit at the target ABI — a frame allowed, the callee-saved registers saved —
+# with D1 / D2 / A0 / A1 / A2 FIXED (R-PB2-1), so each is what the ROM's callees or caller leave; compiled alone and linked
+# into both products (the twin replaces the clock's `.S`, not Prtblk).
+BX_PRTBLK_SRC := src/bios/bx/prtblk.c
+BX_PRTBLK_OBJ := $(BX_DIR)/prtblk.o
+BX_PRTBLK_CFLAGS := $(BENCH_CFLAGS) --param=min-pagesize=0 $(foreach register,d1 d2 a0 a1 a2,-ffixed-$(register))
 BX_TWIN_ELF  := $(BX_DIR)/twin.elf
 BX_TWIN_BIN  := $(BX_DIR)/twin.bin
 BX_TWIN_SRC  := src/bios/bx/probe.S src/bios/bx/bx.c
@@ -574,14 +580,19 @@ ifeq ($(BX_LAID_AT),)
 $(error include/bios/bx.h defines no BX_LAID_AT — the BX product's link address is read from there and nowhere else)
 endif
 
-$(BX_ELF): $(BX_SRC) $(PROJECT_HEADERS) atari/target.mk $(PROJECT_MAKEFILE)
+$(BX_PRTBLK_OBJ): $(BX_PRTBLK_SRC) $(PROJECT_HEADERS) atari/target.mk $(PROJECT_MAKEFILE)
 	@mkdir -p $(BX_DIR)
-	m68k-elf-gcc $(BX_CFLAGS) -Wl,--build-id=none -Wl,-e0 -Wl,-Ttext=$(BX_LAID_AT) -Wl,--defsym=bx_memory=0 $(BX_SRC) -o $@
+	m68k-elf-gcc $(BX_PRTBLK_CFLAGS) -c $(BX_PRTBLK_SRC) -o $@
 
-$(BX_TWIN_ELF): $(BX_TWIN_SRC) $(PROJECT_HEADERS) atari/target.mk $(PROJECT_MAKEFILE)
+$(BX_ELF): $(BX_SRC) $(BX_PRTBLK_OBJ) $(PROJECT_HEADERS) atari/target.mk $(PROJECT_MAKEFILE)
+	@mkdir -p $(BX_DIR)
+	m68k-elf-gcc $(BX_CFLAGS) -Wl,--build-id=none -Wl,-e0 -Wl,-Ttext=$(BX_LAID_AT) -Wl,--defsym=bx_memory=0 $(BX_SRC) \
+	  $(BX_PRTBLK_OBJ) -o $@
+
+$(BX_TWIN_ELF): $(BX_TWIN_SRC) $(BX_PRTBLK_OBJ) $(PROJECT_HEADERS) atari/target.mk $(PROJECT_MAKEFILE)
 	@mkdir -p $(BX_DIR)
 	m68k-elf-gcc $(BX_CFLAGS) -DBX_RTC_C_TWIN -Wl,--build-id=none -Wl,-e0 -Wl,-Ttext=$(BX_LAID_AT) -Wl,--defsym=bx_memory=0 \
-	  $(BX_TWIN_SRC) -o $@
+	  $(BX_TWIN_SRC) $(BX_PRTBLK_OBJ) -o $@
 
 $(BX_BIN): $(BX_ELF)
 	m68k-elf-objcopy -O binary $(BX_ELF) $(BX_BIN)

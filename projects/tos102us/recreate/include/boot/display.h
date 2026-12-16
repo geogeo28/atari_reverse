@@ -11,7 +11,9 @@
  *
  * WHERE IT IS LAID (rulings "ROM-window overlay" and "Own link rule", 2026-10-29): over a COPY of the image's ROM bytes
  * no instruction of the slice runs or reads (held: the ROM's own slice is the same run with and without the overlay,
- * `test_boot_display.py`) — Prtblk's text ($fc31fa.., XBIOS 36: unported, run by nothing of the slice), past B4's
+ * `test_boot_display.py`) — Prtblk's text ($fc31fa.., XBIOS 36: run by nothing of the slice; PORTED at PB2, its ROM text
+ * past the jump then never run — the launch, the display and the late overlays sitting in it are exempted from that vet
+ * on the step laying each, under R-PB2-2, until BIND relinks them), past B4's
  * launch (`LAUNCH_LAID_AT`, [$fc3200, $fc3ad6)) — and LINKED THERE by its own Makefile rule (`build/bootdisplay/`),
  * with every callee-saved register FIXED: the ROM's routines the slice calls clobber them freely, and the ROM's slice
  * leaves them to its continuation as those routines leave them.

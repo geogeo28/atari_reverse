@@ -459,7 +459,8 @@ def our_side(machine, code=None, drive_arm=CAPTURE_DRIVES, floppy=False, also=()
     laid = laid_with(code, floppy)
     entered = boot.entered_at(start_of(machine), product().base)
     entered = entered._replace(label=f"{entered.label}; {boot.label_of(laid)}")
-    not_ran = (*THE_ROM_S_SPANS, *bx.never_run(bx.PORTED), *(boot_floppy.NEVER_RUN if floppy else ()))
+    not_ran = (*THE_ROM_S_SPANS, *bx.never_run_beside((our_span(overlay(code)),)),     # (R-PB2-2: ours in Prtblk's text)
+               *(boot_floppy.NEVER_RUN if floppy else ()))
     shore, _left = _run(entered, SPAN[1], laid, _spans_of(laid), not_ran, drives(drive_arm), entry_carry(machine),
                         gpip_of(machine), _budget(drive_arm), also=also)
     assert shore.own, f"{entered.label}: the run never executed our code"

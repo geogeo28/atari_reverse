@@ -66,13 +66,15 @@ BX4B_PORTS = (CLOCKVEC, IKBD_GETTIME, IKBD_SETTIME)
 PUT_CHAR, PUT_STRING = bx.PRTBLK_PUT_CHAR, bx.PRTBLK_PUT_STRING
 LST_OUT, PRTBLK_AUX_OUT = bx.PRTBLK_LST_OUT, bx.PRTBLK_AUX_OUT
 PB1_PORTS = (PUT_CHAR, PUT_STRING, LST_OUT, PRTBLK_AUX_OUT)
+PRTBLK = bx.PRTBLK
+PB2_PORTS = (PRTBLK,)
 CLOCK_PORTS = (*BX4A_PORTS, *BX4B_PORTS)
 SETSCREEN, SETRES = addrs.XBIOS_SETSCREEN, addrs.VDI_ROM_SETRES
 BX2_CALLS = tuple(name for name, call in bx.CALLS.items() if call.driver in (BLITMODE, LINEA))
 BX3_CALLS = tuple(name for name, call in bx.CALLS.items() if call.driver in (SETSCREEN, SETRES))
 BX4A_CALLS = tuple(name for name, call in bx.CALLS.items() if call.driver in BX4A_PORTS)
 BX4B_CALLS = tuple(name for name, call in bx.CALLS.items() if call.driver == addrs.ISR_ACIA)    # the handler's, interrupted
-PB1_CALLS = tuple(name for name, call in bx.CALLS.items() if call.driver == bx.PRTBLK)          # the ROM's Prtblk's
+PB1_CALLS = tuple(name for name, call in bx.CALLS.items() if call.driver == bx.PRTBLK)          # Prtblk's (PB1's, PB2's)
 BCON_CALLS = tuple(name for name in bx.CALLS if name not in (*BX2_CALLS, *BX3_CALLS, *BX4A_CALLS, *BX4B_CALLS, *PB1_CALLS))
 ENTERED_AT_A_JUMP = tuple(name for name, call in bx.CALLS.items() if call.entry in bx.PORTED)
 PHASE_NEEDS = 5 * 1024                  # the phase's ~5 KB (R-BX1-5: "sized for the whole BX phase")
@@ -95,6 +97,13 @@ PC_RELATIVE_INTO_THE_SPAN = {
 BRANCH_MASK, BRANCH, SHORT_DISPLACEMENT_LONG = 0xf000, 0x6000, 0xff    # `$6xnn`; nn 0: a word follows, $ff: a long (68020)
 PC_RELATIVE_D16 = (0x4eba, 0x4efa, 0x487a)                   # jsr / jmp / pea (d16,pc)
 LEA_PC_MASK, LEA_PC = 0xf1ff, 0x41fa                          # lea (d16,pc),An
+PB2_COLOUR_REFUSED = next(name for name in bx.REFUSED_SITES if "the colour escape" in name)
+PB2_FRAME_ONLY = (bx.REFUSED_PORT, bx.REFUSED_TYPE, bx.REFUSED_DEST, bx.REFUSED_RES, bx.REFUSED_OFFSET, bx.REFUSED_DAISY,
+                  bx.AUX_TEXT_NONE)
+PB2_BAND_LOOP = (bx.G_DRAFT, bx.G_EPSON, bx.G_EPSON_DRAFT, bx.G_LOW, bx.G_MEDIUM, bx.G_COLOUR, bx.G_COLOUR_HIGH, bx.G_MASKS,
+                 bx.G_ODD, bx.G_BANDS, bx.G_EPSON_SHORT, bx.G_TRIM, bx.G_ALL_BLANK, bx.G_BACKGROUND, bx.G_ALT_HELP,
+                 bx.G_COLOUR_DARK, bx.G_COLOUR_TWO_ROWS, *bx.WIDE_BLOCKS,
+                 *(name for name in bx.REFUSED_SITES if name != PB2_COLOUR_REFUSED))
 # Each call's deepest store under its entry SP, on BOTH shores but where `OUR_DEPTHS` says (the floppy's per-row pin):
 # no-flow and the other two AUX: arms stop at ring_get's frame, the idle XON goes on into the transmitter's prime, PRT:
 # through Giaccess.
@@ -122,13 +131,19 @@ DEPTHS = {bx.AUX_NO_FLOW: 0x8, bx.AUX_XON: 0xc, bx.AUX_XON_BUSY: 0x8, bx.AUX_RTS
           # the timed-out byte under prv_lst's BUSY test alone; the graphics block under its band loop's deeper frame.
           **dict.fromkeys((bx.PRT_TEXT_ONE, bx.PRT_TEXT_EIGHT, bx.PRT_ALT_HELP), 0x7e),
           **dict.fromkeys((bx.AUX_TEXT_ONE, bx.AUX_TEXT_EIGHT), 0x64), bx.PRT_TIMED_OUT: 0x5a, bx.PRT_GRAPHICS: 0x8a,
-          bx.PRT_GRAPHICS_TIMED_OUT: 0x66, bx.AUX_TEXT_BUSY: 0x5e}
+          bx.PRT_GRAPHICS_TIMED_OUT: 0x66, bx.AUX_TEXT_BUSY: 0x5e,
+          # PB2: Prtblk's refusals and its empty text under its own frame alone; the colour escape's refusal under the colour
+          # set-up's; every other graphics row under the band loop's (PRT_GRAPHICS's).
+          **dict.fromkeys(PB2_FRAME_ONLY, 0x18), **dict.fromkeys(PB2_BAND_LOOP, 0x8a), PB2_COLOUR_REFUSED: 0x62}
 # ...but where OUR depth is not the ROM's (R-PB-2, the user 2026-12-15: Prtblk's rows pin the ROM's depth on its shore and
-# ours as measured): our C helpers push a long and no Alcyon frame, so each level under Prtblk is shallower — put_char 6,
-# put_string 4 (ROM: `link a6,#-4` and a word; ours: the long's push). Every one inside the ROM's window: nothing widens.
-OUR_DEPTHS = {**DEPTHS, **dict.fromkeys((bx.PRT_TEXT_ONE, bx.PRT_TEXT_EIGHT, bx.PRT_ALT_HELP), 0x78),
-              **dict.fromkeys((bx.AUX_TEXT_ONE, bx.AUX_TEXT_EIGHT), 0x5e), bx.PRT_TIMED_OUT: 0x54, bx.PRT_GRAPHICS: 0x80,
-              bx.PRT_GRAPHICS_TIMED_OUT: 0x5c, bx.AUX_TEXT_BUSY: 0x58}
+# ours as measured): since PB2 every Prtblk row runs OUR Prtblk, whose frame (`link #-12` and an eight-register save over
+# the ROM's `link #0` and five) lies deeper — every row 0xe or 0x10 deeper but the helpers' own ten (0xa): PRTBLK's two
+# windows WIDENED to ours (`bx.PRTBLK_WIDENED_WINDOWS`, a labelled mask).
+OUR_DEPTHS = {**DEPTHS, **dict.fromkeys((bx.PRT_TEXT_ONE, bx.PRT_TEXT_EIGHT, bx.PRT_ALT_HELP), 0x8c),
+              **dict.fromkeys((bx.AUX_TEXT_ONE, bx.AUX_TEXT_EIGHT), 0x72), bx.PRT_TIMED_OUT: 0x68,
+              bx.PRT_GRAPHICS_TIMED_OUT: 0x70, bx.AUX_TEXT_BUSY: 0x6c,
+              **dict.fromkeys(PB2_FRAME_ONLY, 0x28), **dict.fromkeys((bx.PRT_GRAPHICS, *PB2_BAND_LOOP), 0x94),
+              PB2_COLOUR_REFUSED: 0x6c}
 AUX_FLOW_TAIL = (0xfc2162, 0xfc2196)    # AUX:'s flow tail, past `tst.b 32(a0) / beq` ($fc215c): mode 0 never enters it
 
 
@@ -146,12 +161,12 @@ def test_the_span_lies_past_the_floppy_s_in_the_rom_s_fc_page_and_is_sized_for_t
     assert bx.SPAN[1] - bx.SPAN[0] >= PHASE_NEEDS
 
 
-def test_the_product_is_linked_at_its_laid_address_and_holds_the_twenty_two_ports():
-    """BX1b's three, BX2's five, BX3's two, BX4a's five, BX4b's three and PB1's four: each port's symbol in the product, its
-    ROM text the entry to the next routine's; every call priced."""
+def test_the_product_is_linked_at_its_laid_address_and_holds_the_twenty_three_ports():
+    """BX1b's three, BX2's five, BX3's two, BX4a's five, BX4b's three, PB1's four and PB2's Prtblk: each port's symbol in
+    the product, its ROM text the entry to the next routine's; every call priced."""
     product = bx.product()
     assert product.base == bx.SPAN[0]
-    assert set(bx.PORTED) == {PRT, AUX, PRIME, *BX2_PORTS, *BX3_PORTS, *CLOCK_PORTS, *PB1_PORTS}
+    assert set(bx.PORTED) == {PRT, AUX, PRIME, *BX2_PORTS, *BX3_PORTS, *CLOCK_PORTS, *PB1_PORTS, *PB2_PORTS}
     assert all(port.symbol in product.symbols for port in bx.PORTED.values())
     assert (bx.PORTED[PRIME].rom_text[1] - PRIME) == PRIME_TEXT_BYTES and bx.priced_calls() == tuple(bx.CALLS)
 
@@ -184,10 +199,12 @@ WIDENED = {
     # PB1: put_char's `jsr` of each output and put_string's `bsr` of put_char are ports' of each other — by name, none
     # widened; the outputs' `jsr (a0)` is the vector's.
     **dict.fromkeys(PB1_PORTS, {}),
+    # PB2: Prtblk's every `bsr` is of put_char or put_string, PB1's ports — by name, none widened.
+    PRTBLK: {},
 }
 AIMS = {PRT: 50, AUX: 78, PRIME: 28, BLITMODE: 36, PROBE: 42, MODE_SET: 40, MODE_GET: 8, LINEA: 26, CONSOLE: 140, CELLS: 38,
         GETTIME: 14, SETTIME: 22, RTC_PROBE: 56, RTC_GETTIME: 190, RTC_SETTIME: 220, CLOCKVEC: 74, IKBD_GETTIME: 28,
-        IKBD_SETTIME: 158, PUT_CHAR: 76, PUT_STRING: 46, LST_OUT: 28, PRTBLK_AUX_OUT: 28}
+        IKBD_SETTIME: 158, PUT_CHAR: 76, PUT_STRING: 46, LST_OUT: 28, PRTBLK_AUX_OUT: 28, PRTBLK: 4010}
 PRIME_TEXT_BYTES = 26
 BAR = 1.10                              # R-BX-10's ceiling over the aim
 OURS_BYTES = {PRT: 50, AUX: 76, PRIME: 28,      # the product's, at -O2 (BX_CFLAGS)
@@ -198,7 +215,9 @@ OURS_BYTES = {PRT: 50, AUX: 76, PRIME: 28,      # the product's, at -O2 (BX_CFLA
               CLOCKVEC: 74, IKBD_GETTIME: 28, IKBD_SETTIME: 158,
               # PB1 (C; the outputs' BIOS-routine contract and put_string's one call idiom in asm): put_char 62 — D0's
               # high word carried under the byte (review RPB1's B1) — and put_string 42 at -Os alone (R-PB1-1).
-              PUT_CHAR: 62, PUT_STRING: 42, LST_OUT: 28, PRTBLK_AUX_OUT: 28}
+              PUT_CHAR: 62, PUT_STRING: 42, LST_OUT: 28, PRTBLK_AUX_OUT: 28,
+              # PB2 (`prtblk.c`, its own TU at the target ABI, R-PB-1; plain C at -O2, R-PB2-1; R-PB2-3's copy): 0.930.
+              PRTBLK: 3728}
 # ...and their C TWIN's (`twin.elf`, R-BX4a-4 / R-BX4b-5): pinned exactly, NOT held to the bar — over it on the probe, the
 # read and the set (the read's digit pairs and the set's splits by shifts and adds, the `movep.w` pair by byte moves), and
 # on BX4b's handler and Settime (each BCD byte by a multiply and four subtracts, each field read from $e54 again): STATUS.
@@ -245,7 +264,7 @@ def _widened(entry):
     return found
 
 
-@pytest.mark.parametrize("entry", (PRT, AUX, PRIME, *BX2_PORTS, *BX3_PORTS, *CLOCK_PORTS, *PB1_PORTS))
+@pytest.mark.parametrize("entry", (PRT, AUX, PRIME, *BX2_PORTS, *BX3_PORTS, *CLOCK_PORTS, *PB1_PORTS, *PB2_PORTS))
 def test_each_port_s_byte_aim_is_its_rom_bytes_and_its_widening_and_ours_is_within_the_bar(entry):
     lo, hi = bx.PORTED[entry].rom_text
     assert _widened(entry) == WIDENED[entry]
@@ -591,10 +610,15 @@ def test_each_call_s_depth_is_pinned_on_both_shores_and_each_driver_s_frames_are
     driver, or a row's own `window`: Gettime's wait), exactly the deepest of its calls."""
     assert {name: _deepest(bx.run(name)) for name in bx.CALLS} == DEPTHS
     assert {name: _deepest(bx.ours(name).slice) for name in bx.CALLS} == OUR_DEPTHS
-    deepest = {}
+    deepest, ours = {}, {}
     for name, call in bx.CALLS.items():
         deepest[bx.window_of(call)] = max(deepest.get(bx.window_of(call), 0), DEPTHS[name])
-    assert deepest == bx.CALL_FRAMES
+        ours[bx.window_of(call)] = max(ours.get(bx.window_of(call), 0), OUR_DEPTHS[name])
+    # R-PB-2: Prtblk's two windows the deepest of EITHER shore's (ours, deeper: a widening, not the ROM's own); the rest the
+    # ROM's alone.
+    widened = {window: max(deepest[window], ours[window]) for window in bx.PRTBLK_WIDENED_WINDOWS}
+    assert all(ours[window] > deepest[window] for window in bx.PRTBLK_WIDENED_WINDOWS)
+    assert {**deepest, **widened} == bx.CALL_FRAMES
 
 
 @pytest.mark.parametrize("name", bx.CALLS)
@@ -664,7 +688,7 @@ def test_a_call_entered_at_its_port_s_jump_runs_that_jump_alone_and_carries_the_
     jump (our Blitmode calls the probe, the get and the set by name; our Line-A set the set) — so all share one figure, the
     jump's 12 cycles plus the oracle's entry charge, which `tier3.bx_call_on` nets off (`test_tier3.py` pins it 12)."""
     jumps = {bx.priced(name).jump for name in BX2_CALLS}
-    assert set(ENTERED_AT_A_JUMP) == {*BX2_CALLS, *BX4A_CALLS} and len(jumps) == 1 and jumps.pop() > boot_floppy.JMP_CYCLES
+    assert set(ENTERED_AT_A_JUMP) == {*BX2_CALLS, *BX4A_CALLS, *PB1_CALLS} and len(jumps) == 1 and jumps.pop() > boot_floppy.JMP_CYCLES
 
 
 def test_a_clock_call_runs_its_entry_s_jump_and_on_a_mega_st_the_read_s_or_the_set_s_too():
@@ -1217,12 +1241,10 @@ DUMP_DONE = -1                          # `_dumpflg` as Prtblk leaves every exit
 TEXT_ROWS = {bx.PRT_TEXT_ONE: (1, bx.PORT_PRINTER), bx.PRT_TEXT_EIGHT: (8, bx.PORT_PRINTER),   # {row: (bytes, port)}
              bx.AUX_TEXT_ONE: (1, bx.PORT_AUX), bx.AUX_TEXT_EIGHT: (8, bx.PORT_AUX)}
 ALT_HELP_PRINTED = bx.ALT_HELP_AT_TEST - 1                     # the bytes before the test the press lands at
-# Each row's jumps into ours: one a byte through put_char (AUX:'s driver falls into prime's too, BX1b's: two a byte); the
-# graphics block's 38 put_char and 5 put_string calls (its escapes), and its busy run's one put_string (our put_string calls
-# our put_char by name) — MEASURED, Prtblk's own `bsr`s.
-PB1_JUMPS = {bx.PRT_TEXT_ONE: 1, bx.PRT_TEXT_EIGHT: 8, bx.AUX_TEXT_ONE: 2, bx.AUX_TEXT_EIGHT: 16, bx.PRT_GRAPHICS: 43,
-             bx.PRT_ALT_HELP: ALT_HELP_PRINTED, bx.PRT_TIMED_OUT: 1, bx.PRT_GRAPHICS_TIMED_OUT: 1, bx.AUX_TEXT_BUSY: 2}
-GRAPHICS_PUT_STRING_CALLS = 5
+# Each row's jumps into ours past the entry's own (PB2: every Prtblk row is ENTERED AT our Prtblk's jump, BX2's one figure;
+# ours reaches its helpers by name): AUX:'s, one a byte — aux_out's `jsr` of the device vector, the ROM's AUX: entry,
+# which jumps to ours — MEASURED. Every other row runs none: PRT:'s driver (`$fc2090`) is the ROM's.
+AUX_JUMPS = {bx.AUX_TEXT_ONE: 1, bx.AUX_TEXT_EIGHT: 8, bx.AUX_TEXT_BUSY: 1}
 
 
 def _printed(done):
@@ -1265,20 +1287,20 @@ def test_a_busy_printer_times_out_on_hz_200_and_the_helper_s_minus_one_is_prtblk
         assert done.machine.registers["d0"] & WORD_MASK == WORD_MASK and _dumpflg(done) == DUMP_DONE
 
 
-def test_the_graphics_block_s_escapes_go_through_our_put_string():
-    """The block's escapes reach our put_string (its jump run once a string), its dots our put_char; D0 0, the dump done."""
+def test_the_graphics_block_s_escapes_reach_our_put_string_by_name():
+    """Our Prtblk calls our put_string and put_char BY NAME: their laid jumps (kept for PB3's scr_dump) run no cycle; D0 0,
+    the dump done."""
     for done in _both(bx.PRT_GRAPHICS):
         assert done.machine.registers["d0"] & WORD_MASK == 0 and _dumpflg(done) == DUMP_DONE
     bx.ours(bx.PRT_GRAPHICS)
-    jump = (PUT_STRING, PUT_STRING + bx.STUB_BYTES)
-    assert emu.prof_cycles(*jump) == GRAPHICS_PUT_STRING_CALLS * boot_floppy.JMP_CYCLES
+    assert emu.prof_cycles(PUT_STRING, PUT_STRING + bx.STUB_BYTES) == emu.prof_cycles(PUT_CHAR, PUT_CHAR + bx.STUB_BYTES) == 0
 
 
 @pytest.mark.parametrize("name", PB1_CALLS)
-def test_each_prtblk_call_s_jumps_are_one_a_call_prtblk_makes_of_ours(name):
-    """R-BX1b-3's netted cycles: one `jmp` abs.l each time the ROM's Prtblk (or AUX:'s driver) reaches our entries; ours
-    call each other by name."""
-    assert bx.priced(name).jump == PB1_JUMPS[name] * boot_floppy.JMP_CYCLES
+def test_each_prtblk_call_s_jumps_are_its_entry_s_and_one_a_byte_to_aux(name):
+    """R-BX1b-3's netted cycles: the entry's jump (BX2's one figure) and one `jmp` abs.l a byte AUX:'s driver is reached."""
+    entry_jump = bx.priced(BX2_CALLS[0]).jump
+    assert bx.priced(name).jump == entry_jump + AUX_JUMPS.get(name, 0) * boot_floppy.JMP_CYCLES
 
 
 def test_a_busy_transmitter_leaves_d0_s_high_word_the_dispatcher_s():
@@ -1288,3 +1310,194 @@ def test_a_busy_transmitter_leaves_d0_s_high_word_the_dispatcher_s():
     for done in _both(bx.AUX_TEXT_BUSY):
         assert _printed(done) == (b"", b"")
         assert done.machine.registers["d0"] == bx.PRTBLK & ~WORD_MASK and _dumpflg(done) == DUMP_DONE
+
+
+# ---- PB2: OUR PRTBLK (R-PB-1..6, R-PB2-1, R-PB2-2) ----------------------------------------------------------------------------
+SR_FLAGS, SR_NEGATIVE = 0x000f, 0x0008           # N Z V C; N: the exit's `tst.l` of a slot whose top bit is set
+ALL_ONES = 0xffffffff                            # `moveq #-1,d0`: a refusal's answer, whole
+LINE_FEED = b"\n"
+
+
+def _rom_string(at):
+    """An escape string of the ROM's, up to its `$ff` terminator."""
+    return bytes(BASE_IMAGE[at:BASE_IMAGE.index(0xff, at)])
+
+
+ATARI_DOTS, EPSON_DOTS = _rom_string(bx.CONSTANTS["BX_ROM_PRTBLK_ATARI_DOTS"]), _rom_string(bx.CONSTANTS["BX_ROM_PRTBLK_EPSON_DOTS"])
+RIBBONS = tuple(_rom_string(bx.CONSTANTS[name]) for name in ("BX_ROM_PRTBLK_YELLOW", "BX_ROM_PRTBLK_MAGENTA", "BX_ROM_PRTBLK_CYAN"))
+SPACING = _rom_string(bx.CONSTANTS["BX_ROM_PRTBLK_PASS_FEED"])   # the pass's, the final band's and a short band's: one string
+BAND_FEED = _rom_string(bx.CONSTANTS["BX_ROM_PRTBLK_BAND_FEED"])
+TRAILER, COLOUR_END = _rom_string(bx.CONSTANTS["BX_ROM_PRTBLK_TRAILER"]), _rom_string(bx.CONSTANTS["BX_ROM_PRTBLK_COLOUR_END"])
+COUNT_BYTES = 2                                  # the graphics escape's count, low byte then high
+
+
+def _headers(stream):
+    """Each pass's graphics escape in `stream`: `(escape, count)`, in order."""
+    found = []
+    at = 0
+    while True:
+        hits = [(stream.find(escape, at), escape) for escape in (ATARI_DOTS, EPSON_DOTS) if stream.find(escape, at) >= 0]
+        if not hits:
+            return found
+        at, escape = min(hits)
+        count = stream[at + len(escape)] | stream[at + len(escape) + 1] << 8
+        found.append((escape, count))
+        at += len(escape) + COUNT_BYTES + count
+
+
+def _printer_stream(name):
+    printed = [_printed(done)[0] for done in _both(name)]
+    assert printed[0] == printed[1]
+    return printed[0]
+
+
+# {row: (its passes' escape, each pass's count, passes, spacing feeds, band feeds)} — read off the block: a column's bytes
+# (high res 2, medium 2, low 4; Epson half, an odd column's last byte again), the trim (the default masks) or the width.
+GRAPHICS_ARMS = {
+    bx.PRT_GRAPHICS: (ATARI_DOTS, 32, 1, 2, 1),
+    bx.G_DRAFT: (ATARI_DOTS, 32, 2, 2, 1),                      # draft: two passes, a feed after each, no final feed
+    bx.G_EPSON: (EPSON_DOTS, 24, 1, 3, 1),                      # 16 + 8 repeats; Epson's final band two feeds
+    bx.G_EPSON_DRAFT: (EPSON_DOTS, 24, 1, 3, 1),                # Epson asked draft: final
+    bx.G_LOW: (ATARI_DOTS, 64, 1, 2, 1),
+    bx.G_MEDIUM: (ATARI_DOTS, 32, 1, 2, 1),
+    bx.G_COLOUR_HIGH: (ATARI_DOTS, 32, 1, 2, 1),                # high res: no colour pass
+    bx.G_MASKS: (ATARI_DOTS, 32, 1, 2, 1),
+    bx.G_ODD: (ATARI_DOTS, 32, 1, 2, 1),
+    bx.G_BANDS: (ATARI_DOTS, 32, 2, 2 + 2 + 4 * 4 - 2, 1),      # two bands; the short band's four rows: 4 * 4 - 2 feeds
+    bx.G_EPSON_SHORT: (EPSON_DOTS, 24, 1, 3 + 6 * 4 - 3, 0),    # one short band of four rows: 6 * 4 - 3 feeds, no band feed
+    bx.G_TRIM: (ATARI_DOTS, (bx.TRIM_WIDTH - bx.TRIM_BLANK_COLUMNS) * 2, 1, 2, 1),   # its blank columns trimmed
+    bx.G_ALL_BLANK: (ATARI_DOTS, 0, 1, 2, 1),
+    bx.G_BACKGROUND: (ATARI_DOTS, 32, 1, 2, 1),
+    bx.G_ALT_HELP: (ATARI_DOTS, 32, 1, 2, 1),                   # the second band never printed
+}
+
+
+@pytest.mark.parametrize("name", GRAPHICS_ARMS)
+def test_each_graphics_arm_prints_its_passes_counts_and_feeds_then_the_trailer(name):
+    escape, count, passes, spacing, band_feeds = GRAPHICS_ARMS[name]
+    stream = _printer_stream(name)
+    assert _headers(stream) == [(escape, count)] * passes
+    assert stream.count(SPACING + LINE_FEED) == spacing and stream.count(BAND_FEED + LINE_FEED) == band_feeds
+    assert stream.endswith(TRAILER) and not any(ribbon in stream for ribbon in RIBBONS)
+    for done in _both(name):
+        assert done.machine.registers["d0"] & WORD_MASK == 0 and _dumpflg(done) == DUMP_DONE
+
+
+def test_epson_asked_draft_prints_final_and_the_background_bit_inverts_the_dots():
+    assert _printer_stream(bx.G_EPSON_DRAFT) == _printer_stream(bx.G_EPSON)
+    assert _printer_stream(bx.G_BACKGROUND) != _printer_stream(bx.G_COLOUR_HIGH)   # (the same screen, palette 0's bit set)
+
+
+COLOUR_COLUMNS = {bx.G_COLOUR: bx.COLOUR_WIDTH, bx.G_COLOUR_DARK: bx.COLOUR_WIDTH, bx.G_COLOUR_TWO_ROWS: bx.ONE_COLUMN}
+
+
+@pytest.mark.parametrize("name", COLOUR_COLUMNS)
+def test_a_colour_block_prints_three_ribbon_passes_and_the_black_ribbon_after(name):
+    stream = _printer_stream(name)
+    escapes = [stream.find(ribbon) for ribbon in RIBBONS]
+    assert escapes == sorted(escapes) and min(escapes) == 0 and stream.endswith(TRAILER + COLOUR_END)
+    count = COLOUR_COLUMNS[name] * bx.CONSTANTS["BX_PRTBLK_LOW_COLUMN_BYTES"]
+    assert _headers(stream) == [(ATARI_DOTS, count)] * len(RIBBONS)
+
+
+REFUSED_FIELDS = (bx.REFUSED_PORT, bx.REFUSED_TYPE, bx.REFUSED_DEST, bx.REFUSED_RES, bx.REFUSED_OFFSET, bx.REFUSED_DAISY)
+
+
+@pytest.mark.parametrize("name", REFUSED_FIELDS)
+def test_a_block_field_past_its_range_is_refused_before_any_output_on_the_caller_s_flags(name):
+    """-1 whole, nothing sent, the dump done — and the flags the slot's: the caller's D5 (N set), no call made."""
+    for done in _both(name):
+        assert _printed(done) == (b"", b"") and _dumpflg(done) == DUMP_DONE
+        assert done.machine.registers["d0"] == ALL_ONES and done.machine.registers["sr"] & SR_FLAGS == SR_NEGATIVE
+
+
+def test_no_bytes_of_text_answer_the_dispatcher_s_high_word_on_the_caller_s_flags():
+    for done in _both(bx.AUX_TEXT_NONE):
+        assert _printed(done) == (b"", b"") and _dumpflg(done) == DUMP_DONE
+        assert done.machine.registers["d0"] == bx.PRTBLK & ~WORD_MASK
+        assert done.machine.registers["sr"] & SR_FLAGS == SR_NEGATIVE
+
+
+UNTESTED_REFUSALS = ("the trailer (not tested)", "the colour end (not tested)")   # Prtblk tests neither answer
+FULL_STREAM_OF = {"the short band's feed escape": bx.G_EPSON_SHORT, "the short band's line feed": bx.G_EPSON_SHORT,
+                  "Epson's odd column's repeated byte": bx.G_EPSON, "the colour escape": bx.G_COLOUR,
+                  "the magenta escape": bx.G_COLOUR, "the cyan escape": bx.G_COLOUR, "the colour end (not tested)": bx.G_COLOUR}
+# What the refused byte begins, in the block's full stream: each site IS its output, not merely a byte that far in.
+REFUSED_OUTPUT = {"the colour escape": RIBBONS[0], "the magenta escape": RIBBONS[1], "the cyan escape": RIBBONS[2],
+                  "the pass's line feed": LINE_FEED, "the final feed's line feed": LINE_FEED,
+                  "the band feed's line feed": LINE_FEED, "the short band's line feed": LINE_FEED,
+                  "the final feed's escape": SPACING + LINE_FEED + BAND_FEED, "the band's feed escape": BAND_FEED + LINE_FEED}
+ATARI_FULL = next(name for name in bx.REFUSED_SITES if "the trailer" in name)
+
+
+@pytest.mark.parametrize("site", bx.REFUSED_AT)
+def test_each_output_s_refusal_stops_the_dump_at_its_byte(site):
+    """The bytes before the refused one sent — the block's own stream to there — and Prtblk -1 (the untested two: the
+    refused put_string's high word over 0); the dump done."""
+    name = next(name for name in bx.REFUSED_SITES if f"refusing {site} " in name)
+    byte = bx.REFUSED_AT[site][1]
+    stream = _printer_stream(name)
+    full = _printer_stream(FULL_STREAM_OF.get(site, ATARI_FULL))
+    assert len(stream) == byte - 1 and full.startswith(stream)
+    assert full[byte - 1:].startswith(REFUSED_OUTPUT.get(site, b""))
+    for done in _both(name):
+        assert done.machine.registers["d0"] & WORD_MASK == (0 if site in UNTESTED_REFUSALS else WORD_MASK)
+        assert _dumpflg(done) == DUMP_DONE
+
+
+# The count each wide block's escape carries (review RPB2's B1): its width, or the clamp's, times a column's bytes.
+WIDE_COUNTS = {bx.WIDE_COUNT: bx.WIDE_COUNT_COLUMNS * bx.CONSTANTS["BX_PRTBLK_COLUMN_BYTES"],
+               bx.CLAMPED_LOW: bx.CONSTANTS["BX_PRTBLK_LOW_COLUMNS"] * bx.CONSTANTS["BX_PRTBLK_LOW_COLUMN_BYTES"],
+               bx.CLAMPED_HIGH: bx.CONSTANTS["BX_PRTBLK_COLUMNS_LIMIT"] * bx.CONSTANTS["BX_PRTBLK_COLUMN_BYTES"]}
+
+
+@pytest.mark.parametrize("name", bx.WIDE_BLOCKS)
+def test_a_wide_block_sends_its_clamped_count_high_byte_and_all_then_stops_at_its_first_column(name):
+    stream = _printer_stream(name)
+    assert stream == ATARI_DOTS + WIDE_COUNTS[name].to_bytes(COUNT_BYTES, "little") and stream[-1] != 0
+    for done in _both(name):
+        assert done.machine.registers["d0"] & WORD_MASK == WORD_MASK and _dumpflg(done) == DUMP_DONE
+
+
+# R-PB2-1, NARROW: a row's mask is exactly the registers its two shores leave apart — each of them Prtblk's own D1 / A1 —
+# and only a Prtblk row has one.
+@pytest.mark.parametrize("name", bx.CALLS)
+def test_a_row_masks_exactly_the_registers_r_pb2_1_lets_it_and_no_more(name):
+    call = bx.CALLS[name]
+    if call.entry != bx.PRTBLK:
+        assert call.masked == {}
+        return
+    rom, mine = bx.the_rom_s(name).slice.machine.registers, bx.ours(name).slice.machine.registers
+    assert {register for register in rom if rom[register] != mine[register]} == set(call.masked)
+    assert set(call.masked) <= set(bx.MASKED_BY_R_PB2_1) and set(call.masked.values()) <= {bx.MASK_LABEL}
+
+
+def test_a_mask_of_another_register_or_unlabelled_is_refused():
+    shore = bx.ours(bx.PRT_GRAPHICS).slice
+    for masked in ({"d2": bx.MASK_LABEL}, {"a1": "unlabelled"}):
+        with pytest.raises(AssertionError):
+            bx.with_registers_masked(shore, shore, masked)
+
+
+# THE MASK'S NARROWNESS, BY MUTANT: our Prtblk's exit with D2 or A2 (held, the fixed scratch beside the masked D1 / A1)
+# corrupted is named on a masked row — and on an unmasked one.
+@pytest.mark.parametrize("name", (bx.PRT_GRAPHICS, bx.PRT_GRAPHICS_TIMED_OUT, bx.PRT_TEXT_ONE))
+@pytest.mark.parametrize("register", ("d2", "a2", "d0"))
+def test_a_held_register_corrupted_at_prtblk_s_exit_is_named_under_the_mask(name, register):
+    rom, mine = bx.the_rom_s(name), bx.ours(name)
+    machine = mine.slice.machine
+    corrupted = machine._replace(registers={**machine.registers, register: machine.registers[register] ^ 1})
+    found = bx.differences(name, rom, mine._replace(slice=mine.slice._replace(machine=corrupted)))
+    assert len(found) == 1 and found[0].startswith(f"registers {{'{register}'")
+
+
+def test_r_pb2_2_cuts_each_slice_s_own_overlay_window_and_keeps_the_byte_past_it():
+    """R-PB2-2 as each slice's own vet applies it (`boot_display`, `boot_late`: `bx.never_run_beside` of the overlay the
+    run lays): the window cut, its every byte outside the held text, the bytes on each side of it still held."""
+    for module in (boot_chain.boot_display, boot_chain.boot_late, boot_chain.boot_launch):
+        lo, hi = module.our_span(module.overlay())
+        held = bx.never_run_beside(((lo, hi),))
+        assert not any(held_lo < hi and lo < held_hi for held_lo, held_hi in held), module.__name__
+        assert any(held_lo <= hi < held_hi for held_lo, held_hi in held), module.__name__
+        assert lo == bx.PRTBLK + bx.STUB_BYTES or any(held_lo <= lo - 1 < held_hi for held_lo, held_hi in held)
+    assert bx.never_run_beside(()) == bx.never_run(bx.PORTED)

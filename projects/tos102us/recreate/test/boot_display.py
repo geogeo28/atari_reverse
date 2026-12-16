@@ -289,7 +289,8 @@ def our_side(arm, until=SPAN[1], code=None):
     laid = laid_with_bx(code)
     machine = boot.entered_at(labelled(arm), product().base)
     machine = machine._replace(label=f"{machine.label}; {boot.label_of(laid)}")
-    shore = _run(machine, until, arm, laid, spans_of(laid), (SPAN, *bx.never_run(bx.PORTED)), bx_laid=True)
+    not_ran = (SPAN, *bx.never_run_beside((our_span(overlay(code)),)))      # (R-PB2-2: ours in Prtblk's ported text)
+    shore = _run(machine, until, arm, laid, spans_of(laid), not_ran, bx_laid=True)
     assert shore.own, f"{machine.label}: the run never executed our code"
     return shore
 

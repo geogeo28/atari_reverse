@@ -81,6 +81,7 @@ EVERY_JMP_INTO_THE_ROM = {"head": {}, "blob": {0xfc03b6: 1, 0xfc03e0: 1}, "displ
                           "bx jump 0xfc4d02": {0xfcdf8a: 1}, "bx jump 0xfc1f08": {0xfce066: 1},
                           "bx jump 0xfc1f52": {0xfce0b0: 1}, "bx jump 0xfc1f6c": {0xfce0cc: 1},
                           "bx jump 0xfc41a4": {0xfcde08: 1}, "bx jump 0xfc41f0": {0xfcde46: 1},
+                          "bx jump 0xfc31fa": {0xfce16c: 1},
                           "bx jump 0xfc4230": {0xfcddd0: 1}, "bx jump 0xfc425e": {0xfcddec: 1}}
 NOT_A_SLICE_START = 0xfc0454            # inside B6's own span: an exit there is no slice's start
 APPENDED_EXIT = 0xfc0460
@@ -373,6 +374,27 @@ def test_a_chain_of_ours_that_enters_a_linked_entry_no_chain_takes_is_refused(co
     with pytest.raises(boot.Refused, match="entered a linked entry no chain takes"):
         bc._vet_who_ran("a case", (*ours[:-1], leaked))
 
+
+
+def test_r_pb2_2_exempts_each_overlay_s_own_window_on_the_step_laying_it_and_nothing_more(cold_pair):
+    """R-PB2-2's red kept: the byte just past each overlay laid in Prtblk's ported text is still the ROM's ported BX text
+    (a cycle there refused on every step), and each window's own cycles are refused on any step that does not lay it —
+    accepted, measured 0 or not, only on the step that does."""
+    _rom, ours = cold_pair
+    held = bc.spans()["the ROM's ported BX text"]
+    for name, (lo, hi) in bc.overlay_windows().items():
+        assert not any(held_lo < hi and lo < held_hi for held_lo, held_hi in held), name
+        assert any(held_lo <= hi < held_hi for held_lo, held_hi in held), f"{name}: the byte past it ({hi:#x}) not held"
+        assert bc.spans()[bc.under_overlay(name)] == ((lo, hi),)
+        for at, step in enumerate(ours):
+            for span, cycles in ((bc.under_overlay(name), 40), ("the ROM's ported BX text", 4)):
+                leaked = step._replace(spent={**step.spent, span: step.spent[span] + cycles})
+                steps = (*ours[:at], leaked, *ours[at + 1:])
+                if span == bc.under_overlay(name) and name in bc.OVERLAY_OF[step.name]:
+                    bc._vet_who_ran("a case", steps)
+                    continue
+                with pytest.raises(boot.Refused, match=f"our step {step.name} ran the ROM's ported code"):
+                    bc._vet_who_ran("a case", steps)
 
 def test_the_union_of_the_ported_spans_is_every_slice_s(cold_pair):
     """Every span the boot ports is in the union, and ours spends none of it in any step (the vet ran: measured 0)."""

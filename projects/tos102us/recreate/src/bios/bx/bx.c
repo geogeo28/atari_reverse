@@ -52,7 +52,6 @@
 /* A value handed in by a register (an empty asm that sets it): the caller's D0 into the probe, or into put_char and
  * put_string (whose ROM keeps the caller's D0 high word: B1 of review RPB1). No instruction. */
 #define HANDED_IN(variable, constraint) __asm__ volatile ("" : constraint(variable))
-#define WORD_MASK 0xffffu
 
 register volatile uint8_t *mfp __asm__("a2");    /* prime's `lea $fffffa01,a2`: left to the caller, as the ROM's */
 
@@ -298,7 +297,6 @@ ONE_EXIT void bx_console_reinit(void)
 
 /* A word parked on the stack for the BIOS routine (Alcyon's word argument, `move.w`: it sets the flags). */
 #define PUSH_WORD(value) __asm__ volatile ("move.w %0,-(%%sp)" : : "d"(value) : "cc", "memory")
-#define ALCYON_WORD_SHIFT 16    /* Alcyon's word argument: the top word of the long slot GCC passes */
 /* Each helper IS a ROM entry the ROM's Prtblk calls (through its jump): inlined into its caller, it would be a copy. */
 #define AN_ENTRY __attribute__((noinline))
 /* D0 with its low word replaced, its high word kept: the ROM's word-sized moves into D0. */
@@ -337,9 +335,8 @@ AN_ENTRY uint32_t bx_prtblk_aux_out(uint32_t d0_with_character)
     return output_through(SYSVAR_PRV_AUX, d0_with_character);
 }
 
-/* put_char's and put_string's 0: the ROM's `clr.w d0`, its high word the last output's — the printer driver's (it writes
- * D0 whole), or on AUX: the caller's carried through. */
-#define LOW_WORD_CLEARED(answer) ((answer) & ~(uint32_t)WORD_MASK)
+/* put_char's and put_string's 0 is HIGH_WORD (bx.h): the ROM's `clr.w d0`, its high word the last output's — the printer
+ * driver's (it writes D0 whole), or on AUX: the caller's carried through. */
 
 /* $fc41a4 — put_char: the byte of its word argument (the long's high word), sign-extended into D0's low word over the
  * caller's high word (the ROM's `move.b 9(a6),d0 / ext.w d0`), to the printer — -1 when the output answers 0 (the driver
@@ -366,7 +363,7 @@ AN_ENTRY uint32_t bx_prtblk_put_char(uint32_t word_argument)
     } else {
         answer = bx_prtblk_aux_out(character);
     }
-    return LOW_WORD_CLEARED(answer);
+    return HIGH_WORD(answer);
 }
 
 /* put_string's call of put_char — the argument built, the call, the pop: D0 goes in live (put_char reads its high word, and
@@ -397,7 +394,7 @@ SIZE_TIGHT AN_ENTRY uint32_t bx_prtblk_put_string(const int8_t *volatile string)
                       "jne %l1"
                       : : "d"(answer) : "cc" : refused);
     }
-    return LOW_WORD_CLEARED(answer);
+    return HIGH_WORD(answer);
 refused:
     return BX_PRTBLK_FAILED;
 }

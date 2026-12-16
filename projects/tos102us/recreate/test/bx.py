@@ -115,6 +115,7 @@ PORTED = {                              # {ROM entry: Ported}
     PRTBLK_PUT_STRING: Ported("bx_prtblk_put_string", (PRTBLK_PUT_STRING, CONSTANTS["BX_ROM_PRTBLK_LST_STAT"])),
     PRTBLK_LST_OUT: Ported("bx_prtblk_lst_out", (PRTBLK_LST_OUT, CONSTANTS["BX_ROM_PRTBLK_AUX_STAT"])),
     PRTBLK_AUX_OUT: Ported("bx_prtblk_aux_out", (PRTBLK_AUX_OUT, CONSTANTS["BX_ROM_PRTBLK_HELPERS_END"])),
+    CONSTANTS["BX_ROM_PRTBLK"]: Ported("bx_prtblk", (CONSTANTS["BX_ROM_PRTBLK"], CONSTANTS["BX_ROM_PRTBLK_END"])),
 }
 
 
@@ -155,6 +156,15 @@ def never_run(ported):
     return tuple((entry + STUB_BYTES, port.rom_text[1]) for entry, port in sorted(ported.items()))
 
 
+def never_run_beside(windows, ported=None):
+    """`never_run` with each of `windows` cut out — R-PB2-2: a boot overlay laid in Prtblk's ported text is OURS on the
+    run that lays it (until BIND relinks it), every byte past it still the ROM's."""
+    spans = never_run(PORTED if ported is None else ported)
+    for cut_lo, cut_hi in windows:
+        spans = tuple(piece for lo, hi in spans for piece in ((lo, min(hi, cut_lo)), (max(lo, cut_hi), hi)) if piece[0] < piece[1])
+    return spans
+
+
 # ---- THE CALLS: Tier 1 case machines, entered at the ROM entry -------------------------------------------------------------
 # `Call`: the ROM `entry` the call is made at (the dispatcher's, Bconin), its entry registers, the case's `pokes` (the
 # arguments at `abi.FIRST_ARG` among them), the hardware it declares, and the ROM `driver` the device table in RAM reaches
@@ -167,10 +177,15 @@ def never_run(ported):
 # of the machine it declares (a Mega ST's chip, the capture's plain ST), appended to `CALL_LABEL`; and (BX4b, R-BX4b-1) the
 # SR an INTERRUPTED call is entered at (`frame`: a LABELLED STAGING — the exception frame a 68000 stacks, the caller's SR
 # over `RETURNS_TO`, in place of the return address; `machine_of`), and the key of its dead frames' window where a row runs
-# deeper than its driver's other rows (`window`, `CALL_FRAMES`: Gettime's wait, past the poll its stop rows never reach).
+# deeper than its driver's other rows (`window`, `CALL_FRAMES`: Gettime's wait, past the poll its stop rows never reach);
+# and (PB2, R-PB2-1) the registers a row does NOT hold at the return (`masked`): Prtblk's own D1 / A1, only on a row whose
+# ROM value is Prtblk's internal one (`MASKED_BY_R_PB2_1`; `test_bx` refuses a mask the row does not need).
 Call = namedtuple("Call", "entry registers pokes driver psg_seed hw_seed io_seed port stop faults schedule budget label frame "
-                          "window",
-                  defaults=(None, None, None, None, None, False, None, None, None, None, None))
+                          "window masked",
+                  defaults=(None, None, None, None, None, False, None, None, None, None, None, {}))
+MASK_LABEL = "R-PB2-1: XBIOS trap scratch, Prtblk's internal D1/A1"
+MASKED_BY_R_PB2_1 = ("d1", "a1")        # the only registers R-PB2-1 lets a row mask: `masked` maps each to MASK_LABEL
+A1_MASKED, D1_MASKED = {"a1": MASK_LABEL}, {"d1": MASK_LABEL}
 
 
 # ---- THE PROBE'S BUS ERROR (BX2; rulings D5 "Harness-local", R-BX2-1) -----------------------------------------------------
@@ -596,12 +611,14 @@ PRINTER_SEEDS = dict(psg_seed=PRINTER_PSG_SEED, hw_seed={addrs.MFP_GPIP: GPIP_BU
 PRINTER_BUSY_SEEDS = dict(psg_seed=PRINTER_PSG_SEED, hw_seed={addrs.MFP_GPIP: GPIP_BUSY})
 
 
-def prtblk_call(block, source, seeds, port, label, pokes=(), **declared):
+def prtblk_call(block, source, seeds, port, label, pokes=(), d5=None, **declared):
     """The ROM's Prtblk entered over `block` (its fields, `PRTBLK_BLOCK_FORMAT`) printing `source`, `seeds` the port's
-    chips, `port` the helper the row exercises; D0 / A5 the dispatcher's (clock_call's precedent)."""
+    chips, `port` the helper the row exercises; D0 / A5 the dispatcher's (clock_call's precedent), and D5 (PB2) a trap
+    caller's where given (the dispatcher keeps it)."""
     staged = {PRTBLK_BLOCK_AT: struct.pack(PRTBLK_BLOCK_FORMAT, *block), PRTBLK_SOURCE_AT: source,
               addrs.SYSVAR_DUMPFLG: struct.pack(">h", PRTBLK_PRINTING), **case.args(">I", PRTBLK_BLOCK_AT), **dict(pokes)}
-    return Call(PRTBLK, {"d0": PRTBLK, "a5": 0}, staged, PRTBLK, port=port, label=label, **seeds, **declared)
+    registers = {"d0": PRTBLK, "a5": 0, **({"d5": d5} if d5 is not None else {})}
+    return Call(PRTBLK, registers, staged, PRTBLK, port=port, label=label, **seeds, **declared)
 
 
 def text_block(count, port):
@@ -613,7 +630,7 @@ def text_call(count, port, label, first=TEXT_FIRST, tsr=None, **declared):
     """Prtblk in text mode, `count` bytes from `first` ("ABC..." by default) to `port` — the printer's chips, or AUX:'s
     TSR (`tsr`: by default empty, read three times a byte)."""
     seeds = PRINTER_SEEDS if port == PORT_PRINTER else dict(
-        io_seed={addrs.MFP_TSR: tsr or [TSR_EMPTY] * (TSR_OUT_READS * count)})
+        io_seed={addrs.MFP_TSR: tsr or [TSR_EMPTY] * (TSR_OUT_READS * count)} if count or tsr else None)
     return prtblk_call(text_block(count, port), bytes(range(first, first + count)), seeds, PRTBLK_PUT_CHAR, label,
                        **declared)
 
@@ -680,13 +697,256 @@ CALLS.update({
     PRT_TEXT_EIGHT: text_call(8, PORT_PRINTER, PRINTER_LABEL),
     AUX_TEXT_ONE: text_call(1, PORT_AUX, AUX_LABEL),
     AUX_TEXT_EIGHT: text_call(8, PORT_AUX, AUX_LABEL),
-    PRT_GRAPHICS: graphics_call(),
+    PRT_GRAPHICS: graphics_call(masked=A1_MASKED),
     PRT_ALT_HELP: text_call(8, PORT_PRINTER, PRINTER_LABEL, schedule=alt_help_schedule()),
     PRT_TIMED_OUT: prtblk_call(text_block(1, PORT_PRINTER), bytes([TEXT_FIRST]), PRINTER_BUSY_SEEDS, PRTBLK_PUT_CHAR,
                                PRINTER_BUSY_LABEL, schedule=printer_timeout_schedule()),
     AUX_TEXT_BUSY: text_call(1, PORT_AUX, AUX_BUSY_LABEL, first=HIGH_BYTE, tsr=[TSR_SENDING]),
-    PRT_GRAPHICS_TIMED_OUT: graphics_call(PRINTER_BUSY_SEEDS, PRINTER_BUSY_LABEL, schedule=printer_timeout_schedule()),
+    PRT_GRAPHICS_TIMED_OUT: graphics_call(PRINTER_BUSY_SEEDS, PRINTER_BUSY_LABEL, schedule=printer_timeout_schedule(),
+                                          masked=D1_MASKED),
 })
+
+# ---- PB2: PRTBLK'S OWN ARMS, through OUR Prtblk (R-PB-1..6, R-PB2-1) ---------------------------------------------------------
+# Every row above runs our Prtblk too, now that it is ported (its jump at `$fc31fa`). These reach the arms the nine do not,
+# each through mechanisms the rows already use: the block's fields, its pens and source and masks in the claimed band, the
+# entry registers the dispatcher leaves, and R-PB-4's labelled schedule on `_hz_200` — at the printer's RETRY WINDOW for a
+# refusal at a chosen byte (the driver answers 0 at once while `_hz_200` is within 1,000 ticks of its last timeout, `$e84`:
+# `_hz_200` := 0 at the byte's first read, `$fc209a`; an idle printer's driver reads it twice a byte, `$fc209a` / `$fc20aa`).
+PRTBLK_MASKS_AT = PRTBLK_BAND_AT + 0x60         # a block's own halftone masks (18 bytes: the ROM's table's span, $fd2f7e on)
+RES_LOW, RES_MEDIUM = 0, 1
+DST_DRAFT = 1
+TYPE_ATARI_COLOUR, TYPE_DAISY, TYPE_EPSON = 1, 2, 3
+PORT_REFUSED = 2                        # past AUX: (`cmpi.w #1 / bls`)
+CALLERS_D5 = 0x80001234                 # a trap caller's D5 (the dispatcher keeps it): the ROM's argument slot at entry, so
+                                        # the flags its exit's `tst.l (sp)+` leaves before any call (N set)
+HZ_200_READS_A_BYTE = 2
+RETRY_WINDOW_TICK = 0                   # `_hz_200` := 0: `- $e84` (0) under the driver's 1,000
+PRINTER_REFUSES_LABEL = "the snapshot's printer driver, idle — then inside its retry window at the chosen byte (R-PB-4's schedule)"
+
+
+def printer_refuses_at(byte):
+    """R-PB-4's schedule at the printer's retry window: the `byte`th byte (1-based) the dump sends is refused at once."""
+    return ({"read": addrs.SYSVAR_HZ_200, "nth": HZ_200_READS_A_BYTE * (byte - 1) + 1, "addr": addrs.SYSVAR_HZ_200,
+             "width": boot.LONG_BYTES, "value": RETRY_WINDOW_TICK},)
+
+
+def screen_of(width, height, planes, left=0, right=0, pattern=None):
+    """A source of `height` lines in the ROM's line geometry (`(left + width + right) * planes / 16` words a line), each
+    word `pattern(line, word)` (by default the 16x8 block's bytes)."""
+    words = (left + width + right) * planes // 16
+    pattern = pattern or (lambda line, word: (GRAPHICS_SCREEN_EVERY_THIRD << 8 | GRAPHICS_SCREEN_BYTE) ^ (line * 0x1111 + word))
+    return b"".join(struct.pack(">H", pattern(line, word) & WORD_MASK) for line in range(height) for word in range(words))
+
+
+def low_res_pens(line, word):
+    """Low res, 16 pixels a line in four interleaved plane words: pixel x of line y the pen (8y + x) mod 16."""
+    plane, pixels = word % 4, word // 4
+    return sum(1 << (15 - x) for x in range(16) if ((8 * line + 16 * pixels + x) % 16) >> plane & 1)
+
+
+def medium_res_pens(line, word):
+    """Medium res, two plane words a group of 16: pixel x of line y the pen (x + y) mod 4."""
+    plane, pixels = word % 2, word // 2
+    return sum(1 << (15 - x) for x in range(16) if ((16 * pixels + x + line) % 4) >> plane & 1)
+
+
+# Sixteen pens over every arm of the reduction: white, black, a grey, each component alone and in pairs, dark red-green
+# ($641, $660: hues 6 under white), bright red-green ($750, top 8), and $726, whose luminance (394) sits within a red
+# weight of the next hundred — a weight one off moves its floor.
+MIXED_PALETTE = struct.pack(">16H", 0x777, 0x000, 0x333, 0x700, 0x070, 0x007, 0x770, 0x077, 0x707, 0x660, 0x641, 0x750,
+                            0x765, 0x726, 0x123, 0xfff)
+CLEAR_BACKGROUND_PALETTE = struct.pack(">16H", 0x776, *[0] * 15)   # palette 0's bit 0 clear: high res's background 0
+OWN_MASKS = bytes((0x81, 0x42, 0x24, 0x18, 0xff, 0x00, 0x55, 0xaa, 0x0f, 0xf0, 0x33, 0xcc, 0x01, 0x80, 0x7e, 0xe7, 0x11, 0x88))
+
+
+PLANES_OF = {RES_LOW: CONSTANTS["BX_PRTBLK_LOW_PLANES"], RES_MEDIUM: CONSTANTS["BX_PRTBLK_MEDIUM_PLANES"],
+             RES_HIGH: CONSTANTS["BX_PRTBLK_HIGH_PLANES"]}
+
+
+def prtblk_graphics(width, height, res=RES_HIGH, kind=TYPE_ATARI_MONO, dest=DST_FINAL, offset=0, left=0, right=0, source=None,
+                    screen=None, palette=GRAPHICS_PALETTE, masks=None, port=PORT_PRINTER, seeds=None, label=None,
+                    masked=A1_MASKED, **declared):
+    """Prtblk over a graphics block: its fields, its screen (by default `screen_of`), its pens, its own masks if given
+    (else the ROM's default: the trim) — to the printer, idle unless `seeds` says otherwise. A1 MASKED by default
+    (R-PB2-1): the band loop's own table pointer, which the ROM leaves there and ours does not hold."""
+    planes = PLANES_OF.get(res, CONSTANTS["BX_PRTBLK_HIGH_PLANES"])
+    source = PRTBLK_SOURCE_AT if source is None else source
+    screen = screen_of(width, height, planes, left, right) if screen is None else screen
+    block = (source, offset, width, height, left, right, res, dest, PRTBLK_PALETTE_AT, kind, port,
+             PRTBLK_MASKS_AT if masks else 0)
+    pokes = {PRTBLK_PALETTE_AT: palette, **({PRTBLK_MASKS_AT: masks} if masks else {})}
+    staged_screen = screen if source == PRTBLK_SOURCE_AT else bytes(source - PRTBLK_SOURCE_AT) + screen
+    return prtblk_call(block, staged_screen, seeds or PRINTER_SEEDS, PRTBLK, label or PRINTER_LABEL, pokes,
+                       budget=IKBD_PACKET_INSNS, window=PRTBLK_GRAPHICS_WINDOW, masked=masked, **declared)
+
+
+def refused_block(**fields):
+    """A one-row high-res block with one field past its range: refused before any output."""
+    block = dict(source=PRTBLK_SOURCE_AT, offset=0, width=8, height=1, left=0, right=0, res=RES_HIGH, dest=DST_FINAL,
+                 palette=PRTBLK_PALETTE_AT, kind=TYPE_ATARI_MONO, port=PORT_PRINTER, masks=0)
+    block.update(fields)
+    return prtblk_call(tuple(block.values()), b"", PRINTER_SEEDS, PRTBLK, PRINTER_LABEL, d5=CALLERS_D5)
+
+
+TWO_BANDS = 16                          # high res: two full bands of eight rows
+ALT_HELP_AT_SECOND_BAND = 2             # `_dumpflg`'s second test: the band loop's top, before its second band
+FULL_AND_SHORT = 12                     # ...a full band, then a short one of four (its line feeds the short band's)
+SHORT_BAND = 4
+COLOUR_ROWS, COLOUR_WIDTH = 1, 8        # a colour block's three passes inside R-PB-3's 60,000: 16x1 through the trim is over
+HIGH_WIDTH = 16                         # high res: one word a line (`(left + width + right) / 16`)
+TRIM_WIDTH = 24                         # the trim's first column, `width / 16 - 1` words in at bit `15 - width % 16`: word 0's
+TRIM_LINE = (0x00ff, 0xfffe)            # bit 8 — its bits 8..15 blank (a pen not the background's), then back across the word
+TRIM_BLANK_COLUMNS = 9                  # boundary to the word before (the line above's last: bit 0 blank, bit 1 not)
+
+
+def trim_screen():
+    """The trim's staging: the 24-wide lines (32 with the right margin), the source two bytes in (the word before row 0's
+    the band's zeros, blank)."""
+    return b"".join(struct.pack(">2H", *TRIM_LINE) for _line in range(8))
+
+
+REFUSED_PORT = "Prtblk, port 2: refused before any output — D0 -1, the flags the caller's D5's (the slot's `tst.l`)"
+REFUSED_TYPE = "Prtblk, type 4: refused (-1) before the flags"
+REFUSED_DEST = "Prtblk, destination resolution 2: refused (-1)"
+REFUSED_RES = "Prtblk, source resolution 3: refused (-1)"
+REFUSED_OFFSET = "Prtblk, offset 8: refused (-1)"
+REFUSED_DAISY = "Prtblk, type 2 (daisy wheel): refused (-1) after the flags are set"
+AUX_TEXT_NONE = "Prtblk, text mode, no bytes to AUX: — D0 the dispatcher's high word over 0, the flags the caller's D5's"
+G_DRAFT = "Prtblk, a 16x8 high-res block to PRT:, draft: two passes"
+G_EPSON = "Prtblk, a 16x8 high-res block to PRT:, Epson: half the bytes a column, an odd column's last byte again"
+G_EPSON_DRAFT = "Prtblk, the 16x8 block to PRT:, Epson asked draft: printed final"
+G_LOW = "Prtblk, a 16x4 low-res block to PRT:, mono: sixteen pens' luminance, the trim through the pens' floors"
+G_MEDIUM = "Prtblk, a 16x4 medium-res block to PRT:, mono: two planes"
+G_COLOUR = "Prtblk, an 8x1 low-res block to PRT: through its own masks, colour: three passes, yellow / magenta / cyan, the black ribbon after"
+G_COLOUR_HIGH = "Prtblk, a 16x8 high-res block to PRT:, colour asked: high res prints one pass, no ribbon"
+G_MASKS = "Prtblk, the 16x8 high-res block to PRT: through its own masks — no trim"
+G_ODD = "Prtblk, a 16x8 high-res block to PRT: from an odd source at offset 3, margins left and right"
+G_BANDS = "Prtblk, a 16x12 high-res block to PRT:: a full band, then a short band's line feeds"
+G_EPSON_SHORT = "Prtblk, a 16x4 high-res block to PRT:, Epson: one short band, Epson's line feeds"
+G_TRIM = "Prtblk, a 24x8 high-res block to PRT:: the trim's nine blank columns, back across a word boundary"
+G_ALL_BLANK = "Prtblk, a blank 16x8 high-res block to PRT:: every column trimmed, a count of 0"
+G_BACKGROUND = "Prtblk, the 16x8 high-res block to PRT: with palette 0's bit clear: the background pen 0"
+G_ALT_HELP = ("Prtblk, a 16x16 high-res block to PRT: with Alt-Help pressed again before its second band (R-BX-8: `_dumpflg` "
+              "written at its second test) — the trailer, D0 0")
+CALLS.update({
+    REFUSED_PORT: refused_block(port=PORT_REFUSED),
+    REFUSED_TYPE: refused_block(kind=TYPE_EPSON + 1),
+    REFUSED_DEST: refused_block(dest=DST_DRAFT + 1),
+    REFUSED_RES: refused_block(res=RES_HIGH + 1),
+    REFUSED_OFFSET: refused_block(offset=CONSTANTS["BX_PRTBLK_MAX_OFFSET"] + 1),
+    REFUSED_DAISY: refused_block(kind=TYPE_DAISY),
+    AUX_TEXT_NONE: text_call(0, PORT_AUX, AUX_LABEL, d5=CALLERS_D5),
+    G_DRAFT: prtblk_graphics(HIGH_WIDTH, 8, dest=DST_DRAFT),
+    G_EPSON: prtblk_graphics(HIGH_WIDTH, 8, kind=TYPE_EPSON),
+    G_EPSON_DRAFT: prtblk_graphics(HIGH_WIDTH, 8, kind=TYPE_EPSON, dest=DST_DRAFT),
+    G_LOW: prtblk_graphics(HIGH_WIDTH, 4, res=RES_LOW, screen=screen_of(HIGH_WIDTH, 4, 4, pattern=low_res_pens),
+                           palette=MIXED_PALETTE),
+    G_MEDIUM: prtblk_graphics(HIGH_WIDTH, 4, res=RES_MEDIUM, screen=screen_of(HIGH_WIDTH, 4, 2, pattern=medium_res_pens),
+                              palette=MIXED_PALETTE),
+    G_COLOUR: prtblk_graphics(COLOUR_WIDTH, COLOUR_ROWS, res=RES_LOW, kind=TYPE_ATARI_COLOUR, right=COLOUR_WIDTH, masks=OWN_MASKS,
+                              screen=screen_of(COLOUR_WIDTH, COLOUR_ROWS, 4, right=COLOUR_WIDTH, pattern=low_res_pens),
+                              palette=MIXED_PALETTE),
+    G_COLOUR_HIGH: prtblk_graphics(HIGH_WIDTH, 8, kind=TYPE_ATARI_COLOUR),
+    G_MASKS: prtblk_graphics(HIGH_WIDTH, 8, masks=OWN_MASKS),
+    G_ODD: prtblk_graphics(HIGH_WIDTH, 8, offset=3, left=8, right=8, source=PRTBLK_SOURCE_AT + 1),
+    G_BANDS: prtblk_graphics(HIGH_WIDTH, FULL_AND_SHORT),
+    G_EPSON_SHORT: prtblk_graphics(HIGH_WIDTH, SHORT_BAND, kind=TYPE_EPSON),
+    G_TRIM: prtblk_graphics(TRIM_WIDTH, 8, right=8, source=PRTBLK_SOURCE_AT + 2, screen=trim_screen()),
+    G_ALL_BLANK: prtblk_graphics(HIGH_WIDTH, 8, screen=bytes(2 * 8), masked={}),   # (no column: A1 never the table's)
+    G_BACKGROUND: prtblk_graphics(HIGH_WIDTH, 8, palette=CLEAR_BACKGROUND_PALETTE),
+    G_ALT_HELP: prtblk_graphics(HIGH_WIDTH, TWO_BANDS, schedule=({"read": addrs.SYSVAR_DUMPFLG, "nth": ALT_HELP_AT_SECOND_BAND,
+                                                        "addr": addrs.SYSVAR_DUMPFLG, "width": 2, "value": ALT_HELP_AGAIN},)),
+})
+
+# EACH OUTPUT'S REFUSAL (R-PB-4's schedule at the retry window, `printer_refuses_at`): the byte, counted in the ROM's own
+# stream for the block (`test_bx` reads the stream off the ROM's run and pins each site's byte) — Prtblk -1 after each but
+# the trailer's and the colour end's, whose answers it does not test (D0 the refused put_string's high word, `_dumpflg` -1).
+ATARI_BLOCK = dict(width=HIGH_WIDTH, height=8)          # PRT_GRAPHICS's: ESC Y, NLO, NHI, 32 data, CR, feeds, the trailer
+COLOUR_BLOCK = dict(width=COLOUR_WIDTH, height=COLOUR_ROWS, res=RES_LOW, kind=TYPE_ATARI_COLOUR, right=COLOUR_WIDTH,
+                    masks=OWN_MASKS, palette=MIXED_PALETTE)   # G_COLOUR's: three passes, each its ribbon's escape first
+HELD = {}                               # a refusal before the band loop's first column: A1 not yet its table's
+FIRST_COLUMN_BYTE = 5                   # past the graphics escape's two bytes and its count's two
+# (the retry window's refusal writes D0 / D2 alone: D1 is the column's own shift count, Prtblk's, on the ROM's shore)
+FIRST_COLUMN_MASKED = {**D1_MASKED, **A1_MASKED}
+REFUSED_AT = {  # name: (the block, the refused byte[, the masked registers: by default A1_MASKED])
+    "the graphics escape's second byte": (ATARI_BLOCK, 2, HELD),
+    "the count's low byte": (ATARI_BLOCK, 3, HELD),
+    "the count's high byte": (ATARI_BLOCK, 4, HELD),
+    "the first column's first byte": (ATARI_BLOCK, FIRST_COLUMN_BYTE, FIRST_COLUMN_MASKED),
+    "the pass's CR": (ATARI_BLOCK, 37),
+    "the pass's feed escape": (ATARI_BLOCK, 38),
+    "the pass's line feed": (ATARI_BLOCK, 41),
+    "the final feed's escape": (ATARI_BLOCK, 42),
+    "the final feed's line feed": (ATARI_BLOCK, 45),
+    "the band's feed escape": (ATARI_BLOCK, 46),
+    "the band feed's line feed": (ATARI_BLOCK, 48),
+    "the trailer (not tested)": (ATARI_BLOCK, 49),
+    "Epson's odd column's repeated byte": (dict(width=HIGH_WIDTH, height=8, kind=TYPE_EPSON), 7),
+    "the short band's feed escape": (dict(width=HIGH_WIDTH, height=SHORT_BAND, kind=TYPE_EPSON), 122),
+    "the short band's line feed": (dict(width=HIGH_WIDTH, height=SHORT_BAND, kind=TYPE_EPSON), 125),
+    "the colour escape": (COLOUR_BLOCK, 1),
+    "the magenta escape": (COLOUR_BLOCK, 41),
+    "the cyan escape": (COLOUR_BLOCK, 81),
+    "the colour end (not tested)": (COLOUR_BLOCK, 139),
+}
+
+
+def refused_graphics(width, height, byte, **fields):
+    screen = (screen_of(width, height, 4, right=fields["right"], pattern=low_res_pens) if fields.get("res") == RES_LOW
+              else None)
+    return prtblk_graphics(width, height, screen=screen, label=PRINTER_REFUSES_LABEL, schedule=printer_refuses_at(byte),
+                           **fields)
+
+
+REFUSED_SITES = {f"Prtblk, the printer refusing {site} (byte {byte}; R-PB-4's retry window)":
+                 refused_graphics(**block, byte=byte, masked=masked[0] if masked else A1_MASKED)
+                 for site, (block, byte, *masked) in REFUSED_AT.items()}
+CALLS.update(REFUSED_SITES)
+
+# BOTH DARK ARMS (review RPB2's B1): G_COLOUR's 8x1 shape, its eight pixels pens 0-7 — dark red-green ($660, $641: hue 6
+# under white) twice each, then black and the primaries — so the magenta and the cyan pass each take their dark row's
+# `andi` (DARK_DOT_ONE / DARK_DOT_OTHER) as well as the plain one — through DARK_MASKS, whose pairs for those pens'
+# floors (0, 1) hold bit 0 and bit 2 apart in both bytes, and whose pairs for the tops OR-ed over them (7, 8) hold neither:
+# each `andi` operand shows (under OWN_MASKS a swapped or lost operand left everything equal). Pen 8 blue: the 1x2 row's
+# second line (pixel 0 pen 8) runs OUR colour loop's second row — GCC's rotated loop head, which a one-row band never
+# reaches — on a hue whose yellow test is not its first row's. (The last pen, $123, is CLAMPED_LOW's: see there.)
+DARK_RED_GREEN_PALETTE = struct.pack(">16H", 0x660, 0x641, 0x660, 0x641, 0x000, 0x700, 0x070, 0x007, 0x007, *[0x777] * 6, 0x123)
+DARK_FLOOR_PAIRS, DARK_TOP_PAIRS = bytes((0x81, 0x44, 0x84, 0x41)), bytes((0x40, 0x80, 0x10, 0x20))
+DARK_MASKS = DARK_FLOOR_PAIRS + OWN_MASKS[len(DARK_FLOOR_PAIRS):-len(DARK_TOP_PAIRS)] + DARK_TOP_PAIRS
+TWO_COLOUR_ROWS, ONE_COLUMN = 2, 1      # the cheapest colour band of two rows: one column, the word's other fifteen right
+G_COLOUR_DARK = "Prtblk, the 8x1 low-res colour block to PRT: over dark red-green pens: the magenta and cyan passes' dark rows"
+G_COLOUR_TWO_ROWS = "Prtblk, a 1x2 low-res colour block to PRT: over dark red-green pens: the colour pass's second row"
+
+
+def colour_graphics(width, height, palette):
+    """A colour block of COLOUR_BLOCK's kind `width` x `height` through DARK_MASKS, its line padded right to a word, pens
+    `low_res_pens`."""
+    right = HIGH_WIDTH - width
+    return prtblk_graphics(**{**COLOUR_BLOCK, "width": width, "height": height, "right": right, "palette": palette,
+                              "masks": DARK_MASKS},
+                           screen=screen_of(width, height, CONSTANTS["BX_PRTBLK_LOW_PLANES"], right=right, pattern=low_res_pens))
+
+
+CALLS[G_COLOUR_DARK] = colour_graphics(COLOUR_WIDTH, COLOUR_ROWS, DARK_RED_GREEN_PALETTE)
+CALLS[G_COLOUR_TWO_ROWS] = colour_graphics(ONE_COLUMN, TWO_COLOUR_ROWS, DARK_RED_GREEN_PALETTE)
+
+# THE WIDTH CLAMPS AND THE COUNT'S HIGH BYTE (review RPB2's B1): both settled before the first column, so a block too wide
+# for R-PB-3's budget run whole is refused at its first column's first byte — the escape and the count sent, nothing more.
+# Each through its own masks (no trim: the count the width's). CLAMPED_LOW's palette ends in a pen not white ($123), so
+# the mono reduction leaves through its luminance arm — our code's second loop exit, which MIXED_PALETTE's white last
+# pen never takes.
+WIDE_COUNT = "Prtblk, a 128x1 high-res block to PRT: refused at its first column: the count 256, its high byte 1"
+CLAMPED_LOW = "Prtblk, a 400x1 low-res block to PRT: refused at its first column: the width clamped to 320, the count 1,280"
+CLAMPED_HIGH = "Prtblk, a 700x1 high-res block to PRT: refused at its first column: the width clamped to 640, the count 1,280"
+WIDE_COUNT_COLUMNS = 128                # high res two bytes a column: a count of 256, past its low byte
+WIDER_THAN_LOW, WIDER_THAN_ANY = 400, 700   # past each clamp (320, 640)
+WIDE_BLOCKS = {  # name: the block's fields
+    WIDE_COUNT: dict(width=WIDE_COUNT_COLUMNS, height=1),
+    CLAMPED_LOW: dict(width=WIDER_THAN_LOW, height=1, res=RES_LOW, right=0, palette=DARK_RED_GREEN_PALETTE),
+    CLAMPED_HIGH: dict(width=WIDER_THAN_ANY, height=1),
+}
+CALLS.update({name: refused_graphics(**block, byte=FIRST_COLUMN_BYTE, masks=OWN_MASKS, masked=FIRST_COLUMN_MASKED)
+              for name, block in WIDE_BLOCKS.items()})
 
 def clock_stamp(digits, combine=int.__add__):
     """The DOS date (high) and time (low) the ROM's read makes of `digits` (buffer[0..12]): each field two digits, tens
@@ -839,7 +1099,13 @@ def ours(name, body=None, ported=None, calls=None):
 CALL_FRAMES = {DEVICE_DRIVERS[DEVICE_RS232]: 0xc, DEVICE_DRIVERS[DEVICE_PRINTER]: 0x28, addrs.XCONOUT_RS232: 0xe,
                BLITMODE: 0x12, LINEA_SET_VECTORS: 0, addrs.XBIOS_SETSCREEN: 0x28, addrs.VDI_ROM_SETRES: 0x36,
                GETTIME: 0x4, SETTIME: 0xc, RTC_GETTIME: 0x4, RTC_SETTIME: 0x4, addrs.ISR_ACIA: 0x48,
-               GETTIME_WAIT_WINDOW: 0x8, PRTBLK: 0x7e, PRTBLK_GRAPHICS_WINDOW: 0x8a}
+               GETTIME_WAIT_WINDOW: 0x8, PRTBLK: 0x8c, PRTBLK_GRAPHICS_WINDOW: 0x94}
+# ...THE TWO PRTBLK WINDOWS WIDENED TO OUR DEPTH — A LABELLED MASK (R-PB-2, the user 2026-12-15): our Prtblk's frame (its
+# `link` and eight-register save, the C's, over the ROM's five) lies deeper than the ROM's, so each window is the deepest of
+# EITHER shore's runs (`test_bx` pins both shores' depths, the ROM's beside ours), not the ROM's alone: text 0x7e -> 0x8c,
+# graphics 0x8a -> 0x94. The bytes between are our dead frames, held by nothing.
+PRTBLK_WIDENED_WINDOWS = {PRTBLK: "R-PB-2: widened to our Prtblk's measured depth (the ROM's 0x7e)",
+                          PRTBLK_GRAPHICS_WINDOW: "R-PB-2: widened to our Prtblk's measured depth (the ROM's 0x8a)"}
 # ...and a call that TRAPS (setres's `trap #14` to Setscreen) leaves the ROM dispatcher's register save below `savptr`, which
 # the trap machine stages at `gemdos.SAVPTR_AT` (`vdi_screen.trap_pokes`): exactly its 46 bytes, the gap between the two
 # windows held (review RBX3's M3: one window down to the save would hide ~1.5 KB of it).
@@ -858,11 +1124,22 @@ def frames(call):
     return ((emu.STACK_TOP - CALL_FRAMES[window_of(call)], emu.STACK_TOP), *((save_area,) if save_area else ()))
 
 
+def with_registers_masked(slice_, rom_slice, masked):
+    """`slice_` (our shore's) with each register of `masked` given the ROM's value: not held (`Call.masked`, R-PB2-1)."""
+    if not masked:
+        return slice_
+    assert set(masked) <= set(MASKED_BY_R_PB2_1) and set(masked.values()) == {MASK_LABEL}, (
+        f"{masked}: R-PB2-1 masks Prtblk's D1 / A1, labelled, and no other register")
+    registers = {**slice_.machine.registers, **{register: rom_slice.machine.registers[register] for register in masked}}
+    return slice_._replace(machine=slice_.machine._replace(registers=registers))
+
+
 def differences(name, rom, mine, calls=None):
     """Every surface our call `mine` differs from the ROM's `rom` on, by name — the floppy's rules (R-BX1-6), our `faults`
-    ledger mapped back (R-BX2-1)."""
-    return boot_floppy.slice_differences(rom.slice, with_faults_mapped(mine.slice),
-                                         frames((CALLS if calls is None else calls)[name]))
+    ledger mapped back (R-BX2-1), the call's `masked` registers (R-PB2-1) not held."""
+    call = (CALLS if calls is None else calls)[name]
+    return boot_floppy.slice_differences(rom.slice, with_registers_masked(with_faults_mapped(mine.slice), rom.slice,
+                                                                          call.masked), frames(call))
 
 
 Priced = namedtuple("Priced", "the_rom_s ours own rest jump")

@@ -272,6 +272,25 @@ OTHER_LINKED = {**{vector: link for vector, link in boot_sysvars.LINKED.items()
                 **boot_hwinit.LINKED}
 
 
+# R-PB2-2: the boot overlays laid in Prtblk's ported text (until BIND relinks them) are ours on the step that lays them.
+PRTBLK_TEXT_OVERLAYS = ("launch", "display", "late")
+
+
+def under_overlay(name):
+    return f"the ported BX text under our {name}"
+
+
+def overlay_windows():
+    """`{name: (lo, hi)}`: each of `PRTBLK_TEXT_OVERLAYS` where it is laid — its product's base and bytes."""
+    laid = products()
+    return {name: (laid[name][0], laid[name][0] + len(laid[name][1])) for name in PRTBLK_TEXT_OVERLAYS}
+
+
+def _clipped(each, window):
+    """The parts of the spans `each` inside `window`."""
+    return tuple((max(lo, window[0]), min(hi, window[1])) for lo, hi in each if max(lo, window[0]) < min(hi, window[1]))
+
+
 @functools.cache
 def spans():
     """`{name: ((lo, hi), ...)}`: every span a leg's cycles are read in."""
@@ -298,7 +317,9 @@ def spans():
         # THE BX PRODUCT (BX2): the ROM's text of each routine it ports past the jump laid there (no run of ours may spend a
         # cycle there), and that text whole — B5's ROM run reaches the probe, the Line-A set-up and its mode set in place,
         # its price the ROM's own (`replaced_calls`).
-        "the ROM's ported BX text": bx.never_run(bx.PORTED),
+        # ...less the overlays laid in Prtblk's text, each read apart: `_vet_who_ran` refuses one on a step not laying it.
+        "the ROM's ported BX text": bx.never_run_beside(overlay_windows().values()),
+        **{under_overlay(name): _clipped(bx.never_run(bx.PORTED), window) for name, window in overlay_windows().items()},
         "the ROM's BX text": bx.rom_texts(),
         # THE LINKED HANDLERS AND THEIR ROM COUNTERPARTS: the trap dispatcher (ours `trap.S`, the ROM's up to its table)
         # and the HBL (`isr.S`'s, byte for byte the ROM's, which the VBL's entry follows).
@@ -587,7 +608,9 @@ def _vet_who_ran(label, steps):
     for step in steps:
         if rom_own(step):
             raise boot.Refused(f"{label}: our step {step.name} ran {rom_own(step)} cycles of the ROM's own code it ports")
-        ported = {name: step.spent[name] for name in PORTED_UNION if step.spent[name]}
+        ported = {name: step.spent[name] for name in (*PORTED_UNION, *(under_overlay(overlay) for overlay in PRTBLK_TEXT_OVERLAYS
+                                                                        if overlay not in OVERLAY_OF[step.name]))
+                  if step.spent[name]}
         if ported:
             raise boot.Refused(f"{label}: our step {step.name} ran the ROM's ported code {ported}")
         if step.spent["our other linked entries"]:

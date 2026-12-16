@@ -122,6 +122,11 @@ _Static_assert(BX_IKBD_PAST_MONTH == GEMDOS_DATE_YEAR_SHIFT - GEMDOS_DATE_MONTH_
 _Static_assert(BX_IKBD_PAST_HOUR == 16 - GEMDOS_TIME_HOUR_SHIFT, "the hour's width, past the date's word");
 _Static_assert(BX_IKBD_PAST_MINUTE == GEMDOS_TIME_HOUR_SHIFT - GEMDOS_TIME_MINUTE_SHIFT, "the minute's width");
 _Static_assert(BX_IKBD_YEAR_FIELD_MASK == (1u << (16 - GEMDOS_DATE_YEAR_SHIFT)) - 1, "the year's seven bits");
+
+/* D0's words, shared by bx.c and prtblk.c (both TUs move words into D0 as the ROM's word-sized moves do). */
+#define WORD_MASK 0xffffu
+#define HIGH_WORD(d0) ((d0) & ~(uint32_t)WORD_MASK)   /* its low word cleared: the ROM's `clr.w d0` over a held D0 */
+#define ALCYON_WORD_SHIFT 16    /* Alcyon's word argument: the top word of the long slot (put_char's byte at its 5(sp)) */
 #endif
 
 /* ---- PB1: Prtblk's output helpers (XBIOS $24's own; R-BX-9, R-PB-1..6) — each a 6-byte `jmp` at its entry (R-P4-2) ------ */
@@ -136,5 +141,145 @@ _Static_assert(BX_IKBD_YEAR_FIELD_MASK == (1u << (16 - GEMDOS_DATE_YEAR_SHIFT)) 
 #define BX_PRTBLK_TO_PRINTER       0x2a4e     /* byte: Prtblk's port, 1 the printer (port 0), 0 AUX: */
 #define BX_PRTBLK_STRING_END       (-1)       /* `cmpi.b #-1,(a0)`: put_string's terminator */
 #define BX_PRTBLK_FAILED           (-1)       /* `moveq #-1,d0`: put_char / put_string's failure */
+
+/* ---- PB2: Prtblk itself ($fc31fa, 4,010 B; R-PB-1..6, R-PB2-1) — its own TU, `src/bios/bx/prtblk.c` ---------------------
+ * The ROM's Prtblk keeps every value of its own in a static at a fixed RAM address (Alcyon C's globals): ours keeps them
+ * THERE, so the megabyte the rows hold is the same. Each named by its role, as the ROM uses it. */
+/* The block, copied from the caller's: Prtblk's own copy, its fields read and some rewritten from here. */
+#define BX_PRTBLK_BLOCK            0x2a50     /* the copy's first byte: 30 bytes, the caller's block word for word */
+#define BX_PRTBLK_BLOCK_BYTES      30         /* `moveq #30,d7`: the copy's length */
+#define BX_PRTBLK_SOURCE           0x2a50     /* long: the source's address (text mode: walked byte by byte) */
+#define BX_PRTBLK_OFFSET           0x2a54     /* word: the first pixel's bit offset, 0..7 */
+#define BX_PRTBLK_WIDTH            0x2a56     /* word: columns (text mode: bytes, counted down) */
+#define BX_PRTBLK_HEIGHT           0x2a58     /* word: rows; 0 is text mode */
+#define BX_PRTBLK_LEFT             0x2a5a     /* word: pixels left of the block in a source line */
+#define BX_PRTBLK_RIGHT            0x2a5c     /* word: ...right of it (the width clamp adds what it cuts) */
+#define BX_PRTBLK_SOURCE_RES       0x2a5e     /* word: 0 low, 1 medium, 2 high */
+#define BX_PRTBLK_DEST_RES         0x2a60     /* word: 0 final, 1 draft */
+#define BX_PRTBLK_PALETTE          0x2a62     /* long: the palette's address, stepped a word a pen */
+#define BX_PRTBLK_TYPE             0x2a66     /* word: 0 Atari mono, 1 Atari colour, 2 daisy, 3 Epson mono */
+#define BX_PRTBLK_PORT             0x2a68     /* word: 0 the printer, 1 AUX: */
+#define BX_PRTBLK_MASKS            0x2a6a     /* long: the halftone masks' address; 0 is the ROM's default */
+/* Its flags, a byte each. */
+#define BX_PRTBLK_LOW              0x883c
+#define BX_PRTBLK_MEDIUM           0x8786
+#define BX_PRTBLK_HIGH             0x8788
+#define BX_PRTBLK_FINAL            0x87a0
+#define BX_PRTBLK_COLOUR           0x7f00
+#define BX_PRTBLK_DAISY            0x883e
+#define BX_PRTBLK_EPSON            0x7f22
+#define BX_PRTBLK_DEFAULT_MASKS    0x755c     /* the masks are the ROM's: the block's trailing blank columns trimmed */
+#define BX_PRTBLK_BLANK            0x6958     /* the trim's column still blank */
+#define BX_PRTBLK_FIRST_BAND       0x8842     /* no band so far was short of a full band's rows */
+#define BX_PRTBLK_ODD              0x87a2     /* the column's bytes sent so far odd (Epson repeats an odd column's last) */
+#define BX_PRTBLK_SKIP             0x8798     /* the colour pass leaves the row's dots out */
+/* The palette, reduced: the pens' three tables (16 words each) and the work words. */
+#define BX_PRTBLK_HIGH_BACKGROUND  0x882e     /* word: high res's background pen, palette 0's bit 0 */
+#define BX_PRTBLK_RGB              0x7eec     /* word: the pen's colour, masked to its nine bits */
+#define BX_PRTBLK_BLUE             0x68f2     /* word: ...its blue, then (colour) its excess over the floor */
+#define BX_PRTBLK_GREEN            0x878a
+#define BX_PRTBLK_RED              0x7dc6
+#define BX_PRTBLK_PEN_TOP          0x7f02     /* word[16]: the pen's brightest component + 1 (mono, white: 8) */
+#define BX_PRTBLK_PEN_FLOOR        0x87a4     /* word[16]: its darkest component (mono: the luminance) — the mask's index */
+#define BX_PRTBLK_PEN_HUES         0x7dca     /* word[16]: the components over the floor, R4 G2 B1 (mono, white: 7) */
+#define BX_PRTBLK_PENS             16
+#define BX_PRTBLK_RGB_MASK         0x777      /* the ST's three 3-bit components; all set is white */
+#define BX_PRTBLK_COMPONENT_MASK   7
+#define BX_PRTBLK_GREEN_SHIFT      4
+#define BX_PRTBLK_RED_SHIFT        8
+#define BX_PRTBLK_WHITE_TOP        8          /* a white pen's top and floor: no dots */
+#define BX_PRTBLK_ALL_HUES         7          /* ...and its hues, all three */
+#define BX_PRTBLK_RED_WEIGHT       30         /* the mono luminance: 30 / 59 / 11 percent */
+#define BX_PRTBLK_GREEN_WEIGHT     59
+#define BX_PRTBLK_BLUE_WEIGHT      11
+#define BX_PRTBLK_PERCENT          100
+#define BX_PRTBLK_RED_HUE          4          /* the hues' bits: red, green, blue */
+#define BX_PRTBLK_GREEN_HUE        2
+#define BX_PRTBLK_BLUE_HUE         1
+#define BX_PRTBLK_YELLOW_PASS      0          /* the colour passes, in order (`BX_PRTBLK_COLOUR_PASS`) */
+#define BX_PRTBLK_MAGENTA_PASS     1
+#define BX_PRTBLK_DARK_DOT_ONE     1          /* a dark red-green row's one dot of each pair, kept: magenta's left, cyan's right */
+#define BX_PRTBLK_DARK_DOT_OTHER   4
+#define BX_PRTBLK_LOW_PLANES       4          /* low res: four planes, a pixel's four printer bytes; medium two, high one */
+#define BX_PRTBLK_MEDIUM_PLANES    2
+#define BX_PRTBLK_HIGH_PLANES      1
+#define BX_PRTBLK_LOW_COLUMN_BYTES 4
+#define BX_PRTBLK_COLUMN_BYTES     2          /* medium and high res */
+#define BX_PRTBLK_EPSON_HALVES     2          /* Epson's printer bytes a column: half the Atari's */
+/* The geometry, per resolution. */
+#define BX_PRTBLK_BYTES_PER_COLUMN 0x87c4     /* word: the printer bytes a pixel column sends (Epson: halved) */
+#define BX_PRTBLK_BAND_ROWS        0x879a     /* word: pixel rows a band prints */
+#define BX_PRTBLK_PLANES           0x7e9a     /* word: the screen's bit planes */
+#define BX_PRTBLK_LINE_WORDS       0x7dc8     /* word: one source line, in words */
+#define BX_PRTBLK_BAND_WORDS       0x75b2     /* word: one band of source lines, in words */
+#define BX_PRTBLK_BAND_ADDRESS     0x7dea     /* long: the band's first source word (even) */
+#define BX_PRTBLK_FIRST_BIT        0x7eee     /* word: the band's first pixel's bit (the offset, +8 from an odd source) */
+#define BX_PRTBLK_ROW              0x1708     /* word: the band's first row */
+#define BX_PRTBLK_COLUMN_ADDRESS   0x878c     /* long: the column's first word */
+#define BX_PRTBLK_BIT              0x87ca     /* word: the column's bit in its word, 0 the leftmost */
+#define BX_PRTBLK_COLUMNS          0x755e     /* word: columns the band prints (the trim's count) */
+#define BX_PRTBLK_ROWS_HERE        0x8782     /* word: rows this band holds (fewer in a short last band) */
+#define BX_PRTBLK_PIXEL_ADDRESS    0x808e     /* long: the pixel's first plane word */
+#define BX_PRTBLK_PEN              0x87d2     /* word: the pixel's pen */
+#define BX_PRTBLK_PLANE_BIT        0x87c6     /* word: the plane's weight in the pen */
+#define BX_PRTBLK_PLANE_ADDRESS    0x7ef0     /* long: the plane's word */
+#define BX_PRTBLK_COUNT_LOW        0x75b8     /* byte: the graphics escape's count, low byte */
+#define BX_PRTBLK_COUNT_HIGH       0x75ba     /* byte: ...high byte */
+#define BX_PRTBLK_PASS             0x7f24     /* word: the print pass (draft: two) */
+#define BX_PRTBLK_COLOUR_PASS      0x8844     /* word: 0 yellow, 1 magenta, 2 cyan */
+#define BX_PRTBLK_COLUMN           0x1706     /* word: the band's column */
+#define BX_PRTBLK_DOTS             0x7f26     /* byte[8]: the column's dots, a byte a printer row */
+#define BX_PRTBLK_DOT_ROWS         8
+#define BX_PRTBLK_ROW_HUES         0x75bc     /* word[4]: each row's pen's hues (low res: four rows a band) */
+#define BX_PRTBLK_ROW_TOP          0x8790     /* word[4]: ...its top */
+#define BX_PRTBLK_COLOUR_ROWS      4
+#define BX_PRTBLK_OUT_BYTE         0x68ee     /* byte: the printer byte the dots transpose into */
+#define BX_PRTBLK_OUT_WEIGHT       0x87c8     /* word: the dot row's weight in it, 128 down */
+#define BX_PRTBLK_TOP_WEIGHT       128
+#define BX_PRTBLK_FIRST_OUT_BIT    4          /* the dots' bit the first printer byte takes (`moveq #4,d7`) */
+#define BX_PRTBLK_LAST_DOT_BIT     7
+#define BX_PRTBLK_LAST_WORD_BIT    15
+#define BX_PRTBLK_LOW_COLUMNS      320        /* the width clamp: low res's screen, every other's */
+#define BX_PRTBLK_COLUMNS_LIMIT    640
+#define BX_PRTBLK_COUNT_BASE       256        /* the escape's count, a byte pair */
+/* A short band's line feeds: Epson's six a row less three, Atari's four less two. */
+#define BX_PRTBLK_EPSON_LINES      6
+#define BX_PRTBLK_EPSON_LINES_LESS 3
+#define BX_PRTBLK_ATARI_LINES      4
+#define BX_PRTBLK_ATARI_LINES_LESS 2
+#define BX_PRTBLK_CARRIAGE_RETURN  13
+#define BX_PRTBLK_LINE_FEED        10
+#define BX_PRTBLK_DUMPFLG          0x4ee      /* word: _dumpflg — 1 while the dump runs, -1 when it ends (Alt-Help again: 2) */
+#define BX_PRTBLK_DUMPING          1
+#define BX_PRTBLK_DONE             (-1)
+/* The ROM's data Prtblk reads: the default masks (18 bytes, nine pairs) and the escapes, each `$ff`-terminated. Ours reads
+ * THE ROM'S (data, not text): the masks' address is stored in the block, and put_string leaves the last escape's end in A0. */
+#define BX_ROM_PRTBLK_MASKS        0xfd2f7e
+#define BX_ROM_PRTBLK_YELLOW       0xfd2f90   /* ESC X 6: the colour pass's ribbon */
+#define BX_ROM_PRTBLK_MAGENTA      0xfd2f95
+#define BX_ROM_PRTBLK_CYAN         0xfd2f9a
+#define BX_ROM_PRTBLK_EPSON_DOTS   0xfd2f9f   /* ESC L: Epson's graphics, the count after */
+#define BX_ROM_PRTBLK_ATARI_DOTS   0xfd2fa3   /* ESC Y */
+#define BX_ROM_PRTBLK_PASS_FEED    0xfd2fa7   /* the line spacing after a pass */
+#define BX_ROM_PRTBLK_FINAL_FEED   0xfd2fac   /* ...after a final band */
+#define BX_ROM_PRTBLK_BAND_FEED    0xfd2fb1   /* ...after a full band */
+#define BX_ROM_PRTBLK_SHORT_FEED   0xfd2fb5   /* ...each of a short band's */
+#define BX_ROM_PRTBLK_TRAILER      0xfd2fba   /* the spacing restored */
+#define BX_ROM_PRTBLK_COLOUR_END   0xfd2fbe   /* ...and the ribbon's black */
+#define BX_ROM_PRTBLK_END          0xfc41a4   /* past Prtblk: put_char */
+#define BX_PRTBLK_RES_LOW          0
+#define BX_PRTBLK_RES_MEDIUM       1
+#define BX_PRTBLK_RES_HIGH         2
+#define BX_PRTBLK_DRAFT            1
+#define BX_PRTBLK_TYPE_COLOUR      1
+#define BX_PRTBLK_TYPE_DAISY       2
+#define BX_PRTBLK_TYPE_EPSON       3
+#define BX_PRTBLK_MAX_OFFSET       7
+#define BX_PRTBLK_PORT_PRINTER     0
+#define BX_PRTBLK_PORT_AUX         1
+#define BX_PRTBLK_COLOUR_PASSES    3
+#define BX_PRTBLK_DRAFT_PASSES     2
+#define BX_PRTBLK_EPSON_FINAL_FEEDS 2
+#define BX_PRTBLK_ODD_SOURCE_BITS  8          /* an odd source's first pixel: the word's second byte */
 
 #endif /* TOS102US_BIOS_BX_H */
