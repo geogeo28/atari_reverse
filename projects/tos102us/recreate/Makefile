@@ -558,15 +558,16 @@ test guarded gates: $(BOOTFLOPPY_BIN)
 # never moves SP (`-Wframe-larger-than=0`) — and no null page (`late.c`'s reason); each port's fixed registers are its own:
 # BX1b's three (Bconin AUX: / PRT:, `$fc21c2`) leave D1-D7 / A1-A6 as the ROM's callees and own instructions leave them, so
 # all of those are fixed — GCC has D0 and A0, the ROM's own scratch pair (`bx.c`). BX4a's clock ships as the ROM's bytes
-# (`rtc.S`, R-BX4a-4); ITS C TWIN (`bx.c` under BX_RTC_C_TWIN, in place of `rtc.S`) is linked alone at the same address
-# (the two are never laid together) as `twin.elf`, held to the same rows by `test/bx.py`, priced by nothing (B4's way).
+# (`rtc.S`, R-BX4a-4), and so does PB3's scr_dump default (`scrdump.S`, R-PB3-2); THEIR C TWIN (`bx.c` under BX_RTC_C_TWIN
+# and BX_SCRDUMP_C_TWIN, in place of the two `.S`) is linked alone at the same address (the two are never laid together) as
+# `twin.elf`, held to the same rows by `test/bx.py`, priced by nothing (B4's way).
 BX_DIR       := build/bx
 BX_ELF       := $(BX_DIR)/bx.elf
 BX_BIN       := $(BX_DIR)/bx.bin
-BX_SRC       := src/bios/bx/probe.S src/bios/bx/bx.c src/bios/bx/rtc.S
+BX_SRC       := src/bios/bx/probe.S src/bios/bx/bx.c src/bios/bx/rtc.S src/bios/bx/scrdump.S
 # PB2's Prtblk (R-PB-1): its own translation unit at the target ABI — a frame allowed, the callee-saved registers saved —
 # with D1 / D2 / A0 / A1 / A2 FIXED (R-PB2-1), so each is what the ROM's callees or caller leave; compiled alone and linked
-# into both products (the twin replaces the clock's `.S`, not Prtblk).
+# into both products (the twin replaces the clock's and the default's `.S`, not Prtblk).
 BX_PRTBLK_SRC := src/bios/bx/prtblk.c
 BX_PRTBLK_OBJ := $(BX_DIR)/prtblk.o
 BX_PRTBLK_CFLAGS := $(BENCH_CFLAGS) --param=min-pagesize=0 $(foreach register,d1 d2 a0 a1 a2,-ffixed-$(register))
@@ -591,7 +592,7 @@ $(BX_ELF): $(BX_SRC) $(BX_PRTBLK_OBJ) $(PROJECT_HEADERS) atari/target.mk $(PROJE
 
 $(BX_TWIN_ELF): $(BX_TWIN_SRC) $(BX_PRTBLK_OBJ) $(PROJECT_HEADERS) atari/target.mk $(PROJECT_MAKEFILE)
 	@mkdir -p $(BX_DIR)
-	m68k-elf-gcc $(BX_CFLAGS) -DBX_RTC_C_TWIN -Wl,--build-id=none -Wl,-e0 -Wl,-Ttext=$(BX_LAID_AT) -Wl,--defsym=bx_memory=0 \
+	m68k-elf-gcc $(BX_CFLAGS) -DBX_RTC_C_TWIN -DBX_SCRDUMP_C_TWIN -Wl,--build-id=none -Wl,-e0 -Wl,-Ttext=$(BX_LAID_AT) -Wl,--defsym=bx_memory=0 \
 	  $(BX_TWIN_SRC) $(BX_PRTBLK_OBJ) -o $@
 
 $(BX_BIN): $(BX_ELF)

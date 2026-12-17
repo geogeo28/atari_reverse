@@ -41,16 +41,20 @@
 #define LONG(address) (*(volatile uint32_t *)(address))
 #define WORD_AT(table, index) (((volatile int16_t *)(table))[(index)])
 
-/* R-PB2-3: the block copied byte by byte as the ROM's loop does it; GCC's own loop costs 38 cycles a byte to its 30. */
+/* R-PB2-3 as amended by R-PB3-8: the block copied byte by byte, `move.b` / `subq.w` / `bne`, the count going down by
+ * `subq` as the ROM's does (`$fc3212`) — GCC's own loop costs 38 cycles a byte to the ROM's 30, this 26. Not `dbf`: the
+ * ROM's last pass (1 -> 0) leaves X clear, and the refusals that follow test with `cmpi`/`tst` only, so a caller's X (the
+ * default's DRAFT bit) must not come out of them (review RPB3's B1). */
 #define COPY_BYTES(destination, source, bytes)                                                                          \
     do {                                                                                                                \
         volatile int8_t *copy_to = (destination);                                                                       \
         const uint8_t *copy_from = (source);                                                                            \
-        int16_t copy_passes = (int16_t)((bytes) - 1);   /* `dbf`: one pass more than its count */                      \
+        int16_t copy_passes = (int16_t)(bytes);                                                                         \
                                                                                                                         \
         __asm__ volatile ("1: move.b (%1)+,(%0)+\n\t"                                                                   \
-                          "dbf %2,1b"                                                                                   \
-                          : "+a"(copy_to), "+a"(copy_from), "+d"(copy_passes) : : "memory");                            \
+                          "subq.w #1,%2\n\t"                                                                            \
+                          "bne.s 1b"                                                                                    \
+                          : "+a"(copy_to), "+a"(copy_from), "+d"(copy_passes) : : "cc", "memory");                      \
     } while (0)
 
 /* The helpers' call, Alcyon's way — THE ONE CALL IDIOM: the argument slot pushed, the call, the pop. D0 goes in live:

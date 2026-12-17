@@ -323,6 +323,10 @@ fn 0xfc0b0e Setcolor
 fn 0xfc0b34 Puntaes   # ctx
 fn 0xfc0d50 Scrdmp
 cmt 0xfc0d50 XBIOS $14: jsr through scr_dump ($502), THEN _dumpflg ($4ee) := -1 (the dump reads it during the call); the VBL's Alt-Help arm is the same body. src/bios/vbl.c xbios_scrdmp.
+fn 0xfc0d62 scr_dump_default
+cmt 0xfc0d62 scr_dump's default (what $502 names): the whole screen as a Prtblk block in its own static at $9d8 (_dumpflg 1 around the bsr of Prtblk, -1 after); clears only the masks' HIGH word ($9f2). recreate/src/bios/bx/scrdump.S (boot PB3, the ROM's bytes).
+var 0xfc0de6 scr_dump_sizes
+var 0xfc0df2 scr_dump_types
 fn 0xfc0e96 Gettime
 fn 0xfc0ea4 Settime
 fn 0xfc0ef6 Blitmode

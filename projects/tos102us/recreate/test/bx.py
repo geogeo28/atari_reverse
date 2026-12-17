@@ -92,6 +92,8 @@ IKBD_CLOCK_PACKET = boot_hwinit.CONSTANTS["ROM_IKBD_CLOCK_PACKET"]
 # dead ROM text, unported (R-PB-5).
 PRTBLK_PUT_CHAR, PRTBLK_PUT_STRING = CONSTANTS["BX_ROM_PRTBLK_PUT_CHAR"], CONSTANTS["BX_ROM_PRTBLK_PUT_STRING"]
 PRTBLK_LST_OUT, PRTBLK_AUX_OUT = CONSTANTS["BX_ROM_PRTBLK_LST_OUT"], CONSTANTS["BX_ROM_PRTBLK_AUX_OUT"]
+# PB3's: scr_dump's default with its two tables, to the types table's end (R-PB3-2, R-PB3-3).
+SCR_DUMP = CONSTANTS["BX_ROM_SCR_DUMP"]
 PORTED = {                              # {ROM entry: Ported}
     XCONIN_PRT: Ported("bx_xconin_prt", (XCONIN_PRT, addrs.XCOSTAT_PRT)),
     XCONIN_RS232: Ported("bx_xconin_rs232", (XCONIN_RS232, addrs.XCOSTAT_RS232)),
@@ -116,11 +118,13 @@ PORTED = {                              # {ROM entry: Ported}
     PRTBLK_LST_OUT: Ported("bx_prtblk_lst_out", (PRTBLK_LST_OUT, CONSTANTS["BX_ROM_PRTBLK_AUX_STAT"])),
     PRTBLK_AUX_OUT: Ported("bx_prtblk_aux_out", (PRTBLK_AUX_OUT, CONSTANTS["BX_ROM_PRTBLK_HELPERS_END"])),
     CONSTANTS["BX_ROM_PRTBLK"]: Ported("bx_prtblk", (CONSTANTS["BX_ROM_PRTBLK"], CONSTANTS["BX_ROM_PRTBLK_END"])),
+    SCR_DUMP: Ported("bx_scr_dump", (SCR_DUMP, CONSTANTS["BX_ROM_SCR_DUMP_END"])),
 }
 
 
-# WHICH BUILD (R-BX4a-4): the product that ships (`bx.elf`: BX4a's clock as the ROM's bytes, `rtc.S`) or its C TWIN
-# (`twin.elf`: `bx.c` under BX_RTC_C_TWIN in place of `rtc.S`, linked at the same address, never laid with the product) —
+# WHICH BUILD (R-BX4a-4, R-PB3-2): the product that ships (`bx.elf`: BX4a's clock and PB3's default as the ROM's bytes,
+# `rtc.S`, `scrdump.S`) or its C TWIN (`twin.elf`: `bx.c` under BX_RTC_C_TWIN and BX_SCRDUMP_C_TWIN in place of the two,
+# linked at the same address, never laid with the product) —
 # held to the same rows, priced by nothing (the B4 precedent, `boot_launch.PRODUCTS`).
 SHIPPED, TWIN = "the .S", "the C twin"
 PRODUCT_STEMS = {SHIPPED: "bx", TWIN: "twin"}
@@ -320,7 +324,7 @@ VECTOR_PATTERN_FIRST = 0x30             # the pattern's first byte: each byte on
 VECTOR_PATTERN = bytes(range(VECTOR_PATTERN_FIRST, VECTOR_PATTERN_FIRST + vdi.LINEA_VECTOR_COUNT * boot.LONG_BYTES))
 BLITTER_WORD = aes_boot.BLITTER_REGISTERS & boot.BUS
 BLITTER_PRESENT_SEED = {BLITTER_WORD: 0x5a, BLITTER_WORD + 1: 0xc3}
-SR_EXTEND = 0x0010                      # X: the probe answer's `lsr.w #1` clears it on both shores (bit 0 of 0 or 2)
+SR_EXTEND = 0x0010                      # the CCR's X bit: BX2's probe answer's `lsr.w #1` clears it (bit 0 of 0 or 2), PB2's copy too
 BLIT_MODE_AT, LINEA_VECTORS_AT = vdi.LINEA_BLIT_MODE, vdi.LINEA_VECTORS
 
 
@@ -611,13 +615,14 @@ PRINTER_SEEDS = dict(psg_seed=PRINTER_PSG_SEED, hw_seed={addrs.MFP_GPIP: GPIP_BU
 PRINTER_BUSY_SEEDS = dict(psg_seed=PRINTER_PSG_SEED, hw_seed={addrs.MFP_GPIP: GPIP_BUSY})
 
 
-def prtblk_call(block, source, seeds, port, label, pokes=(), d5=None, **declared):
+def prtblk_call(block, source, seeds, port, label, pokes=(), d5=None, sr=None, **declared):
     """The ROM's Prtblk entered over `block` (its fields, `PRTBLK_BLOCK_FORMAT`) printing `source`, `seeds` the port's
-    chips, `port` the helper the row exercises; D0 / A5 the dispatcher's (clock_call's precedent), and D5 (PB2) a trap
-    caller's where given (the dispatcher keeps it)."""
+    chips, `port` the helper the row exercises; D0 / A5 the dispatcher's (clock_call's precedent), D5 (PB2) a trap
+    caller's where given (the dispatcher keeps it), and the entry SR where given (`machine_of` takes it from the
+    registers: by default the trap caller's, CALLER_SR)."""
     staged = {PRTBLK_BLOCK_AT: struct.pack(PRTBLK_BLOCK_FORMAT, *block), PRTBLK_SOURCE_AT: source,
               addrs.SYSVAR_DUMPFLG: struct.pack(">h", PRTBLK_PRINTING), **case.args(">I", PRTBLK_BLOCK_AT), **dict(pokes)}
-    registers = {"d0": PRTBLK, "a5": 0, **({"d5": d5} if d5 is not None else {})}
+    registers = {"d0": PRTBLK, "a5": 0, **({"d5": d5} if d5 is not None else {}), **({"sr": sr} if sr is not None else {})}
     return Call(PRTBLK, registers, staged, PRTBLK, port=port, label=label, **seeds, **declared)
 
 
@@ -780,12 +785,12 @@ def prtblk_graphics(width, height, res=RES_HIGH, kind=TYPE_ATARI_MONO, dest=DST_
                        budget=IKBD_PACKET_INSNS, window=PRTBLK_GRAPHICS_WINDOW, masked=masked, **declared)
 
 
-def refused_block(**fields):
-    """A one-row high-res block with one field past its range: refused before any output."""
+def refused_block(sr=None, **fields):
+    """A one-row high-res block with one field past its range: refused before any output (entered at SR `sr` if given)."""
     block = dict(source=PRTBLK_SOURCE_AT, offset=0, width=8, height=1, left=0, right=0, res=RES_HIGH, dest=DST_FINAL,
                  palette=PRTBLK_PALETTE_AT, kind=TYPE_ATARI_MONO, port=PORT_PRINTER, masks=0)
     block.update(fields)
-    return prtblk_call(tuple(block.values()), b"", PRINTER_SEEDS, PRTBLK, PRINTER_LABEL, d5=CALLERS_D5)
+    return prtblk_call(tuple(block.values()), b"", PRINTER_SEEDS, PRTBLK, PRINTER_LABEL, d5=CALLERS_D5, sr=sr)
 
 
 TWO_BANDS = 16                          # high res: two full bands of eight rows
@@ -811,6 +816,10 @@ REFUSED_DEST = "Prtblk, destination resolution 2: refused (-1)"
 REFUSED_RES = "Prtblk, source resolution 3: refused (-1)"
 REFUSED_OFFSET = "Prtblk, offset 8: refused (-1)"
 REFUSED_DAISY = "Prtblk, type 2 (daisy wheel): refused (-1) after the flags are set"
+# X SET AT ENTRY (review RPB3's B1): the ROM's block copy ends in `subq.w #1,d7` (`$fc3212`, its count 1 -> 0), so X is 0 by
+# its first refusal whatever the caller left; a caller's X — the default's `lsr.w #4` leaves the DRAFT bit there — must
+# not come out of ours. The trap caller's SR with X set (`machine_of` takes the entry SR from the registers).
+REFUSED_TYPE_X = "Prtblk, type 4, entered with X set: refused (-1) before the flags, X the copy's (cleared)"
 AUX_TEXT_NONE = "Prtblk, text mode, no bytes to AUX: — D0 the dispatcher's high word over 0, the flags the caller's D5's"
 G_DRAFT = "Prtblk, a 16x8 high-res block to PRT:, draft: two passes"
 G_EPSON = "Prtblk, a 16x8 high-res block to PRT:, Epson: half the bytes a column, an odd column's last byte again"
@@ -835,6 +844,7 @@ CALLS.update({
     REFUSED_RES: refused_block(res=RES_HIGH + 1),
     REFUSED_OFFSET: refused_block(offset=CONSTANTS["BX_PRTBLK_MAX_OFFSET"] + 1),
     REFUSED_DAISY: refused_block(kind=TYPE_DAISY),
+    REFUSED_TYPE_X: refused_block(kind=TYPE_EPSON + 1, sr=CALLER_SR | SR_EXTEND),
     AUX_TEXT_NONE: text_call(0, PORT_AUX, AUX_LABEL, d5=CALLERS_D5),
     G_DRAFT: prtblk_graphics(HIGH_WIDTH, 8, dest=DST_DRAFT),
     G_EPSON: prtblk_graphics(HIGH_WIDTH, 8, kind=TYPE_EPSON),
@@ -947,6 +957,142 @@ WIDE_BLOCKS = {  # name: the block's fields
 }
 CALLS.update({name: refused_graphics(**block, byte=FIRST_COLUMN_BYTE, masks=OWN_MASKS, masked=FIRST_COLUMN_MASKED)
               for name, block in WIDE_BLOCKS.items()})
+
+# ---- PB3: SCR_DUMP'S DEFAULT ($fc0d62), `scrdump.S`, the ROM's bytes, through our jump to our Prtblk (R-PB3-1..7) --------
+# R-PB3-1: no full screen — the default dumps THE SNAPSHOT'S WHOLE SCREEN, so each row is cut at the dump's first or fifth
+# byte by R-PB-4's retry window (the escape's first byte; the first column's); where the configuration is one Prtblk
+# refuses (daisy, a type `$ff`) it ends before any byte. Entered as Scrdmp's `jsr ($502)` leaves it (A0 the default's
+# entry, D0 Scrdmp's: the XBIOS dispatcher's), its machine the configuration (`$e90`) and `sshiftmd` poked, and THE
+# SHIFTER'S PALETTE DECLARED (R-PB3-5: `io_seed`, 32 bytes, or high res's one word — the block's palette is the registers).
+# R-PB3-4 / R-PB3-6: the registers a row does not hold, each labelled — Prtblk's own D1 / A1 (R-PB2-1's, extended), and A0
+# where Prtblk ends before writing it: the default's own sizes table, the ROM's and ours (`test_bx` pins the pair).
+SCR_DUMP_MASK_LABEL = "R-PB2-1, R-PB3-4: XBIOS trap scratch, Prtblk's internal D1/A1 under scr_dump's default"
+SIZES_MASK_LABEL = "R-PB3-6: XBIOS trap scratch, the default's own sizes table (the ROM's $fc0de6, ours relocated)"
+DEFAULT_A1, DEFAULT_D1 = {"a1": SCR_DUMP_MASK_LABEL}, {"d1": SCR_DUMP_MASK_LABEL}
+DEFAULT_D1_A1, DEFAULT_A0 = {**DEFAULT_D1, **DEFAULT_A1}, {"a0": SIZES_MASK_LABEL}
+SCR_DUMP_FIRST_BYTE = 1                 # the graphics escape's (or the colour pass's ribbon escape's) first byte
+PRTCNF_DAISY, PRTCNF_NONE = 1, (3, 5, 6, 7)                     # the configurations the types table makes daisy, or `$ff`
+PRTCNF_COLOUR, PRTCNF_EPSON = 2, 4
+PRTCNF_DRAFT = 1 << CONSTANTS["BX_PRTCNF_DRAFT_BIT"]
+PRTCNF_AUX = 1 << addrs.PRINTER_CONFIG_SERIAL_BIT
+PRTCNF_SINGLE_SHEETS = 1 << CONSTANTS["BX_PRTCNF_SINGLE_SHEETS_BIT"]
+BLACK_BACKGROUND_PALETTE = struct.pack(">16H", 0x000, *[0x777] * 15)   # pen 0 black: the snapshot's blank screen is dots
+HIGH_RES_PALETTE_WORDS, PALETTE_WORDS = 1, 16                  # R-PB3-5: what Prtblk reads of the registers, by resolution
+SCR_DUMP_LABEL = PRINTER_REFUSES_LABEL + "; the shifter's palette declared (R-PB3-5)"
+SCR_DUMP_ENDED_LABEL = "the snapshot's printer driver, idle (nothing sent); the shifter's palette declared (R-PB3-5)"
+SCR_DUMP_TRAILER_LABEL = ("the snapshot's printer driver, idle (the trailer alone sent: Alt-Help again, R-BX-8); the shifter's "
+                          "palette declared (R-PB3-5)")
+
+
+def shifter_palette(res):
+    """R-PB3-5: the shifter's palette registers declared — high res's background word (white: its bit 0 set, as
+    GRAPHICS_PALETTE's), or every colour res's pen (pen 0 black, BLACK_BACKGROUND_PALETTE)."""
+    palette, words = ((GRAPHICS_PALETTE, HIGH_RES_PALETTE_WORDS) if res == RES_HIGH
+                      else (BLACK_BACKGROUND_PALETTE, PALETTE_WORDS))
+    return {addrs.SHIFTER_PALETTE + at: palette[at] for at in range(words * boot.WORD_BYTES)}
+
+
+def scr_dump_pokes(res, config, dumpflg=None):
+    return {addrs.SYSVAR_SSHIFTMD: bytes([res]), addrs.PRINTER_CONFIG: struct.pack(">H", config),
+            **({addrs.SYSVAR_DUMPFLG: struct.pack(">h", dumpflg)} if dumpflg is not None else {})}
+
+
+def scr_dump_call(res, config, masked, byte=None, pokes=(), label=None, seeds=None, **declared):
+    """The default entered over `res` and `config`, the printer refusing at `byte` (none: the dump ends before a byte)."""
+    return Call(SCR_DUMP, {"d0": addrs.XBIOS_SCRDMP, "a0": SCR_DUMP}, {**scr_dump_pokes(res, config), **dict(pokes)}, SCR_DUMP,
+                io_seed={**shifter_palette(res), **declared.pop("io_seed", {})},
+                schedule=printer_refuses_at(byte) if byte else declared.pop("schedule", None),
+                budget=IKBD_PACKET_INSNS, label=label or (SCR_DUMP_LABEL if byte else SCR_DUMP_ENDED_LABEL), masked=masked,
+                **(PRINTER_SEEDS if seeds is None else seeds), **declared)
+
+
+RES_NAMES = {RES_LOW: "low", RES_MEDIUM: "medium", RES_HIGH: "high"}
+# R-PB3-1's cuts, per resolution: the registers each leaves apart (the first byte's refusal before the band loop's first
+# column but in high res, where D1 is already the trim's; the fifth's in the first column, D1 and A1 Prtblk's).
+DEFAULT_CUTS = {(RES_LOW, SCR_DUMP_FIRST_BYTE): DEFAULT_A1, (RES_MEDIUM, SCR_DUMP_FIRST_BYTE): DEFAULT_A1,
+                (RES_HIGH, SCR_DUMP_FIRST_BYTE): DEFAULT_D1,
+                **{(res, FIRST_COLUMN_BYTE): DEFAULT_D1_A1 for res in RES_NAMES}}
+DEFAULT_ROW_NAMES = {(res, byte): f"scr_dump's default, {RES_NAMES[res]} res, the printer refusing byte {byte} (R-PB3-1)"
+                     for res, byte in DEFAULT_CUTS}
+DEFAULT_ROWS = {DEFAULT_ROW_NAMES[res, byte]: scr_dump_call(res, 0, masked, byte)
+                for (res, byte), masked in DEFAULT_CUTS.items()}
+SD_DRAFT = "scr_dump's default, high res, configured draft: refused at byte 5"
+SD_EPSON = "scr_dump's default, high res, configured Epson: refused at byte 5"
+SD_COLOUR = "scr_dump's default, low res, configured colour: the yellow pass refused at byte 5"
+SD_DAISY = "scr_dump's default, configured daisy wheel: Prtblk refuses it before any byte (A0 the sizes table's)"
+SD_AUX_DAISY = "scr_dump's default, configured daisy wheel on AUX:: refused before any byte"
+SD_AUX_NONE = "scr_dump's default, configuration 3 on AUX:: type $ff, refused before any byte"
+SD_DRAFT_NONE = ("scr_dump's default, configured draft with a type $ff (`$0b`): refused before any byte — X the DRAFT bit "
+                 "the default's `lsr.w #4` shifts out, until Prtblk's copy clears it (review RPB3's B1)")
+SD_SINGLE_SHEETS = ("scr_dump's default, configured daisy wheel on single sheets: the bit past AUX:'s in no field (the port "
+                    "the AUX: bit alone), refused before any byte")
+SD_NONE = {config: f"scr_dump's default, configuration {config}: type $ff, refused before any byte" for config in PRTCNF_NONE}
+CALLS.update({
+    **DEFAULT_ROWS,
+    SD_DRAFT: scr_dump_call(RES_HIGH, PRTCNF_DRAFT, DEFAULT_D1_A1, FIRST_COLUMN_BYTE),
+    SD_EPSON: scr_dump_call(RES_HIGH, PRTCNF_EPSON, DEFAULT_D1_A1, FIRST_COLUMN_BYTE),
+    SD_COLOUR: scr_dump_call(RES_LOW, PRTCNF_COLOUR, DEFAULT_A1, FIRST_COLUMN_BYTE),
+    SD_DAISY: scr_dump_call(RES_HIGH, PRTCNF_DAISY, DEFAULT_A0),
+    **{name: scr_dump_call(RES_HIGH, config, DEFAULT_A0) for config, name in SD_NONE.items()},
+    SD_AUX_DAISY: scr_dump_call(RES_HIGH, PRTCNF_AUX | PRTCNF_DAISY, DEFAULT_A0, seeds={}),
+    SD_AUX_NONE: scr_dump_call(RES_HIGH, PRTCNF_AUX | PRTCNF_NONE[0], DEFAULT_A0, seeds={}),
+    SD_DRAFT_NONE: scr_dump_call(RES_HIGH, PRTCNF_DRAFT | PRTCNF_NONE[0], DEFAULT_A0),
+    SD_SINGLE_SHEETS: scr_dump_call(RES_HIGH, PRTCNF_SINGLE_SHEETS | PRTCNF_DAISY, DEFAULT_A0),
+})
+
+# ALT-HELP AGAIN ON AUX: (R-BX-8; AUX: graphics unpinned, R-PB3-1: AUX: cannot refuse, so a screen to AUX: runs whole):
+# `_dumpflg` 2 at Prtblk's first test of it, the band loop's top — the dump abandoned before its first column, the trailer
+# alone sent, down the RS232 driver into an empty transmitter (BX1b's TSR seeds).
+SD_AUX_ABANDONED = ("scr_dump's default, high res to AUX:, Alt-Help pressed again at Prtblk's first test (R-BX-8): the "
+                    "trailer alone, to an empty transmitter")
+PRTBLK_FIRST_DUMPFLG_TEST = 1
+TRAILER_BYTES = 2                       # ESC 2 (`$fd2fba`, the spacing restored): AUX:'s output on the abandoned dump
+
+
+def alt_help_again_at(test):
+    """R-BX-8's labelled write: `_dumpflg` 2 (the keyboard's `addq.w #1` on the dump's 1) at its `test`th read."""
+    return ({"read": addrs.SYSVAR_DUMPFLG, "nth": test, "addr": addrs.SYSVAR_DUMPFLG, "width": 2, "value": ALT_HELP_AGAIN},)
+
+
+CALLS[SD_AUX_ABANDONED] = scr_dump_call(RES_HIGH, PRTCNF_AUX, {}, label=AUX_LABEL + "; the shifter's palette declared (R-PB3-5)",
+                                        seeds={}, schedule=alt_help_again_at(PRTBLK_FIRST_DUMPFLG_TEST),
+                                        io_seed={addrs.MFP_TSR: [TSR_EMPTY] * (TSR_OUT_READS * TRAILER_BYTES)})
+
+# ALT-HELP END TO END (R-PB3-7): the ROM's VBL ($fc06de) INTERRUPTING a caller (R-BX4b-1's staged frame, IPL 4), `_dumpflg`
+# 0 — Alt-Help's — so its tail calls Scrdmp, whose `jsr ($502)` reaches our jump at the default, and the default our
+# Prtblk; the printer refusing byte 5. Its machine a monochrome one, high res: the shifter's resolution declared through
+# `io_seed` (R-PB3-7, on R-PB3-5's footing) and GPIP's monitor bit clear (PRINTER_SEEDS'), so the VBL's monitor check finds
+# nothing to change. The VBL saves and restores every register, so no row of it masks one. Pressed again: `_dumpflg` 2 at
+# its second read (the VBL's own test the first). No `_dumpflg` 1 row (R-PB3-9): it runs no ported text on either shore.
+VBL_SR = 0x2400                         # the VBL taken: supervisor, IPL 4
+SD_VBL = "the VBL with `_dumpflg` 0 (Alt-Help): Scrdmp, the default, our Prtblk — the printer refusing byte 5"
+SD_VBL_AGAIN = "the VBL with `_dumpflg` 0, Alt-Help pressed again at Prtblk's first test (R-BX-8): the trailer alone"
+VBL_DUMPFLG_TEST = 1                    # the VBL's own read of `_dumpflg`, before Prtblk's
+DUMP_REQUESTED = 0
+
+
+def vbl_call(dumpflg, label, schedule=None):
+    """The VBL over a high-res machine, `_dumpflg` `dumpflg`, priced under the default's port."""
+    return Call(addrs.ISR_VBL, {}, scr_dump_pokes(RES_HIGH, 0, dumpflg), addrs.ISR_VBL, port=SCR_DUMP, frame=VBL_SR,
+                io_seed={**shifter_palette(RES_HIGH), addrs.SHIFTER_RESOLUTION: RES_HIGH}, schedule=schedule,
+                budget=IKBD_PACKET_INSNS, label=label + "; the shifter's resolution declared (R-PB3-7)",
+                **PRINTER_SEEDS)
+
+
+CALLS.update({
+    SD_VBL: vbl_call(DUMP_REQUESTED, SCR_DUMP_LABEL, printer_refuses_at(FIRST_COLUMN_BYTE)),
+    SD_VBL_AGAIN: vbl_call(DUMP_REQUESTED, SCR_DUMP_TRAILER_LABEL, alt_help_again_at(VBL_DUMPFLG_TEST + PRTBLK_FIRST_DUMPFLG_TEST)),
+})
+
+# v_hardcopy (the VDI escape's body, `$fc4450`): XBIOS Scrdmp by `trap #14` over the trap machine (`gemdos.machine`: no
+# `colorptr` fill — v_hardcopy reads none), the dispatcher's save below `savptr` its second window (TRAP_SAVE_AREAS) — Alt-Help pressed
+# again at Prtblk's first test (R-BX-8), so the dump is the trailer alone and every register the trap hands back is held.
+V_HARDCOPY = CONSTANTS["BX_ROM_V_HARDCOPY"]
+SD_V_HARDCOPY = ("v_hardcopy: Scrdmp by `trap #14`, the default, our Prtblk — Alt-Help pressed again at Prtblk's first test "
+                 "(R-BX-8): the trailer alone")
+CALLS[SD_V_HARDCOPY] = Call(V_HARDCOPY, {}, gemdos.machine(scr_dump_pokes(RES_HIGH, 0)), V_HARDCOPY, port=SCR_DUMP,
+                            io_seed=shifter_palette(RES_HIGH), schedule=alt_help_again_at(PRTBLK_FIRST_DUMPFLG_TEST),
+                            budget=IKBD_PACKET_INSNS, label=SCR_DUMP_TRAILER_LABEL, **PRINTER_SEEDS)
 
 def clock_stamp(digits, combine=int.__add__):
     """The DOS date (high) and time (low) the ROM's read makes of `digits` (buffer[0..12]): each field two digits, tens
@@ -1096,20 +1242,27 @@ def ours(name, body=None, ported=None, calls=None):
 # handler under isr_acia's save, the packet machine's `movem` and its push of the packet, and clockvec's BCD `bsr`. PB1's:
 # the ROM's Prtblk's text mode under put_char's frame, the output's save and the driver's (PRT:'s through Giaccess); its
 # graphics, its OWN window (`Call.window`), its band loop's deeper frame over put_string's and put_char's.
+# PB3's: the default's under its `pea` and `bsr` and our Prtblk's; the VBL's under its 15-register save over Scrdmp's and
+# the default's; v_hardcopy's under its trap's frame and the dispatcher's over Scrdmp's (its save below `savptr` apart).
 CALL_FRAMES = {DEVICE_DRIVERS[DEVICE_RS232]: 0xc, DEVICE_DRIVERS[DEVICE_PRINTER]: 0x28, addrs.XCONOUT_RS232: 0xe,
                BLITMODE: 0x12, LINEA_SET_VECTORS: 0, addrs.XBIOS_SETSCREEN: 0x28, addrs.VDI_ROM_SETRES: 0x36,
                GETTIME: 0x4, SETTIME: 0xc, RTC_GETTIME: 0x4, RTC_SETTIME: 0x4, addrs.ISR_ACIA: 0x48,
-               GETTIME_WAIT_WINDOW: 0x8, PRTBLK: 0x8c, PRTBLK_GRAPHICS_WINDOW: 0x94}
+               GETTIME_WAIT_WINDOW: 0x8, PRTBLK: 0x8c, PRTBLK_GRAPHICS_WINDOW: 0x94, SCR_DUMP: 0x9c,
+               addrs.ISR_VBL: 0xe0, V_HARDCOPY: 0xa4}
 # ...THE TWO PRTBLK WINDOWS WIDENED TO OUR DEPTH — A LABELLED MASK (R-PB-2, the user 2026-12-15): our Prtblk's frame (its
 # `link` and eight-register save, the C's, over the ROM's five) lies deeper than the ROM's, so each window is the deepest of
 # EITHER shore's runs (`test_bx` pins both shores' depths, the ROM's beside ours), not the ROM's alone: text 0x7e -> 0x8c,
 # graphics 0x8a -> 0x94. The bytes between are our dead frames, held by nothing.
 PRTBLK_WIDENED_WINDOWS = {PRTBLK: "R-PB-2: widened to our Prtblk's measured depth (the ROM's 0x7e)",
-                          PRTBLK_GRAPHICS_WINDOW: "R-PB-2: widened to our Prtblk's measured depth (the ROM's 0x8a)"}
+                          PRTBLK_GRAPHICS_WINDOW: "R-PB-2: widened to our Prtblk's measured depth (the ROM's 0x8a)",
+                          # PB3's three, each over our Prtblk the same way (the default, `scrdump.S`, the ROM's frame).
+                          SCR_DUMP: "R-PB-2: widened to our Prtblk's measured depth under the default (the ROM's 0x92)",
+                          addrs.ISR_VBL: "R-PB-2: widened to our Prtblk's measured depth under the VBL (the ROM's 0xd6)",
+                          V_HARDCOPY: "R-PB-2: widened to our Prtblk's measured depth under v_hardcopy (the ROM's 0x9a)"}
 # ...and a call that TRAPS (setres's `trap #14` to Setscreen) leaves the ROM dispatcher's register save below `savptr`, which
 # the trap machine stages at `gemdos.SAVPTR_AT` (`vdi_screen.trap_pokes`): exactly its 46 bytes, the gap between the two
 # windows held (review RBX3's M3: one window down to the save would hide ~1.5 KB of it).
-TRAP_SAVE_AREAS = {addrs.VDI_ROM_SETRES: (gemdos.FRAME_AT, gemdos.SAVPTR_AT)}
+TRAP_SAVE_AREAS = {addrs.VDI_ROM_SETRES: (gemdos.FRAME_AT, gemdos.SAVPTR_AT), V_HARDCOPY: (gemdos.FRAME_AT, gemdos.SAVPTR_AT)}
 
 
 def window_of(call):
@@ -1124,12 +1277,17 @@ def frames(call):
     return ((emu.STACK_TOP - CALL_FRAMES[window_of(call)], emu.STACK_TOP), *((save_area,) if save_area else ()))
 
 
+# Each mask's label, and the registers it may mask (R-PB2-1; R-PB3-4 extends it to the default's rows; R-PB3-6).
+MASKABLE = {MASK_LABEL: MASKED_BY_R_PB2_1, SCR_DUMP_MASK_LABEL: MASKED_BY_R_PB2_1, SIZES_MASK_LABEL: ("a0",)}
+
+
 def with_registers_masked(slice_, rom_slice, masked):
-    """`slice_` (our shore's) with each register of `masked` given the ROM's value: not held (`Call.masked`, R-PB2-1)."""
+    """`slice_` (our shore's) with each register of `masked` given the ROM's value: not held (`Call.masked`, R-PB2-1,
+    R-PB3-4, R-PB3-6)."""
     if not masked:
         return slice_
-    assert set(masked) <= set(MASKED_BY_R_PB2_1) and set(masked.values()) == {MASK_LABEL}, (
-        f"{masked}: R-PB2-1 masks Prtblk's D1 / A1, labelled, and no other register")
+    assert all(register in MASKABLE.get(label, ()) for register, label in masked.items()), (
+        f"{masked}: R-PB2-1 / R-PB3-4 mask Prtblk's D1 / A1, R-PB3-6 the default's A0, labelled, and no other register")
     registers = {**slice_.machine.registers, **{register: rom_slice.machine.registers[register] for register in masked}}
     return slice_._replace(machine=slice_.machine._replace(registers=registers))
 

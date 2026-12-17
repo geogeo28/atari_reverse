@@ -18,7 +18,6 @@
 #include "bios/rtc.h"
 #include "boot/late.h"
 
-#define OP_AND_W_IMM_D1     0xc27c      /* `and.w #imm,d1` */
 #define OP_AND_L_IMM_D0     0xc0bc      /* `and.l #imm,d0` */
 #define OP_AND_B_IMM_D2     0xc43c      /* `and.b #imm,d2` */
 #define OP_MOVE_B_A1_D16_D0 0x1029      /* `move.b d16(a1),d0` */
@@ -221,7 +220,6 @@ bx_rtc_settime:
  * four sends to the 6301 reach the ROM's ACIA routines OUT of a `bsr.w`'s reach from the span: each a `jsr` abs.l, +2 B
  * (R-BX1b-1's widening); GAS re-measures the branches the widening moves. Every RAM operand the ROM's own, `d16(a5)` on
  * A5 = 0 (the dispatcher's, isr_acia's own `lea 0,a5`) or abs.l where the ROM spells it so. */
-#define OP_AND_W_IMM_D0     0xc07c      /* `and.w #imm,d0` */
 #define BCD_TENS_SHIFT      4           /* the tens digit's place in a BCD byte */
 #define BCD_UNITS_MASK      0x0f
 #define BCD_TENS_MASK       0xf0

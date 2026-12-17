@@ -2505,7 +2505,8 @@ in `test_bx.OUR_DEPTHS`, inside the ROM's window (R-PB-2). The printer's timeout
 at the target ABI (R-PB-1): built with `BX_PRTBLK_CFLAGS` (BENCH_CFLAGS with D1 / D2 / A0 / A1 / A2 fixed) and linked into
 `bx.elf` and `twin.elf`; the product holds twenty-three ports. It is plain C over the ROM's statics at their addresses,
 and leaves as the ROM does, on one `tst.l` of a modelled argument slot. One inline idiom, the parameter block's
-`move.b (a0)+,(a1)+ / dbf` copy (`COPY_BYTES`, R-PB2-3). THE MASK (R-PB2-1): on the Prtblk rows only, D1 and A1 at the
+`move.b (a0)+,(a1)+` copy (`COPY_BYTES`, R-PB2-3), its count stepped by `subq.w` / `bne` rather than `dbf` since
+R-PB3-8 — the ROM's `subq` leaves X clear at every early refusal, and ours must too. THE MASK (R-PB2-1): on the Prtblk rows only, D1 and A1 at the
 return are Prtblk's own scratch and masked, labelled per row (`Call.masked`), each mask held to exactly the registers
 the two shores leave apart. THE OVERLAY-WINDOW EXEMPTION (R-PB2-2): B4's launch, B5's display and B6's late overlays lie
 in Prtblk's text, so every vet that lists the ported BX text cuts each overlay's window on the run that lays it
@@ -2513,6 +2514,15 @@ in Prtblk's text, so every vet that lists the ported BX text cuts each overlay's
 stays unpinned (R-PB-6). `test/test_gcc_move_hazard.py` holds every target product free of a GCC m68k miscompile met
 here (a MOVE whose `(An)+` source register is reused in its destination's address: `docs/on-target-execution.md`,
 class 6).
+
+**scr_dump's default** (PB3, R-PB3-1..10): `$fc0d62`, what `$502` names, SHIPS AS `src/bios/bx/scrdump.S`, the ROM's
+152 bytes but its `bsr.w` aimed at `bx_prtblk`, with a C twin in `bx.c` under `BX_SCRDUMP_C_TWIN` (the twin build defines
+it beside BX_RTC_C_TWIN; held to the same rows, its figures recorded, not asserted). It builds Prtblk's block in its own
+static at `$9d8` from `sshiftmd`, Setprt's configuration and the shifter's own palette registers (declared per row through
+`io_seed`, R-PB3-5). Its rows are cheap cuts at output byte 1 or 5 by R-PB-4's retry window (R-PB3-1), refusals before
+any byte, Alt-Help again (the trailer alone), the ROM's VBL with `_dumpflg` 0, and v_hardcopy by `trap #14`. Masked
+narrowly: D1 / A1 where Prtblk ran (R-PB3-4), A0 — the ROM's sizes table against ours — where Prtblk refused first
+(R-PB3-6). UNPINNED: AUX: graphics, and the stale `$9f4` masks pass-through no ROM code can reach (R-PB3-10).
 
 The row kind (R-BX1-6): a BIOS / XBIOS call on BOTH shores as image runs (no host twin) — a Tier 1 case's machine entered
 at its ROM entry (Bconin, for BX1's AUX: / PRT: calls), the ROM's run to the return and ours with the product laid,

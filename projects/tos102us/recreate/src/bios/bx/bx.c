@@ -917,4 +917,77 @@ ONE_EXIT void bx_ikbd_settime(uint32_t datetime)
     }
 }
 #endif /* BX_RTC_C_TWIN */
+
+#ifdef BX_SCRDUMP_C_TWIN
+/* PB3's scr_dump default SHIPS AS THE ROM'S BYTES, `scrdump.S` (ruling R-PB3-2, the user 2026-12-16). What follows is its C
+ * TWIN, built into `build/bx/twin.elf` beside the clock's (BX_SCRDUMP_C_TWIN, a sibling of BX_RTC_C_TWIN: the Makefile's
+ * BX_TWIN rule defines both), held to the same rows, priced by nothing.
+ * $fc0d62 — the whole screen as a Prtblk block in the default's own static at `$9d8`, printed under `_dumpflg` 1, Prtblk's
+ * answer returned. The rows hold what the ROM leaves where Prtblk writes nothing (its refusals before any output): A0 the
+ * sizes table (R-PB3-6: ours, beside the ROM's), D1's low word the configuration's low three bits; X whatever the C
+ * leaves (the ROM's the DRAFT bit) goes into Prtblk, whose block copy clears it (review RPB3's B1). A0 and D1 are handed
+ * to Prtblk's call pinned. */
+#define DUMP_BYTE(at) (*(volatile uint8_t *)(at))
+#define DUMP_WORD(at) (*(volatile int16_t *)(at))
+#define DUMP_LONG(at) (*(volatile uint32_t *)(at))
+#define SCR_DUMP_TYPE_LOW (BX_SCR_DUMP_TYPE + 1)   /* the type word's low byte (big-endian) */
+#define SCR_DUMP_TYPES_AT (BX_ROM_SCR_DUMP_TYPES - BX_ROM_SCR_DUMP_SIZES)   /* the types table, bytes past the sizes */
+
+/* The ROM's two tables, the types straight past the sizes as in its text: one object, A0 its address throughout (the
+ * ROM's `lea` of its sizes, which nothing after it moves). */
+const struct {
+    uint16_t sizes[2 * BX_SCR_DUMP_RESOLUTIONS];   /* the width by resolution, then the height */
+    uint8_t types[BX_SCR_DUMP_CONFIGS];            /* the printer type by the configuration's low three bits */
+} bx_scr_dump_sizes = {
+    {BX_PRTBLK_LOW_COLUMNS, BX_PRTBLK_COLUMNS_LIMIT, BX_PRTBLK_COLUMNS_LIMIT,
+     BX_SCR_DUMP_COLOUR_LINES, BX_SCR_DUMP_COLOUR_LINES, BX_SCR_DUMP_MONO_LINES},
+    {BX_PRTBLK_TYPE_ATARI_MONO, BX_PRTBLK_TYPE_DAISY, BX_PRTBLK_TYPE_COLOUR, BX_SCR_DUMP_TYPE_NONE,
+     BX_PRTBLK_TYPE_EPSON, BX_SCR_DUMP_TYPE_NONE, BX_SCR_DUMP_TYPE_NONE, BX_SCR_DUMP_TYPE_NONE}};
+
+uint32_t bx_scr_dump(void)
+{
+    register uint32_t config_type __asm__("d1");   /* D1: its high word the caller's, its low the type's index */
+    const uint8_t *tables = (const uint8_t *)&bx_scr_dump_sizes;   /* A0, GCC's one address register, to the call */
+    int16_t size_at;                               /* the resolution, then its width's byte offset in the sizes table */
+    register uint32_t answer __asm__("d0");
+
+    IN_ITS_REGISTER(tables);                       /* (or GCC folds each lookup's address into a register of its own) */
+    DUMP_LONG(BX_SCR_DUMP_SOURCE) = DUMP_LONG(SYSVAR_V_BAS_AD);
+    DUMP_WORD(BX_SCR_DUMP_OFFSET) = 0;
+    size_at = DUMP_BYTE(SYSVAR_SSHIFTMD);
+    DUMP_WORD(BX_SCR_DUMP_SOURCE_RES) = size_at;
+    size_at += size_at;
+    STEP(size_at);                                 /* (its range hidden: else GCC extends it twice, through a frame) */
+    DUMP_WORD(BX_SCR_DUMP_WIDTH) = *(const uint16_t *)(tables + size_at);
+    DUMP_WORD(BX_SCR_DUMP_HEIGHT) = *(const uint16_t *)(tables + size_at + BX_SCR_DUMP_SIZES_HEIGHT);
+    DUMP_WORD(BX_SCR_DUMP_LEFT) = 0;
+    DUMP_WORD(BX_SCR_DUMP_RIGHT) = 0;
+    DUMP_LONG(BX_SCR_DUMP_PALETTE) = SHIFTER_PALETTE;
+    DUMP_WORD(BX_SCR_DUMP_MASKS) = 0;
+    /* One configuration field at a time, the word read again for each (GCC has D0 alone): the draft bit, then the port
+     * (its `lsr` the last to set X, as the ROM's), then the type's index into D1 by asm (a `move.w`: D1's high word kept;
+     * GCC allocates no fixed register), the ROM's index register for the table. */
+    DUMP_WORD(BX_SCR_DUMP_DEST_RES) = (uint16_t)DUMP_WORD(PRINTER_CONFIG) >> BX_PRTCNF_DRAFT_BIT & 1;
+    DUMP_WORD(BX_SCR_DUMP_PORT) = (uint16_t)DUMP_WORD(PRINTER_CONFIG) >> PRINTER_CONFIG_SERIAL_BIT & 1;
+    __asm__ volatile ("move.w %c[config],%[index]\n\t"
+                      "and.w %[mask],%[index]"
+                      : [index] "+d"(config_type) : [config] "i"(PRINTER_CONFIG), [mask] "i"(BX_PRTCNF_TYPE_MASK) : "cc");
+    DUMP_BYTE(BX_SCR_DUMP_TYPE) = 0;               /* a byte at a time: the table's into a word wants a third register */
+    DUMP_BYTE(SCR_DUMP_TYPE_LOW) = tables[SCR_DUMP_TYPES_AT + (int16_t)config_type];
+    DUMP_WORD(SYSVAR_DUMPFLG) = BX_PRTBLK_DUMPING;
+    /* Prtblk called in asm, D1 and A0 handed to it (the B4 way): as a C call, the block's address — the source field's
+     * too — is held in an address register GCC does not have. */
+    {
+        register const uint8_t *tables_at_call __asm__("a0") = tables;
+
+        __asm__ volatile ("pea %c[block].w\n\t"
+                          "bsr.w bx_prtblk\n\t"
+                          "addq.l #4,%%sp"
+                          : "=d"(answer) : [block] "i"(BX_SCR_DUMP_BLOCK), "d"(config_type), "a"(tables_at_call)
+                          : "cc", "memory");
+    }
+    DUMP_WORD(SYSVAR_DUMPFLG) = BX_PRTBLK_DONE;
+    return answer;
+}
+#endif /* BX_SCRDUMP_C_TWIN */
 #endif

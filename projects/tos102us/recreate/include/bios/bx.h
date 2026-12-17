@@ -271,6 +271,7 @@ _Static_assert(BX_IKBD_YEAR_FIELD_MASK == (1u << (16 - GEMDOS_DATE_YEAR_SHIFT)) 
 #define BX_PRTBLK_RES_MEDIUM       1
 #define BX_PRTBLK_RES_HIGH         2
 #define BX_PRTBLK_DRAFT            1
+#define BX_PRTBLK_TYPE_ATARI_MONO  0
 #define BX_PRTBLK_TYPE_COLOUR      1
 #define BX_PRTBLK_TYPE_DAISY       2
 #define BX_PRTBLK_TYPE_EPSON       3
@@ -281,5 +282,41 @@ _Static_assert(BX_IKBD_YEAR_FIELD_MASK == (1u << (16 - GEMDOS_DATE_YEAR_SHIFT)) 
 #define BX_PRTBLK_DRAFT_PASSES     2
 #define BX_PRTBLK_EPSON_FINAL_FEEDS 2
 #define BX_PRTBLK_ODD_SOURCE_BITS  8          /* an odd source's first pixel: the word's second byte */
+
+/* The ROM's `and.w #imm,Dn` (`rtc.S`, `scrdump.S`): GAS assembles `andi`, two cycles less on the oracle, so the ROM's
+ * encoding is spelt as a `.word`, its immediate the next. */
+#define OP_AND_W_IMM_D0            0xc07c
+#define OP_AND_W_IMM_D1            0xc27c
+
+/* ---- PB3: scr_dump's default ($fc0d62, 152 B; R-PB3-1..5) — `src/bios/bx/scrdump.S`, the ROM's bytes ------------------
+ * What `$502` names after boot (the head's store): the whole screen as a Prtblk block in ITS OWN static at `$9d8`, then
+ * Prtblk under `_dumpflg` 1. Its two tables lie in its text, past the `rts`. */
+#define BX_ROM_SCR_DUMP            0xfc0d62   /* = boot/head.h's ROM_SCR_DUMP (`test_bx` pins the pair) */
+#define BX_ROM_SCR_DUMP_SIZES      0xfc0de6   /* words: the screen's width by resolution (3), then its height (3) */
+#define BX_ROM_SCR_DUMP_TYPES      0xfc0df2   /* bytes: the printer type by the configuration's low three bits (8) */
+#define BX_ROM_SCR_DUMP_END        0xfc0dfa   /* past the type table: the next routine's text */
+#define BX_ROM_V_HARDCOPY          0xfc4450   /* the VDI escape v_hardcopy's body: XBIOS Scrdmp by `trap #14` */
+#define BX_SCR_DUMP_BLOCK          0x9d8      /* the default's own block: Prtblk's 30 bytes, field for field */
+#define BX_SCR_DUMP_SOURCE         0x9d8      /* long: `_v_bas_ad` */
+#define BX_SCR_DUMP_OFFSET         0x9dc      /* word: 0 */
+#define BX_SCR_DUMP_WIDTH          0x9de      /* word: the sizes table's, by resolution */
+#define BX_SCR_DUMP_HEIGHT         0x9e0      /* word: ...and its height, three words on */
+#define BX_SCR_DUMP_LEFT           0x9e2      /* word: 0 */
+#define BX_SCR_DUMP_RIGHT          0x9e4      /* word: 0 */
+#define BX_SCR_DUMP_SOURCE_RES     0x9e6      /* word: `sshiftmd` */
+#define BX_SCR_DUMP_DEST_RES       0x9e8      /* word: the configuration's draft bit */
+#define BX_SCR_DUMP_PALETTE        0x9ea      /* long: the shifter's palette registers themselves */
+#define BX_SCR_DUMP_TYPE           0x9ee      /* word: the types table's byte, its high byte left (a `move.w` of D0) */
+#define BX_SCR_DUMP_PORT           0x9f0      /* word: the configuration's AUX: bit */
+#define BX_SCR_DUMP_MASKS          0x9f2      /* long: ITS HIGH WORD ALONE cleared (`clr.w`) — the low word, $9f4, kept */
+#define BX_SCR_DUMP_SIZES_HEIGHT   6          /* bytes from a resolution's width to its height in the sizes table */
+#define BX_SCR_DUMP_COLOUR_LINES   200        /* the sizes table's heights: low and medium res's screen... */
+#define BX_SCR_DUMP_MONO_LINES     400        /* ...and high res's */
+#define BX_SCR_DUMP_TYPE_NONE      0xff       /* the types table's: a configuration Prtblk refuses (its type past Epson) */
+#define BX_SCR_DUMP_RESOLUTIONS    3          /* the sizes table: a width, then a height, for each */
+#define BX_SCR_DUMP_CONFIGS        8          /* the types table: a byte for each of the configuration's low three bits */
+#define BX_PRTCNF_DRAFT_BIT        3          /* Setprt's configuration word: 1 draft (AUX: its PRINTER_CONFIG_SERIAL_BIT) */
+#define BX_PRTCNF_TYPE_MASK        7          /* ...its low three bits index the types table */
+#define BX_PRTCNF_SINGLE_SHEETS_BIT 5         /* ...1 single sheets (the paper feed): in no field of the default's block */
 
 #endif /* TOS102US_BIOS_BX_H */
