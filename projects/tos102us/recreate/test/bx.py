@@ -1094,6 +1094,146 @@ CALLS[SD_V_HARDCOPY] = Call(V_HARDCOPY, {}, gemdos.machine(scr_dump_pokes(RES_HI
                             io_seed=shifter_palette(RES_HIGH), schedule=alt_help_again_at(PRTBLK_FIRST_DUMPFLG_TEST),
                             budget=IKBD_PACKET_INSNS, label=SCR_DUMP_TRAILER_LABEL, **PRINTER_SEEDS)
 
+# ---- BX6: the five RS-232 interrupt handlers (R-BX-3: `rs232.S`, the ROM's bytes but its calls; the C twin beside) -------
+# Each row enters the handler where the MFP's vector (B3's) sends it — at its ROM entry, where its jump is laid — over an
+# exception frame at IPL 6 (R-BX4b-1's `frame`, ISR_SR); the USART's and the GPIP's reads declared (`io_seed`, BX1b's AUX:
+# precedent: the TSR a list, one entry a read), the in-service bit's `bclr` reading ISRA / ISRB held. Every IOREC value
+# staged is one the ROM's own ring and flow code writes (the ring's head and tail, the flow mode Rsconf stores, the two
+# stopped flags, the pending XON/XOFF). The handlers restore every register they touch: no row masks one.
+RS232_RECEIVE, RS232_TRANSMIT = CONSTANTS["BX_ROM_RS232_RECEIVE"], CONSTANTS["BX_ROM_RS232_TRANSMIT"]
+RS232_CTS = CONSTANTS["BX_ROM_RS232_CTS"]
+RS232_RECEIVE_ERROR, RS232_TRANSMIT_ERROR = CONSTANTS["BX_ROM_RS232_RECEIVE_ERROR"], CONSTANTS["BX_ROM_RS232_TRANSMIT_ERROR"]
+RS232_HANDLERS = (RS232_RECEIVE, RS232_TRANSMIT, RS232_CTS, RS232_RECEIVE_ERROR, RS232_TRANSMIT_ERROR)
+PORTED.update({
+    RS232_RECEIVE: Ported("bx_rs232_receive", (RS232_RECEIVE, RS232_TRANSMIT)),
+    RS232_TRANSMIT: Ported("bx_rs232_transmit", (RS232_TRANSMIT, RS232_CTS)),
+    RS232_CTS: Ported("bx_rs232_cts", (RS232_CTS, RS232_RECEIVE_ERROR)),
+    RS232_RECEIVE_ERROR: Ported("bx_rs232_receive_error", (RS232_RECEIVE_ERROR, RS232_TRANSMIT_ERROR)),
+    RS232_TRANSMIT_ERROR: Ported("bx_rs232_transmit_error", (RS232_TRANSMIT_ERROR, CONSTANTS["BX_ROM_RS232_HANDLERS_END"])),
+})
+RS232_LABEL = ("the snapshot's RS-232 IOREC, the MFP's USART and GPIP declared (R-BX-3): the handler taken through its vector "
+               "over an exception frame at IPL 6")
+RS232_REMOTE_STOPPED = addrs.IOREC_RS232 + CONSTANTS["BX_IOREC_REMOTE_STOPPED"]
+RS232_PENDING = addrs.IOREC_RS232 + CONSTANTS["BX_IOREC_PENDING"]
+RS232_HIGH_WATER = struct.unpack_from(">H", BASE_IMAGE, addrs.IOREC_RS232 + CONSTANTS["BX_IOREC_HIGH_WATER"])[0]
+IOREC_FLAG_SET = CONSTANTS["BX_IOREC_FLAG_SET"] & 0xff   # a stopped flag set (`move.b #-1`): `rs232.S`'s and its twin's name
+ISRA_HELD = ISRB_HELD                   # an in-service register read by the handler's `bclr`: every bit set
+RSR_RECEIVED = 0x80                     # RSR's buffer-full bit: the byte the receive handler reads...
+RSR_OVERRUN_ERROR = 0x40                # RSR bit 6, OE: a byte arrived before the last was read...
+RSR_OVERRUN = RSR_RECEIVED | RSR_OVERRUN_ERROR   # ...beside the buffer-full bit: the receive error's status
+TSR_UNDERRUN_ERROR = 0x40               # TSR bit 6, UE: the transmitter ran dry mid-frame...
+TSR_UNDERRUN = TSR_EMPTY | TSR_UNDERRUN_ERROR    # ...beside its empty bit: the transmit error's status
+GPIP_CTS = 1 << CONSTANTS["BX_MFP_GPIP_CTS_BIT"]
+AER_ON_ENTRY = GPIP_CTS                 # the CTS edge rising, as hwinit's `bset #2,2(a0)` leaves it (`$fc2422`)
+SENT_BYTE = 0x5a                        # the one byte in the output ring, which prime sends
+PRIME_TSR_READS = 2                     # prime's wait and its copy to `$c71` (the handler's own test the third)
+HELD_OFF_TAIL = RS232_HIGH_WATER - 1    # the input ring's tail one under the high water: the byte stored reaches it
+WRAPPED_HEAD_AT_MARK = RS232_RING_SIZE - RS232_HIGH_WATER + RS232_HEAD   # the tail under the head, the fill the mark
+FULL_HEAD = 0x10                        # the input ring full: its tail one under the head
+
+
+# What each handler reads of the MFP besides the TSR (a list, `tsr`): the receive's RSR and UDR, the CTS's GPIP and AER; each
+# its own in-service register through its `bclr`.
+RS232_READS = {RS232_RECEIVE: {addrs.MFP_RSR: RSR_RECEIVED, addrs.MFP_ISRA: ISRA_HELD},
+               RS232_TRANSMIT: {addrs.MFP_ISRA: ISRA_HELD},
+               RS232_CTS: {addrs.MFP_ISRB: ISRB_HELD},
+               RS232_RECEIVE_ERROR: {addrs.MFP_RSR: RSR_OVERRUN, addrs.MFP_ISRA: ISRA_HELD},
+               RS232_TRANSMIT_ERROR: {addrs.MFP_ISRA: ISRA_HELD}}
+
+
+def rs232_isr(handler, flow=FLOW_XON_XOFF, received=None, head=0, tail=0, local=0, remote=0, pending=0, sent=False,
+              tsr=(), io=None, psg=False):
+    """`handler` taken over its frame: the input ring at `head` / `tail`, the flow mode and its three flags, the output
+    ring with one byte (`sent`) or none; the USART reading `received`, the TSR its reads `tsr`, the GPIP / AER `io`, and
+    port A where RTS is set (`psg`)."""
+    pokes = {**iorec.staged(addrs.IOREC_RS232, head, tail), addrs.RSCONF_FLOW_CONTROL: bytes([flow]),
+             RS232_LOCAL_STOPPED: bytes([local]), RS232_REMOTE_STOPPED: bytes([remote]), RS232_PENDING: bytes([pending]),
+             **iorec.staged(addrs.IOREC_RS232_OUT, 0, int(sent), [(1, bytes([SENT_BYTE]))] if sent else [])}
+    seeds = {**RS232_READS[handler], **({addrs.MFP_UDR: received} if received is not None else {}),
+             **({addrs.MFP_TSR: list(tsr)} if tsr else {}), **(io or {})}
+    gpip = seeds.pop(addrs.MFP_GPIP, None)    # the GPIP a Phase-7 named slot: its constant through `hw_seed` (BX4b's way)
+    return Call(handler, {}, pokes, handler, io_seed=seeds, hw_seed={addrs.MFP_GPIP: gpip} if gpip is not None else None,
+                frame=ISR_SR, label=RS232_LABEL, psg_seed={addrs.PSG_PORT_A: PSG_PORT_A_ON_ENTRY} if psg else None)
+
+
+EMPTY_THEN_SENT = [TSR_EMPTY] * (1 + PRIME_TSR_READS)      # the handler's test, then prime's two
+RX_PLAIN = "RS-232 receive: XON/XOFF, a byte into the ring, under the high water"
+RX_FULL = "RS-232 receive: the ring full (its tail one under the head), the byte dropped"
+RX_FULL_AT_WRAP = "RS-232 receive: the ring full across its wrap (the tail at its last byte, the head at 0), the byte dropped"
+RX_NO_FLOW = "RS-232 receive: no flow control, a byte into the ring"
+RX_DC3_UNDER_RTS = "RS-232 receive: RTS/CTS, an XOFF byte — data: into the ring, the remote not stopped"
+RX_DC1_NO_FLOW = "RS-232 receive: no flow control, an XON byte — data: into the ring"
+RX_NO_FLOW_AT_MARK = "RS-232 receive: no flow control, the high water reached — the far end not held off, nothing primed"
+RX_XOFF = "RS-232 receive: XON/XOFF, an XOFF — the remote stopped, nothing stored"
+RX_XON = "RS-232 receive: XON/XOFF, an XON — the remote resumed, the idle transmitter primed with the output ring's byte"
+RX_XON_BUSY = "RS-232 receive: XON/XOFF, an XON — the remote resumed, the transmitter busy"
+RX_HELD_OFF = "RS-232 receive: XON/XOFF, the high water reached — the far end held off, the XOFF primed at once"
+RX_ALREADY_HELD = "RS-232 receive: XON/XOFF, the high water reached, the far end already held off"
+RX_RTS = "RS-232 receive: RTS/CTS, the high water reached — the far end held off by RTS (port A)"
+RX_WRAPPED = "RS-232 receive: XON/XOFF, the tail wrapped under the head at the high water — the XOFF pending, the transmitter busy"
+RX_TAIL_AT_END = ("RS-232 receive: XON/XOFF, the tail at the ring's last byte — the byte stored at its start, the XOFF pending,"
+                  " the transmitter busy")
+TX_EMPTY = "RS-232 transmit: the output ring empty, nothing sent"
+TX_SENT = "RS-232 transmit: one byte in the output ring, sent"
+TX_PENDING = "RS-232 transmit: a pending XON sent ahead of the ring"
+TX_REMOTE_STOPPED = "RS-232 transmit: the remote stopped, nothing sent"
+TX_BUSY_ONCE = "RS-232 transmit: the USART busy once, then the byte sent"
+CTS_IGNORED = "RS-232 CTS: XON/XOFF, the line ignored"
+CTS_HIGH = "RS-232 CTS: RTS/CTS, the line high — the remote stopped, the edge turned"
+CTS_LOW = "RS-232 CTS: RTS/CTS, the line low — the remote resumed, the edge turned, the idle transmitter primed"
+CTS_LOW_BUSY = "RS-232 CTS: RTS/CTS, the line low — the remote resumed, the transmitter busy"
+RX_ERROR = "RS-232 receive error: an overrun's RSR kept at $c70, UDR drained"
+TX_ERROR = "RS-232 transmit error: an underrun's TSR kept at $c71"
+RS232_ROWS = {
+    # receive buffer full ($fc26f6)
+    RX_PLAIN: rs232_isr(RS232_RECEIVE, received=A_BYTE),
+    RX_FULL:
+        rs232_isr(RS232_RECEIVE, received=A_BYTE, head=FULL_HEAD, tail=FULL_HEAD - 1),
+    RX_FULL_AT_WRAP: rs232_isr(RS232_RECEIVE, received=A_BYTE, head=0, tail=RS232_RING_SIZE - 1),
+    RX_NO_FLOW: rs232_isr(RS232_RECEIVE, received=A_BYTE, flow=FLOW_NONE),
+    RX_DC3_UNDER_RTS: rs232_isr(RS232_RECEIVE, received=addrs.CON_DC3, flow=FLOW_RTS_CTS),
+    RX_DC1_NO_FLOW: rs232_isr(RS232_RECEIVE, received=addrs.CON_DC1, flow=FLOW_NONE),
+    RX_NO_FLOW_AT_MARK: rs232_isr(RS232_RECEIVE, received=A_BYTE, flow=FLOW_NONE, tail=HELD_OFF_TAIL),
+    RX_XOFF: rs232_isr(RS232_RECEIVE, received=addrs.CON_DC3),
+    RX_XON:
+        rs232_isr(RS232_RECEIVE, received=addrs.CON_DC1, remote=IOREC_FLAG_SET, sent=True, tsr=EMPTY_THEN_SENT),
+    RX_XON_BUSY:
+        rs232_isr(RS232_RECEIVE, received=addrs.CON_DC1, remote=IOREC_FLAG_SET, sent=True, tsr=[TSR_SENDING]),
+    RX_HELD_OFF:
+        rs232_isr(RS232_RECEIVE, received=A_BYTE, tail=HELD_OFF_TAIL, tsr=EMPTY_THEN_SENT),
+    RX_ALREADY_HELD:
+        rs232_isr(RS232_RECEIVE, received=A_BYTE, tail=HELD_OFF_TAIL, local=IOREC_FLAG_SET),
+    RX_RTS:
+        rs232_isr(RS232_RECEIVE, received=A_BYTE, flow=FLOW_RTS_CTS, tail=HELD_OFF_TAIL, psg=True),
+    RX_WRAPPED:
+        rs232_isr(RS232_RECEIVE, received=A_BYTE, head=WRAPPED_HEAD_AT_MARK, tail=RS232_HEAD - 1, tsr=[TSR_SENDING]),
+    RX_TAIL_AT_END:
+        rs232_isr(RS232_RECEIVE, received=A_BYTE, head=FULL_HEAD, tail=RS232_RING_SIZE - 1, tsr=[TSR_SENDING]),
+    # transmit buffer empty ($fc2794)
+    TX_EMPTY: rs232_isr(RS232_TRANSMIT),
+    TX_SENT: rs232_isr(RS232_TRANSMIT, sent=True, tsr=[TSR_EMPTY] * PRIME_TSR_READS),
+    TX_PENDING:
+        rs232_isr(RS232_TRANSMIT, pending=addrs.CON_DC1, sent=True, tsr=[TSR_EMPTY] * PRIME_TSR_READS),
+    TX_REMOTE_STOPPED: rs232_isr(RS232_TRANSMIT, remote=IOREC_FLAG_SET, sent=True),
+    TX_BUSY_ONCE:
+        rs232_isr(RS232_TRANSMIT, sent=True, tsr=[TSR_SENDING, *[TSR_EMPTY] * PRIME_TSR_READS]),
+    # CTS ($fc27ae)
+    CTS_IGNORED: rs232_isr(RS232_CTS),
+    CTS_HIGH:
+        rs232_isr(RS232_CTS, flow=FLOW_RTS_CTS, io={addrs.MFP_GPIP: GPIP_CTS, addrs.MFP_AER: AER_ON_ENTRY}),
+    CTS_LOW:
+        rs232_isr(RS232_CTS, flow=FLOW_RTS_CTS, remote=IOREC_FLAG_SET, sent=True, tsr=EMPTY_THEN_SENT,
+                  io={addrs.MFP_GPIP: 0, addrs.MFP_AER: 0}),
+    CTS_LOW_BUSY:
+        rs232_isr(RS232_CTS, flow=FLOW_RTS_CTS, remote=IOREC_FLAG_SET, sent=True, tsr=[TSR_SENDING],
+                  io={addrs.MFP_GPIP: 0, addrs.MFP_AER: 0}),
+    # the two errors
+    RX_ERROR:
+        rs232_isr(RS232_RECEIVE_ERROR, received=A_BYTE),
+    TX_ERROR: rs232_isr(RS232_TRANSMIT_ERROR, tsr=[TSR_UNDERRUN]),
+}
+CALLS.update(RS232_ROWS)
+
 def clock_stamp(digits, combine=int.__add__):
     """The DOS date (high) and time (low) the ROM's read makes of `digits` (buffer[0..12]): each field two digits, tens
     times ten plus units, shifted into place and COMBINED (`combine`: the ROM's add, or an or a reconstruction might)."""
@@ -1248,7 +1388,9 @@ CALL_FRAMES = {DEVICE_DRIVERS[DEVICE_RS232]: 0xc, DEVICE_DRIVERS[DEVICE_PRINTER]
                BLITMODE: 0x12, LINEA_SET_VECTORS: 0, addrs.XBIOS_SETSCREEN: 0x28, addrs.VDI_ROM_SETRES: 0x36,
                GETTIME: 0x4, SETTIME: 0xc, RTC_GETTIME: 0x4, RTC_SETTIME: 0x4, addrs.ISR_ACIA: 0x48,
                GETTIME_WAIT_WINDOW: 0x8, PRTBLK: 0x8c, PRTBLK_GRAPHICS_WINDOW: 0x94, SCR_DUMP: 0x9c,
-               addrs.ISR_VBL: 0xe0, V_HARDCOPY: 0xa4}
+               addrs.ISR_VBL: 0xe0, V_HARDCOPY: 0xa4,
+               # BX6's (R-BX-3): each handler's save and the ROM text it calls, prime's of ring_get's of the wrap deepest.
+               RS232_RECEIVE: 0x20, RS232_TRANSMIT: 0x20, RS232_CTS: 0x20, RS232_RECEIVE_ERROR: 0x8, RS232_TRANSMIT_ERROR: 0x4}
 # ...THE TWO PRTBLK WINDOWS WIDENED TO OUR DEPTH — A LABELLED MASK (R-PB-2, the user 2026-12-15): our Prtblk's frame (its
 # `link` and eight-register save, the C's, over the ROM's five) lies deeper than the ROM's, so each window is the deepest of
 # EITHER shore's runs (`test_bx` pins both shores' depths, the ROM's beside ours), not the ROM's alone: text 0x7e -> 0x8c,

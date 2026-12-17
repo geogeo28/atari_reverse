@@ -58,7 +58,7 @@
                                               * it on, to the pre-init machine (the BIOS process's basepage +$6c) */
 
 /* ---- the ROM's code it stores by value where this build links none (CODE obligations) ----------------------------- */
-#define ROM_RS232_CTS_HANDLER     0xfc27ae   /* channel 2's handler (unported: the RS232 interrupt group) */
+#define ROM_RS232_CTS_HANDLER     0xfc27ae   /* channel 2's handler (BX6: `rs232.S`, through the jump laid here) */
 #define ROM_IKBD_CLOCK_PACKET     0xfc1f08   /* KBDVECS' clockvec: the $fc time-of-day packet (BX4b: reached through its jump) */
 #define ROM_HWINIT_RTS            0xfc2558   /* this routine's own `rts`: statvec, mousevec and joyvec, idle */
 

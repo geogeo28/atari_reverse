@@ -2524,6 +2524,13 @@ any byte, Alt-Help again (the trailer alone), the ROM's VBL with `_dumpflg` 0, a
 narrowly: D1 / A1 where Prtblk ran (R-PB3-4), A0 — the ROM's sizes table against ours — where Prtblk refused first
 (R-PB3-6). UNPINNED: AUX: graphics, and the stale `$9f4` masks pass-through no ROM code can reach (R-PB3-10).
 
+**The RS-232 interrupt handlers** (BX6, R-BX-3): receive `$fc26f6`, transmit `$fc2794`, CTS `$fc27ae`, receive error
+`$fc27fa` and transmit error `$fc281c` SHIP AS `src/bios/bx/rs232.S`, the ROM's 320 bytes but each call of the RS-232 text
+past them a `jsr` abs.l (334), with a C twin in `bx.c` under `BX_RS232_C_TWIN` (the twin build's third flag; GCC
+`interrupt_handler`s calling the ROM's ring_put, prime and RTS set with their register contract). A jump laid at each
+entry keeps B3's MFP vectors as they are. Their rows enter each handler over a staged exception frame at IPL 6
+(`bx.rs232_isr`), the USART's registers declared through `io_seed`, GPIP through `hw_seed`.
+
 The row kind (R-BX1-6): a BIOS / XBIOS call on BOTH shores as image runs (no host twin) — a Tier 1 case's machine entered
 at its ROM entry (Bconin, for BX1's AUX: / PRT: calls), the ROM's run to the return and ours with the product laid,
 compared under the floppy's rules (`boot_floppy.slice_differences`: the stop, every register, the megabyte and the

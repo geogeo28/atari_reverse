@@ -814,6 +814,16 @@ fn 0xfc42e6 xconout_raw
 fn 0xfc20cc printer_send
 fn 0xfc20f8 printer_strobe_high
 fn 0xfc20fe printer_strobe_low
+fn 0xfc26f6 rs232_receive_isr
+cmt 0xfc26f6 MFP channel 12 (vector $130), USART receive buffer full: RSR kept at $c70, UDR read; under XON/XOFF ($c74 bit 0) an XOFF sets $c73 (remote stopped), an XON clears it and primes an idle transmitter; any other byte (and any byte under another mode) into the $c54 ring unless full (wrap $fc28ea, ring_put $fc2878), then past the high water ($c60) under a flow mode the far end held off once ($c72): RTS set ($fc28cc) under RTS/CTS, else XOFF pending at $c75 and the transmitter primed if TSR is empty. ISRA bit 4 cleared, rte. Boot BX6: ships as recreate/src/bios/bx/rs232.S (the ROM's bytes, calls jsr abs.l), a 6-byte jmp laid here; C twin in bx.c under -DBX_RS232_C_TWIN.
+fn 0xfc2794 rs232_transmit_isr
+cmt 0xfc2794 MFP channel 10 (vector $128), USART transmit buffer empty: rs232_prime_transmitter ($fc2836), ISRA bit 2 cleared, rte. Boot BX6: rs232.S, a 6-byte jmp laid here; C twin.
+fn 0xfc27ae rs232_cts_isr
+cmt 0xfc27ae MFP channel 2 (GPIP 2, vector $108, stored by hwinit $fc2408): under RTS/CTS ($c74 bit 1) CTS high stops the remote ($c73 := -1, AER bit 2 cleared: the next edge falling), low resumes it ($c73 := 0, AER bit 2 set, an idle transmitter primed). ISRB bit 2 cleared, rte. Boot BX6: rs232.S, a 6-byte jmp laid here; C twin.
+fn 0xfc27fa rs232_receive_error_isr
+cmt 0xfc27fa MFP channel 11 (vector $12c), USART receive error: RSR kept at $c70, UDR drained, ISRA bit 3 cleared, rte. Boot BX6: rs232.S, a 6-byte jmp laid here; C twin.
+fn 0xfc281c rs232_transmit_error_isr
+cmt 0xfc281c MFP channel 9 (vector $124), USART transmit error: TSR kept at $c71, ISRA bit 1 cleared, rte. Boot BX6: rs232.S, a 6-byte jmp laid here; C twin.
 fn 0xfc2836 rs232_prime_transmitter
 fn 0xfc2878 rs232_ring_put
 fn 0xfc2892 rs232_ring_get

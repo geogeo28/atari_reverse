@@ -319,4 +319,35 @@ _Static_assert(BX_IKBD_YEAR_FIELD_MASK == (1u << (16 - GEMDOS_DATE_YEAR_SHIFT)) 
 #define BX_PRTCNF_TYPE_MASK        7          /* ...its low three bits index the types table */
 #define BX_PRTCNF_SINGLE_SHEETS_BIT 5         /* ...1 single sheets (the paper feed): in no field of the default's block */
 
+/* ---- BX6: the five RS-232 interrupt handlers ($fc26f6..$fc2836, 320 B; R-BX-3) — `src/bios/bx/rs232.S`, the ROM's bytes ---
+ * MFP interrupts at IPL 6, their vectors B3's (`$130`, `$128`, `$108`, `$12c`, `$124`); each runs to the next one's entry,
+ * the last to `rs232_prime_transmitter` ($fc2836, ROM text they call with the three below). */
+#define BX_ROM_RS232_RECEIVE       0xfc26f6   /* MFP 12, receive buffer full: UDR into the input ring, both flows */
+#define BX_ROM_RS232_TRANSMIT      0xfc2794   /* MFP 10, transmit buffer empty: the transmitter primed */
+#define BX_ROM_RS232_CTS           0xfc27ae   /* MFP 2 (GPIP 2), CTS: under RTS/CTS the remote stopped or resumed */
+#define BX_ROM_RS232_RECEIVE_ERROR 0xfc27fa   /* MFP 11: RSR kept at +28, UDR drained */
+#define BX_ROM_RS232_TRANSMIT_ERROR 0xfc281c  /* MFP 9: TSR kept at +29 */
+#define BX_ROM_RS232_HANDLERS_END  0xfc2836   /* = BX_ROM_RS232_PRIME: the ROM text past the five */
+#define BX_ROM_RS232_RING_PUT      0xfc2878   /* D0's byte into the ring A0 names at its wrapped tail (spins while full) */
+#define BX_ROM_RS232_RTS_SET       0xfc28cc   /* port A bit 3 set under IPL 7: the far end held off (RTS/CTS) */
+#define BX_ROM_RS232_WRAP          0xfc28ea   /* D1 + 1, 0 at the ring's size (A0's) */
+#define BX_IOREC_HIGH_WATER        12         /* word: the fill at or over which the far end is held off */
+#define BX_IOREC_RSR_KEPT          28         /* byte: the receive error's RSR (`$c70`) */
+#define BX_IOREC_TSR_KEPT          29         /* byte: the transmit error's TSR (`$c71`), and prime's last read */
+#define BX_IOREC_REMOTE_STOPPED    31         /* byte: THE FAR END held us off (XOFF received, or CTS high) */
+#define BX_IOREC_FLAG_SET          (-1)       /* a stopped flag set: the ROM's `move.b #-1` (`rs232.S`, its C twin, bx.py) */
+#define BX_FLOW_RTS_CTS_BIT        1          /* the flow mode's: RTS/CTS (the CTS handler's test) */
+#define BX_MFP_GPIP_OFFSET         0          /* the MFP's registers off its base `$fffa01` (`n(a2)`): GPIP... */
+#define BX_MFP_AER_OFFSET          2          /* ...the active edge... */
+#define BX_MFP_ISRA_OFFSET         14         /* ...in-service A... */
+#define BX_MFP_ISRB_OFFSET         16         /* ...in-service B... */
+#define BX_MFP_RSR_OFFSET          42         /* ...the receiver status (TSR's is BX_MFP_TSR_OFFSET)... */
+#define BX_MFP_UDR_OFFSET          46         /* ...and the USART data */
+#define BX_MFP_GPIP_CTS_BIT        2          /* GPIP 2, the CTS line: 1 the far end not clear to receive */
+#define BX_ISRA_TRANSMIT_ERROR_BIT 1          /* each handler's own in-service bit (channel - 8 in ISRA) */
+#define BX_ISRA_TRANSMIT_BIT       2
+#define BX_ISRA_RECEIVE_ERROR_BIT  3
+#define BX_ISRA_RECEIVE_BIT        4
+#define BX_ISRB_CTS_BIT            2          /* ...and the CTS line's, channel 2, in ISRB */
+
 #endif /* TOS102US_BIOS_BX_H */

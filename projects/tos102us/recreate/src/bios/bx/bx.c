@@ -990,4 +990,147 @@ uint32_t bx_scr_dump(void)
     return answer;
 }
 #endif /* BX_SCRDUMP_C_TWIN */
+
+#ifdef BX_RS232_C_TWIN
+/* BX6's five RS-232 interrupt handlers SHIP AS THE ROM'S BYTES, `rs232.S` (ruling R-BX-3, the user 2026-12-11). What
+ * follows is their C TWIN, built into `build/bx/twin.elf` beside the clock's and the default's (BX_RS232_C_TWIN, their
+ * sibling: the Makefile's BX_TWIN rule defines all three), held to the same rows, priced by nothing. Each is an
+ * `interrupt_handler` (GCC saves what it uses and leaves by `rte`); the registers the ROM's helpers use — D1, A1, A2 under
+ * BX_CFLAGS' fixed set — are saved around the body by hand, so the frame is the ROM's five registers deep. The ring's
+ * wrap and put are C; the transmitter's prime ($fc2836) and RTS set ($fc28cc), the ROM's text other callers share, are
+ * called with their register contract: A0 the input IOREC, A2 the MFP's base. */
+#define RS232_BYTE(field) (*(volatile int8_t *)(IOREC_RS232 + (field)))
+#define RS232_WORD(field) (*(volatile int16_t *)(IOREC_RS232 + (field)))
+#define RS232_MFP(offset) (*(volatile uint8_t *)(MFP_GPIP + (offset)))
+#define RS232_SAVE() __asm__ volatile ("movem.l %%d1/%%a1-%%a2,-(%%sp)" : : : "memory")
+#define RS232_RESTORE() __asm__ volatile ("movem.l (%%sp)+,%%d1/%%a1-%%a2" : : : "memory")
+/* A ROM helper of the RS-232 text called with its contract: A0 the input IOREC, A2 the MFP base; it may change D0, D1, A0
+ * and A1 (all saved by the handler). */
+#define RS232_CALL(helper) __asm__ volatile ("lea %c0.l,%%a0\n\t"                                                       \
+                                             "lea %c1.l,%%a2\n\t"                                                       \
+                                             "jsr %c2.l"                                                                \
+                                             : : "i"(IOREC_RS232), "i"(MFP_GPIP), "i"(helper)                          \
+                                             : "d0", "a0", "cc", "memory")
+
+/* The transmitter primed when the USART can take a byte (TSR's empty bit, its sign). */
+static inline __attribute__((always_inline)) void rs232_prime_if_empty(void)
+{
+    if ((int8_t)RS232_MFP(BX_MFP_TSR_OFFSET) < 0)
+        RS232_CALL(BX_ROM_RS232_PRIME);
+}
+
+/* Is the input ring full — its tail, wrapped, on the head? */
+static inline __attribute__((always_inline)) int rs232_ring_full(void)
+{
+    uint16_t tail = (uint16_t)RS232_WORD(IOREC_TAIL) + 1;
+
+    if (tail >= (uint16_t)RS232_WORD(IOREC_SIZE))
+        tail = 0;
+    return tail == (uint16_t)RS232_WORD(IOREC_HEAD);
+}
+
+/* The byte (D1) into the ring: the ROM's ring_put ($fc2878, D0 the byte, A0 the IOREC; it changes D1 and A1). */
+#define RS232_RING_PUT(byte) __asm__ volatile ("move.b %0,%%d0\n\t"                                                  \
+                                               "lea %c1.l,%%a0\n\t"                                                  \
+                                               "jsr %c2.l"                                                              \
+                                               : : "d"(byte), "i"(IOREC_RS232), "i"(BX_ROM_RS232_RING_PUT)             \
+                                               : "d0", "a0", "cc", "memory")
+
+/* The ring's fill at or over its high water (the size added where the tail has wrapped under the head). */
+static inline __attribute__((always_inline)) int rs232_at_high_water(void)
+{
+    int16_t fill = RS232_WORD(IOREC_TAIL) - RS232_WORD(IOREC_HEAD);
+
+    if (fill < 0)
+        fill += RS232_WORD(IOREC_SIZE);
+    return fill >= RS232_WORD(BX_IOREC_HIGH_WATER);
+}
+
+/* Past the high water under a flow mode, the far end held off once: RTS set under RTS/CTS, else an XOFF made pending and
+ * the transmitter primed if it can take it. */
+static inline __attribute__((always_inline)) void rs232_hold_off(void)
+{
+    if (RS232_BYTE(BX_IOREC_FLOW_MODE) == 0 || !rs232_at_high_water() || RS232_BYTE(BX_IOREC_LOCAL_STOPPED))
+        return;
+    RS232_BYTE(BX_IOREC_LOCAL_STOPPED) = (int8_t)BX_IOREC_FLAG_SET;
+    if (!(RS232_BYTE(BX_IOREC_FLOW_MODE) & 1 << BX_FLOW_XON_XOFF_BIT)) {
+        RS232_CALL(BX_ROM_RS232_RTS_SET);
+        return;
+    }
+    RS232_BYTE(BX_IOREC_PENDING) = CON_DC3;
+    rs232_prime_if_empty();
+}
+
+/* $fc26f6 — receive buffer full: RSR kept, the byte read; under XON/XOFF an XOFF stops the remote, an XON resumes it (and
+ * primes an idle transmitter); any other byte into the ring unless full, then the hold-off. */
+void __attribute__((interrupt_handler)) bx_rs232_receive(void)
+{
+    register uint8_t byte __asm__("d1");           /* the received byte, held across the tests in D1 (saved; GCC's D0 free) */
+
+    RS232_SAVE();
+    RS232_BYTE(BX_IOREC_RSR_KEPT) = (int8_t)RS232_MFP(BX_MFP_RSR_OFFSET);
+    byte = RS232_MFP(BX_MFP_UDR_OFFSET);
+    if (RS232_BYTE(BX_IOREC_FLOW_MODE) & 1 << BX_FLOW_XON_XOFF_BIT) {
+        if (byte == CON_DC3) {
+            RS232_BYTE(BX_IOREC_REMOTE_STOPPED) = (int8_t)BX_IOREC_FLAG_SET;
+            goto done;
+        }
+        if (byte == CON_DC1) {
+            RS232_BYTE(BX_IOREC_REMOTE_STOPPED) = 0;
+            rs232_prime_if_empty();
+            goto done;
+        }
+    }
+    if (!rs232_ring_full()) {
+        RS232_RING_PUT(byte);
+        rs232_hold_off();
+    }
+done:
+    RS232_MFP(BX_MFP_ISRA_OFFSET) &= (uint8_t)~(1 << BX_ISRA_RECEIVE_BIT);
+    RS232_RESTORE();
+}
+
+/* $fc2794 — transmit buffer empty: the transmitter primed. */
+void __attribute__((interrupt_handler)) bx_rs232_transmit(void)
+{
+    RS232_SAVE();
+    RS232_CALL(BX_ROM_RS232_PRIME);
+    RS232_MFP(BX_MFP_ISRA_OFFSET) &= (uint8_t)~(1 << BX_ISRA_TRANSMIT_BIT);
+    RS232_RESTORE();
+}
+
+/* $fc27ae — CTS: under RTS/CTS the line high stops the remote (the edge to falling), low resumes it (the edge to rising,
+ * an idle transmitter primed). */
+void __attribute__((interrupt_handler)) bx_rs232_cts(void)
+{
+    RS232_SAVE();
+    if (RS232_BYTE(BX_IOREC_FLOW_MODE) & 1 << BX_FLOW_RTS_CTS_BIT) {
+        if (RS232_MFP(BX_MFP_GPIP_OFFSET) & 1 << BX_MFP_GPIP_CTS_BIT) {
+            RS232_BYTE(BX_IOREC_REMOTE_STOPPED) = (int8_t)BX_IOREC_FLAG_SET;
+            RS232_MFP(BX_MFP_AER_OFFSET) &= (uint8_t)~(1 << BX_MFP_GPIP_CTS_BIT);
+        } else {
+            RS232_BYTE(BX_IOREC_REMOTE_STOPPED) = 0;
+            RS232_MFP(BX_MFP_AER_OFFSET) |= 1 << BX_MFP_GPIP_CTS_BIT;
+            rs232_prime_if_empty();
+        }
+    }
+    RS232_MFP(BX_MFP_ISRB_OFFSET) &= (uint8_t)~(1 << BX_ISRB_CTS_BIT);
+    RS232_RESTORE();
+}
+
+/* $fc27fa — receive error: RSR kept, UDR drained. */
+void __attribute__((interrupt_handler)) bx_rs232_receive_error(void)
+{
+    RS232_BYTE(BX_IOREC_RSR_KEPT) = (int8_t)RS232_MFP(BX_MFP_RSR_OFFSET);
+    (void)RS232_MFP(BX_MFP_UDR_OFFSET);
+    RS232_MFP(BX_MFP_ISRA_OFFSET) &= (uint8_t)~(1 << BX_ISRA_RECEIVE_ERROR_BIT);
+}
+
+/* $fc281c — transmit error: TSR kept. */
+void __attribute__((interrupt_handler)) bx_rs232_transmit_error(void)
+{
+    RS232_BYTE(BX_IOREC_TSR_KEPT) = (int8_t)RS232_MFP(BX_MFP_TSR_OFFSET);
+    RS232_MFP(BX_MFP_ISRA_OFFSET) &= (uint8_t)~(1 << BX_ISRA_TRANSMIT_ERROR_BIT);
+}
+#endif /* BX_RS232_C_TWIN */
 #endif

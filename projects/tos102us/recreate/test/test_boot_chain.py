@@ -60,7 +60,7 @@ def cold_pair():
 # each to its glue entry (R-P4-2); since D4 UD1 the upper driver's, hdv_init and hdv_boot, each to its C (R-UD-3); since
 # BX1c the body's own critical call's tail jump to the default handler `$fc07ee` (R-BX1c-3); since BX2 the BX product B5
 # lays (R-BX-11): its body's one `jmp` (Bconin(PRT:)'s tail into Giaccess's body `$fc2eac`, no slice start) and the jump laid
-# at each ROM entry it ports, each to its symbol.
+# at each ROM entry it ports, each to its symbol (since BX6 the five RS-232 handlers', R-BX-3).
 EVERY_JMP_INTO_THE_ROM = {"head": {}, "blob": {0xfc03b6: 1, 0xfc03e0: 1}, "display": {0xfc0452: 2, 0xfc0e1a: 1},
                           "late": {0xfc047a: 1}, "launch": {0xfc0030: 1}, "floppy": {0xfc07ee: 1},
                           "floppy jump 0xfc0f44": {0xfcd3d4: 1}, "floppy jump 0xfc1560": {0xfcd43c: 1},
@@ -81,8 +81,11 @@ EVERY_JMP_INTO_THE_ROM = {"head": {}, "blob": {0xfc03b6: 1, 0xfc03e0: 1}, "displ
                           "bx jump 0xfc4d02": {0xfcdf8a: 1}, "bx jump 0xfc1f08": {0xfce066: 1},
                           "bx jump 0xfc1f52": {0xfce0b0: 1}, "bx jump 0xfc1f6c": {0xfce0cc: 1},
                           "bx jump 0xfc41a4": {0xfcde08: 1}, "bx jump 0xfc41f0": {0xfcde46: 1},
-                          "bx jump 0xfc31fa": {0xfce204: 1}, "bx jump 0xfc0d62": {0xfce16c: 1},
-                          "bx jump 0xfc4230": {0xfcddd0: 1}, "bx jump 0xfc425e": {0xfcddec: 1}}
+                          "bx jump 0xfc31fa": {0xfce354: 1}, "bx jump 0xfc0d62": {0xfce16c: 1},
+                          "bx jump 0xfc4230": {0xfcddd0: 1}, "bx jump 0xfc425e": {0xfcddec: 1},
+                          "bx jump 0xfc26f6": {0xfce204: 1}, "bx jump 0xfc2794": {0xfce2aa: 1},
+                          "bx jump 0xfc27ae": {0xfce2c6: 1}, "bx jump 0xfc27fa": {0xfce316: 1},
+                          "bx jump 0xfc281c": {0xfce338: 1}}
 NOT_A_SLICE_START = 0xfc0454            # inside B6's own span: an exit there is no slice's start
 APPENDED_EXIT = 0xfc0460
 

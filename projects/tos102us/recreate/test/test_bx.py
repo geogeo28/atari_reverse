@@ -71,6 +71,9 @@ PRTBLK = bx.PRTBLK
 PB2_PORTS = (PRTBLK,)
 SCR_DUMP = bx.SCR_DUMP
 PB3_PORTS = (SCR_DUMP,)
+RS232_RECEIVE, RS232_TRANSMIT, RS232_CTS = bx.RS232_RECEIVE, bx.RS232_TRANSMIT, bx.RS232_CTS
+RS232_RECEIVE_ERROR, RS232_TRANSMIT_ERROR = bx.RS232_RECEIVE_ERROR, bx.RS232_TRANSMIT_ERROR
+BX6_PORTS = bx.RS232_HANDLERS
 CLOCK_PORTS = (*BX4A_PORTS, *BX4B_PORTS)
 SETSCREEN, SETRES = addrs.XBIOS_SETSCREEN, addrs.VDI_ROM_SETRES
 BX2_CALLS = tuple(name for name, call in bx.CALLS.items() if call.driver in (BLITMODE, LINEA))
@@ -80,8 +83,9 @@ BX4B_CALLS = tuple(name for name, call in bx.CALLS.items() if call.driver == add
 PB1_CALLS = tuple(name for name, call in bx.CALLS.items() if call.driver == bx.PRTBLK)          # Prtblk's (PB1's, PB2's)
 PB3_CALLS = tuple(name for name, call in bx.CALLS.items() if bx.port_of(call) == SCR_DUMP)   # the default's, however reached
 PB3_DIRECT = tuple(name for name in PB3_CALLS if bx.CALLS[name].entry == SCR_DUMP)            # ...entered at its jump
+BX6_CALLS = tuple(name for name, call in bx.CALLS.items() if call.driver in BX6_PORTS)      # each handler's, interrupted
 BCON_CALLS = tuple(name for name in bx.CALLS
-                   if name not in (*BX2_CALLS, *BX3_CALLS, *BX4A_CALLS, *BX4B_CALLS, *PB1_CALLS, *PB3_CALLS))
+                   if name not in (*BX2_CALLS, *BX3_CALLS, *BX4A_CALLS, *BX4B_CALLS, *PB1_CALLS, *PB3_CALLS, *BX6_CALLS))
 ENTERED_AT_A_JUMP = tuple(name for name, call in bx.CALLS.items() if call.entry in bx.PORTED)
 PHASE_NEEDS = 5 * 1024                  # the phase's ~5 KB (R-BX1-5: "sized for the whole BX phase")
 XON = addrs.CON_DC1                     # XON is DC1, ^Q: the ROM's `move.b #$11,33(a0)` ($fc218e)
@@ -150,7 +154,14 @@ DEPTHS = {bx.AUX_NO_FLOW: 0x8, bx.AUX_XON: 0xc, bx.AUX_XON_BUSY: 0x8, bx.AUX_RTS
           # driver's; the VBL's fifteen-register save over Scrdmp's `jsr` and the default's; v_hardcopy's trap frame and the
           # dispatcher's (its save below `savptr` apart).
           **dict.fromkeys(PB3_FIRST_BYTE, 0x6a), **dict.fromkeys(PB3_FIRST_COLUMN, 0x92), **dict.fromkeys(PB3_REFUSED, 0x20),
-          bx.SD_AUX_ABANDONED: 0x78, bx.SD_VBL: 0xd6, bx.SD_VBL_AGAIN: 0xd6, bx.SD_V_HARDCOPY: 0x9a}
+          bx.SD_AUX_ABANDONED: 0x78, bx.SD_VBL: 0xd6, bx.SD_VBL_AGAIN: 0xd6, bx.SD_V_HARDCOPY: 0x9a,
+          # BX6: each handler's register save (five longs, the errors' two and one), and under it the ROM text it calls —
+          # the wrap's `bsr` alone (the full ring), the ring put's of the wrap, prime's of ring_get's of the wrap.
+          **dict.fromkeys((bx.RX_XOFF, bx.RX_XON_BUSY, bx.CTS_IGNORED, bx.CTS_HIGH, bx.CTS_LOW_BUSY), 0x14),
+          **dict.fromkeys((bx.RX_FULL, bx.RX_FULL_AT_WRAP, bx.TX_EMPTY, bx.TX_PENDING, bx.TX_REMOTE_STOPPED), 0x18),
+          **dict.fromkeys((bx.RX_PLAIN, bx.RX_NO_FLOW, bx.RX_HELD_OFF, bx.RX_ALREADY_HELD, bx.RX_RTS, bx.RX_WRAPPED,
+                            bx.RX_TAIL_AT_END, bx.RX_DC3_UNDER_RTS, bx.RX_DC1_NO_FLOW, bx.RX_NO_FLOW_AT_MARK), 0x1c),
+          **dict.fromkeys((bx.RX_XON, bx.TX_SENT, bx.TX_BUSY_ONCE, bx.CTS_LOW), 0x20), bx.RX_ERROR: 0x8, bx.TX_ERROR: 0x4}
 # ...but where OUR depth is not the ROM's (R-PB-2, the user 2026-12-15: Prtblk's rows pin the ROM's depth on its shore and
 # ours as measured): since PB2 every Prtblk row runs OUR Prtblk, whose frame (`link #-12` and an eight-register save over
 # the ROM's `link #0` and five) lies deeper — every row 0xe or 0x10 deeper but the helpers' own ten (0xa): PRTBLK's two
@@ -180,12 +191,13 @@ def test_the_span_lies_past_the_floppy_s_in_the_rom_s_fc_page_and_is_sized_for_t
     assert bx.SPAN[1] - bx.SPAN[0] >= PHASE_NEEDS
 
 
-def test_the_product_is_linked_at_its_laid_address_and_holds_the_twenty_four_ports():
-    """BX1b's three, BX2's five, BX3's two, BX4a's five, BX4b's three, PB1's four, PB2's Prtblk and PB3's default: each
-    port's symbol in the product, its ROM text the entry to the next routine's; every call priced."""
+def test_the_product_is_linked_at_its_laid_address_and_holds_the_twenty_nine_ports():
+    """BX1b's three, BX2's five, BX3's two, BX4a's five, BX4b's three, PB1's four, PB2's Prtblk, PB3's default and BX6's
+    five handlers: each port's symbol in the product, its ROM text the entry to the next routine's; every call priced."""
     product = bx.product()
     assert product.base == bx.SPAN[0]
-    assert set(bx.PORTED) == {PRT, AUX, PRIME, *BX2_PORTS, *BX3_PORTS, *CLOCK_PORTS, *PB1_PORTS, *PB2_PORTS, *PB3_PORTS}
+    assert set(bx.PORTED) == {PRT, AUX, PRIME, *BX2_PORTS, *BX3_PORTS, *CLOCK_PORTS, *PB1_PORTS, *PB2_PORTS, *PB3_PORTS,
+                              *BX6_PORTS}
     assert all(port.symbol in product.symbols for port in bx.PORTED.values())
     assert (bx.PORTED[PRIME].rom_text[1] - PRIME) == PRIME_TEXT_BYTES and bx.priced_calls() == tuple(bx.CALLS)
 
@@ -222,10 +234,18 @@ WIDENED = {
     PRTBLK: {},
     # PB3: the default's one `bsr`, of Prtblk, PB2's port — by name, none widened.
     SCR_DUMP: {},
+    # BX6: the handlers' calls of the RS-232 text past them (the wrap `$fc28ea`, ring_put `$fc2878`, RTS set `$fc28cc`,
+    # prime `$fc2836`) out of reach from the span's far end; the two errors call nothing.
+    RS232_RECEIVE: {0xfc2736: 2, 0xfc2740: 2, 0xfc2772: 2, 0xfc2784: 2},
+    RS232_TRANSMIT: {0xfc279e: 2},
+    RS232_CTS: {0xfc27de: 4},
+    RS232_RECEIVE_ERROR: {},
+    RS232_TRANSMIT_ERROR: {},
 }
 AIMS = {PRT: 50, AUX: 78, PRIME: 28, BLITMODE: 36, PROBE: 42, MODE_SET: 40, MODE_GET: 8, LINEA: 26, CONSOLE: 140, CELLS: 38,
         GETTIME: 14, SETTIME: 22, RTC_PROBE: 56, RTC_GETTIME: 190, RTC_SETTIME: 220, CLOCKVEC: 74, IKBD_GETTIME: 28,
-        IKBD_SETTIME: 158, PUT_CHAR: 76, PUT_STRING: 46, LST_OUT: 28, PRTBLK_AUX_OUT: 28, PRTBLK: 4010, SCR_DUMP: 152}
+        IKBD_SETTIME: 158, PUT_CHAR: 76, PUT_STRING: 46, LST_OUT: 28, PRTBLK_AUX_OUT: 28, PRTBLK: 4010, SCR_DUMP: 152,
+        RS232_RECEIVE: 166, RS232_TRANSMIT: 28, RS232_CTS: 80, RS232_RECEIVE_ERROR: 34, RS232_TRANSMIT_ERROR: 26}
 PRIME_TEXT_BYTES = 26
 BAR = 1.10                              # R-BX-10's ceiling over the aim
 OURS_BYTES = {PRT: 50, AUX: 76, PRIME: 28,      # the product's, at -O2 (BX_CFLAGS)
@@ -240,12 +260,17 @@ OURS_BYTES = {PRT: 50, AUX: 76, PRIME: 28,      # the product's, at -O2 (BX_CFLA
               # PB2 (`prtblk.c`, its own TU at the target ABI, R-PB-1; plain C at -O2, R-PB2-1; R-PB2-3's copy): 0.930.
               PRTBLK: 3728,
               # PB3: `scrdump.S`, the ROM's bytes, its two tables in its text (R-PB3-2).
-              SCR_DUMP: 152}
+              SCR_DUMP: 152,
+              # BX6: `rs232.S`, the ROM's bytes but the calls' `jsr` (R-BX-3) — its `btst #2,0(a2)` spelt `(0:w,%a2)`.
+              RS232_RECEIVE: 166, RS232_TRANSMIT: 28, RS232_CTS: 80, RS232_RECEIVE_ERROR: 34, RS232_TRANSMIT_ERROR: 26}
 # ...and their C TWIN's (`twin.elf`, R-BX4a-4 / R-BX4b-5): pinned exactly, NOT held to the bar — over it on the probe, the
 # read and the set (the read's digit pairs and the set's splits by shifts and adds, the `movep.w` pair by byte moves), and
 # on BX4b's handler and Settime (each BCD byte by a multiply and four subtracts, each field read from $e54 again): STATUS.
 TWIN_BYTES = {GETTIME: 14, SETTIME: 22, RTC_PROBE: 82, RTC_GETTIME: 282, RTC_SETTIME: 348, CLOCKVEC: 168, IKBD_GETTIME: 28,
-              IKBD_SETTIME: 316}
+              IKBD_SETTIME: 316,
+              # BX6's (R-BX-3): each an `interrupt_handler`, the receive's tests and the hold-off as C, each exit its own
+              # restore and `rte` — over the `.S` on the receive, the transmit and CTS, under it on the two errors.
+              RS232_RECEIVE: 272, RS232_TRANSMIT: 44, RS232_CTS: 116, RS232_RECEIVE_ERROR: 28, RS232_TRANSMIT_ERROR: 18}
 # A port's OTHER symbols, its bytes counted with it: the read's digit walk (`$fc4ce6`), and Settime's BCD put and the
 # handler's BCD read (`$fc1fda`, `$fc1fee`, both in Settime's text) — none with a ROM entry of its own to jump. The twin
 # inlines the BCD pair: its own helpers are the digit walk alone.
@@ -289,7 +314,8 @@ def _widened(entry):
     return found
 
 
-@pytest.mark.parametrize("entry", (PRT, AUX, PRIME, *BX2_PORTS, *BX3_PORTS, *CLOCK_PORTS, *PB1_PORTS, *PB2_PORTS, *PB3_PORTS))
+@pytest.mark.parametrize("entry", (PRT, AUX, PRIME, *BX2_PORTS, *BX3_PORTS, *CLOCK_PORTS, *PB1_PORTS, *PB2_PORTS, *PB3_PORTS,
+                                   *BX6_PORTS))
 def test_each_port_s_byte_aim_is_its_rom_bytes_and_its_widening_and_ours_is_within_the_bar(entry):
     lo, hi = bx.PORTED[entry].rom_text
     assert _widened(entry) == WIDENED[entry]
@@ -299,9 +325,10 @@ def test_each_port_s_byte_aim_is_its_rom_bytes_and_its_widening_and_ours_is_with
     assert ours == OURS_BYTES[entry] <= int(BAR * AIMS[entry])
 
 
-@pytest.mark.parametrize("entry", CLOCK_PORTS)
+@pytest.mark.parametrize("entry", (*CLOCK_PORTS, *BX6_PORTS))
 def test_the_clock_s_c_twin_s_bytes_are_pinned_off_the_bar(entry):
-    """R-BX4a-4 / R-BX4b-5: the C twin's bytes, each port's with its helpers — pinned, priced by nothing (STATUS)."""
+    """R-BX4a-4 / R-BX4b-5 / R-BX-3: the C twin's bytes (the clock's, BX6's handlers'), each port's with its helpers —
+    pinned, priced by nothing (STATUS)."""
     sizes = {symbol.name: symbol.size for symbol in transcription.symbol_table(bx.PRODUCT_DIRECTORY / "twin.elf")}
     assert sum(sizes[symbol] for symbol in (bx.PORTED[entry].symbol, *TWIN_HELPERS.get(entry, ()))) == TWIN_BYTES[entry]
 
@@ -375,6 +402,9 @@ VQ_COLOR_S_RTS = "vq_color's `rts`, entered: the last VDI body"
 # The trap's caller: `dc.w $a000 / rts` in the snapshot's empty TPA, under the return address (`m68k-elf-as -m68000`).
 LINEA_CALLER_AT = bx.RETURNS_TO - 0x100
 LINEA_INIT_CALLER = bytes.fromhex("a000" "4e75")
+# Each end probe's address registers in that same empty TPA, so whatever instruction lands at an end reads RAM, never an
+# unseeded I/O byte (BX6 moved the first past our body onto a `move.w -8(a4),d6`).
+PROBE_ADDRESSES = dict.fromkeys(("a0", "a1", "a2", "a3", "a4", "a5", "a6"), LINEA_CALLER_AT)
 VQ_COLOR_RTS_AT = 0xfd2ed0              # vq_color ($fd2e84)'s one `rts`
 REFUSED = (INSIDE_LOW, INSIDE_HIGH)
 OUTSIDE = (UNDER_LOW, AT_HIGH, BELOW, ABOVE, LINEA_INIT_BY_ITS_TRAP, V_CLRWK, VQ_COLOR_S_RTS)
@@ -412,7 +442,7 @@ def end_probes():
 
 @functools.cache
 def span_calls():
-    probes = {name: bx.Call(at, {"sr": bx.CALLER_SR | CARRY}, {}, None, stop=after)
+    probes = {name: bx.Call(at, {"sr": bx.CALLER_SR | CARRY, **PROBE_ADDRESSES}, {}, None, stop=after)
               for name, (at, after) in end_probes().items()}
     return {**probes,
             BELOW: bx.Call(BELOW_THE_SPAN_RTS, {}, {}, None),
@@ -564,7 +594,7 @@ def test_the_device_tables_reach_the_three_drivers_and_the_ports_texts_end_where
     assert bx.bcon.table_entries(addrs.XCONOUT_TABLE)[bx.DEVICE_RS232] == addrs.XCONOUT_RS232
     assert {call.driver for call in bx.CALLS.values()} == {AUX, PRT, addrs.XCONOUT_RS232, BLITMODE, LINEA, SETSCREEN, SETRES,
                                                            GETTIME, SETTIME, RTC_GETTIME, RTC_SETTIME, addrs.ISR_ACIA,
-                                                           bx.PRTBLK, SCR_DUMP, addrs.ISR_VBL, bx.V_HARDCOPY}
+                                                           bx.PRTBLK, SCR_DUMP, addrs.ISR_VBL, bx.V_HARDCOPY, *BX6_PORTS}
 
 
 def test_each_call_returns_its_byte_down_its_own_arm():
@@ -713,8 +743,10 @@ def test_a_call_entered_at_its_port_s_jump_runs_that_jump_alone_and_carries_the_
     jump (our Blitmode calls the probe, the get and the set by name; our Line-A set the set) — so all share one figure, the
     jump's 12 cycles plus the oracle's entry charge, which `tier3.bx_call_on` nets off (`test_tier3.py` pins it 12)."""
     jumps = {bx.priced(name).jump for name in BX2_CALLS}
-    assert set(ENTERED_AT_A_JUMP) == {*BX2_CALLS, *BX4A_CALLS, *PB1_CALLS, *PB3_DIRECT} and len(jumps) == 1
+    assert set(ENTERED_AT_A_JUMP) == {*BX2_CALLS, *BX4A_CALLS, *PB1_CALLS, *PB3_DIRECT, *BX6_CALLS} and len(jumps) == 1
     assert jumps.pop() > boot_floppy.JMP_CYCLES
+    # (BX6's handlers are entered at their jump the same way — through the MFP's vector, B3's — and call only ROM text.)
+    assert {bx.priced(name).jump for name in BX6_CALLS} == {bx.priced(BX2_CALLS[0]).jump}
 
 
 def test_a_clock_call_runs_its_entry_s_jump_and_on_a_mega_st_the_read_s_or_the_set_s_too():
@@ -736,9 +768,9 @@ def test_with_the_product_laid_each_call_is_the_rom_s_on_every_surface(name):
     assert bx.differences(name, bx.the_rom_s(name), bx.ours(name)) == []
 
 
-@pytest.mark.parametrize("name", (*BX4A_CALLS, *BX4B_CALLS, *PB3_CALLS))
+@pytest.mark.parametrize("name", (*BX4A_CALLS, *BX4B_CALLS, *PB3_CALLS, *BX6_CALLS))
 def test_with_the_c_twin_laid_each_clock_and_default_call_is_the_rom_s_on_every_surface(name):
-    """R-BX4a-4 / R-BX4b-5 / R-PB3-2: the C twin held to the shipped `.S`'s rows — every surface the ROM's."""
+    """R-BX4a-4 / R-BX4b-5 / R-PB3-2 / R-BX-3: the C twin held to the shipped `.S`'s rows — every surface the ROM's."""
     assert bx.differences(name, bx.the_rom_s(name), bx.ours(name, bx.product(bx.TWIN))) == []
 
 
@@ -895,10 +927,10 @@ JSR_ABSOLUTE_LONG = 0x4eb9
 _SHORT_BRANCH_REACH = 0x80
 
 
-def _ikbd_clock_as_laid(at):
-    """The ROM's `IKBD_CLOCK_TEXT` as it would read laid at `at`, widened and re-measured."""
-    lo, hi = IKBD_CLOCK_TEXT
-    widened = {site: bytes_ for entry in BX4B_PORTS for site, bytes_ in WIDENED[entry].items()}
+def _text_as_laid(text, ports, at):
+    """The ROM's `text` (`ports`' texts end to end) as it would read laid at `at`, widened and re-measured."""
+    lo, hi = text
+    widened = {site: bytes_ for entry in ports for site, bytes_ in WIDENED[entry].items()}
 
     def moved(rom_at):
         return at + rom_at - lo + sum(bytes_ for site, bytes_ in widened.items() if site < rom_at)
@@ -928,12 +960,43 @@ def test_the_ikbd_clock_is_the_rom_s_bytes_but_the_four_sends_widened():
     whole of it."""
     body = bx.product()
     at = body.symbols["bx_ikbd_clock_packet"]
-    expected = _ikbd_clock_as_laid(at)
+    expected = _text_as_laid(IKBD_CLOCK_TEXT, BX4B_PORTS, at)
     assert len(expected) == sum(OURS_BYTES[entry] for entry in BX4B_PORTS)
     assert body.code[at - body.base:][:len(expected)] == expected
     assert [body.symbols[bx.PORTED[entry].symbol] for entry in BX4B_PORTS] == [
         at + entry - CLOCKVEC + sum(bytes_ for port in BX4B_PORTS for site, bytes_ in WIDENED[port].items() if site < entry)
         for entry in BX4B_PORTS]
+
+
+# R-BX-3: THE FIVE RS-232 HANDLERS ARE THE ROM'S BYTES — `[$fc26f6, $fc2836)` in the ROM's order, laid at our receive
+# handler's symbol: each call of the RS-232 text past them (`WIDENED`) a `jsr` abs.l to the ROM's routine, each branch
+# re-measured past the widening, and nothing else.
+RS232_TEXT = (RS232_RECEIVE, bx.CONSTANTS["BX_ROM_RS232_HANDLERS_END"])
+
+
+def test_the_rs232_handlers_are_the_rom_s_bytes_but_their_calls_widened():
+    """`rs232.S` byte for byte the ROM's text of the five handlers, as laid — the calls' `jsr` the only instructions not the
+    ROM's (a `.word` spells its `btst #2,0(a2)`), the five ports' bytes the whole of it."""
+    body = bx.product()
+    at = body.symbols[bx.PORTED[RS232_RECEIVE].symbol]
+    expected = _text_as_laid(RS232_TEXT, BX6_PORTS, at)
+    assert len(expected) == sum(OURS_BYTES[entry] for entry in BX6_PORTS)
+    assert body.code[at - body.base:][:len(expected)] == expected
+    assert [body.symbols[bx.PORTED[entry].symbol] for entry in BX6_PORTS] == [
+        at + entry - RS232_RECEIVE + sum(bytes_ for port in BX6_PORTS for site, bytes_ in WIDENED[port].items() if site < entry)
+        for entry in BX6_PORTS]
+
+
+def test_the_mfp_vectors_name_the_five_handlers_rom_entries_where_their_jumps_are_laid():
+    """B3's vectors (the snapshot's, from hwinit's table `$fc25a0` and its CTS store) name each handler's ROM ENTRY — where
+    the harness lays its jump — so the MFP reaches ours through them: channels 9..12 and 2."""
+    first, cts = boot_hwinit.CONSTANTS["MFP_CHANNEL_RS232_FIRST"], boot_hwinit.CONSTANTS["MFP_CHANNEL_RS232_CTS"]
+    usart = range(first, first + boot_hwinit.CONSTANTS["RS232_HANDLERS"])
+    vectors = {channel: struct.unpack_from(">I", BASE_IMAGE, addrs.MFP_VECTOR_TABLE + channel * boot.LONG_BYTES)[0]
+               for channel in (*usart, cts)}
+    assert vectors == {**dict(zip(usart, (RS232_TRANSMIT_ERROR, RS232_TRANSMIT, RS232_RECEIVE_ERROR, RS232_RECEIVE))),
+                       cts: RS232_CTS}
+    assert boot_hwinit.CONSTANTS["ROM_RS232_CTS_HANDLER"] == RS232_CTS
 
 
 def test_our_blit_mode_get_is_the_rom_s_bytes():
