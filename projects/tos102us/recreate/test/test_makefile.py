@@ -58,6 +58,9 @@ TWICE = "preinit-twice"
 # The scripts that MAKE the captures (and the stamp of the constants they read): run before any capture exists.
 MAKE_THE_CAPTURES = {"tools/addrs.py", "tools/boot_snapshot.py", "tools/preinit_snapshot.py", "tools/accessory_disk.py",
                      "tools/midboot_snapshot.py"}
+# THE SCRIPTS THAT READ NO CAPTURE AT ALL: the ROM size census compiles, links and reads its own build, and imports no
+# test module (held below with the capture tools) — so its rules need none of the captures.
+READS_NO_CAPTURE = {"tools/romsize.py"}
 # THE SCRIPT THAT VETS A FRESH SNAPSHOT before it is kept: it imports test modules but not the registry, and reads the
 # capture it is handed and the one pre-init machine the ROM's own boot is run from (measured: `aes_boot.CAPTURES_READ`
 # after a vet) — `{script: what its rule must have}`.
@@ -112,7 +115,7 @@ def without_the_captures(texts):
     lacking = {}
     for target, (prerequisites, recipe) in rules_of(texts).items():
         text = "\n".join(recipe)
-        scripts = set(_SCRIPT.findall(text)) - MAKE_THE_CAPTURES
+        scripts = set(_SCRIPT.findall(text)) - MAKE_THE_CAPTURES - READS_NO_CAPTURE
         vets = scripts & set(VETS_A_CAPTURE)
         if scripts - vets or _PYTEST.search(text):
             wanted = CAPTURES
@@ -223,7 +226,8 @@ def test_every_recipe_that_imports_the_registry_has_the_three_captures_as_prereq
 def test_the_recipes_found_are_the_ones_there_are():
     """The parse is not vacuous: it finds the six targets that run Python over the registry, by name."""
     found = {target for target, (_needs, recipe) in rules_of(_texts()).items()
-             if set(_SCRIPT.findall("\n".join(recipe))) - MAKE_THE_CAPTURES - set(VETS_A_CAPTURE) or _PYTEST.search("\n".join(recipe))}
+             if set(_SCRIPT.findall("\n".join(recipe))) - MAKE_THE_CAPTURES - READS_NO_CAPTURE - set(VETS_A_CAPTURE)
+             or _PYTEST.search("\n".join(recipe))}
     assert found == EVERY_PYTHON_TARGET
 
 
@@ -288,7 +292,7 @@ def test_the_tools_that_make_the_captures_import_no_test_module():
     MODULE LEVEL — `preinit_snapshot.py`'s compare mode imports `aes_boot` inside its own function, a mode no
     recipe runs and one that reads the captures by design."""
     tests = {path.stem for path in (RECREATE / "test").glob("*.py")}
-    for script in sorted(MAKE_THE_CAPTURES):
+    for script in sorted(MAKE_THE_CAPTURES | READS_NO_CAPTURE):
         imported = set(re.findall(r"^(?:import|from)\s+([A-Za-z_][\w]*)", (RECREATE / script).read_text(), re.M))
         assert not imported & tests, f"{script} imports {sorted(imported & tests)}"
 
@@ -342,6 +346,19 @@ def test_the_gate_runs_the_guarded_suite_alone_on_gate_workers_unless_its_argume
     assert gate_suite_arguments("GUARDED_PYTEST_ARGS=-n 3 -k fuzz") == ({"guarded": "-n 3 -k fuzz"}, 1)
     assert gate_suite_arguments(environment={"GUARDED_PYTEST_ARGS": "-n 2"}) == ({"guarded": "-n 2"}, 1)
 
+
+def test_the_rom_size_census_runs_in_the_gate_alone():
+    """R-SZ-10 (2026-12-31): `gates` has the census report as a prerequisite and `test` / `guarded` do not (it reads
+    Ghidra's local scan), and the gate's suite runs with the variable `test_romsize.py`'s batteries wait for — the
+    Makefile's ROMSIZE_GATE, spelt as that module spells it — so under the gate they run, and fail on a missing report."""
+    import test_romsize
+    report = str(test_romsize.REPORT.relative_to(RECREATE))
+    assert report in prerequisites_as_make_reads_them("gates")[0]
+    assert not any(report in normal + order_only for normal, order_only in map(prerequisites_as_make_reads_them, ("test", "guarded")))
+    assert _definitions(_texts())["ROMSIZE_GATE"] == test_romsize.GATE_ENV
+    shown = _make("-n", "gates")
+    assert [line for line in shown.splitlines() if _PYTEST_RUN.search(line)] and all(
+        f"{test_romsize.GATE_ENV}=1 " in line for line in shown.splitlines() if _PYTEST_RUN.search(line))
 
 # ---- THE STORE: CAPTURES AND DERIVATIONS KEPT ACROSS FROM-EMPTY BUILDS (the user's ruling (b), 2026-10-15) ------------
 MIDBOOT = "build/midboot.bin"           # (boot B0, ruling D8: THE SEVENTH — the boot stopped at $fc047a, `make midboot`)

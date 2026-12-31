@@ -4969,6 +4969,27 @@ pointer into the bus guard, takes pytest down with it: a mutant that does so is 
 case that would catch it is run once more through `aes_event.refusal` (a child: its return code and what it left)
 and placed BEFORE the in-process cases of its file (`…__held_in_a_child` in the batteries of band 5 wave 1).
 
+### The ROM's size — `make romsize` (`tools/romsize.py`, `test/test_romsize.py`; `make gates` only, R-SZ-10)
+
+The composed ROM must fit its 192 KB. `make romsize` builds every shipped source at -O2 and -Os into `build/romsize/`
+and writes `report.txt`.
+- **Build.** The Makefile's own flag variables, only the `-O2` swapped. The main set is linked with `--gc-sections`,
+  every global a root but the transcribed C cores. Products are sized from their objects.
+- **What the report gives:**
+  - the ROM's region budget from COMPONENTS.md;
+  - the ROM bytes our code still needs, each class apart: data read in place, ROM code named as a value, installed
+    vectors, the unported spans and the ROM entries called in place;
+  - BIND's adapters, as a separate estimate;
+  - Ghidra's wide extents;
+  - the totals, and the top C units by bytes over the ROM's.
+- **Where it runs.** It reads Ghidra's function bodies from `../out/hw_scan.tsv`, which is local and made by
+  `tools/hw_scan.sh`, so it runs in `make gates` and not in `make test`. The gate sets `ROMSIZE_GATE=1`; under it
+  `test_romsize.py` runs, and fails on a missing report.
+- **The ratchet.** The -Os over-figure is held to a RATCHET: a change that grows it raises `RATCHET_OVER` in the same
+  commit, and a wave that shrinks it by more than the slack lowers the number.
+- **Rebuilds.** The compile follows the source list too (a stamp rewritten only when it changes), so a deleted source
+  rebuilds it.
+
 ## How the suite is spread over the workers
 
 Every run under xdist is distributed by `--dist worksteal`: `test/conftest.py`'s `pytest_configure` sets it wherever

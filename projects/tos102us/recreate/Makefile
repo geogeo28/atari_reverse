@@ -608,6 +608,59 @@ $(BX_TWIN_BIN): $(BX_TWIN_ELF)
 bx: $(BX_BIN) $(BX_TWIN_BIN)
 test guarded gates: $(BX_BIN) $(BX_TWIN_BIN)
 
+# THE ROM SIZE CENSUS (rulings R-SZ-1..10; `tools/romsize.py` says how it counts): the composed ROM's weight against
+# its 192 KB at -O2 and -Os, from THESE flag variables — each set's own, the census swaps only its -O2. The main set is
+# the shipped blob's sources (the bench probe aside) and its glue; every product is its own rule's sources under its
+# own flags. Two rules: the compile (5 s at 8 jobs, measured 2026-12-31) follows the sources, the report (2 s) the
+# ledger, the name map, the value censuses and the layout too, so a STATUS edit never recompiles. A DELETED source
+# moves no prerequisite's time, so the compile also follows THE SOURCE LIST, a file rewritten only when its text
+# changes (`snapshot-inputs`'s arrangement), outside the census directory the compile empties. IT RUNS IN `make gates` ONLY (R-SZ-10, 2026-12-31): it reads
+# Ghidra's scan ($(ROMSIZE_EXTENTS), local like the ROM image), which a worktree or a fresh clone may not have, so
+# `make test` neither builds it nor runs `test/test_romsize.py` — the gate sets $(ROMSIZE_GATE) for the suite, and the
+# battery runs (and fails on a missing report, never skips) only under it.
+ROMSIZE_DIR     := build/romsize
+ROMSIZE_BUILT   := $(ROMSIZE_DIR)/built.stamp
+ROMSIZE_REPORT  := $(ROMSIZE_DIR)/report.json
+ROMSIZE_EXTENTS := ../out/hw_scan.tsv
+ROMSIZE_NAMES   := ../names.txt
+ROMSIZE_GATE    := ROMSIZE_GATE
+ROMSIZE_SOURCES := build/romsize_sources.txt
+ROMSIZE_SOURCE_LIST := $(BENCH_SRC) $(SHIPPED_GLUE) $(BOOTHEAD_SRC) $(BOOTLAUNCH_SRC) $(BOOTDISPLAY_SRC) $(BOOTLATE_SRC) \
+                       $(BOOTFLOPPY_SRC) $(BOOTFLOPPY_UPPER_SRC) $(BX_SRC) $(BX_PRTBLK_SRC)
+ROMSIZE_CENSUSES := $(wildcard test/test_*_rom_data.py)
+ROMSIZE_SETS := --set main '$(SHIPPED_CFLAGS)' '$(filter-out $(KIT)/bench/entry_probe.c,$(BENCH_SRC)) $(SHIPPED_GLUE)' \
+  --set boothead '$(BENCH_CFLAGS)' '$(BOOTHEAD_SRC)' --set bootlaunch '$(BENCH_CFLAGS)' '$(BOOTLAUNCH_SRC)' \
+  --set bootdisplay '$(BOOTDISPLAY_CFLAGS)' '$(BOOTDISPLAY_SRC)' --set bootlate '$(BOOTLATE_CFLAGS)' '$(BOOTLATE_SRC)' \
+  --set bootfloppy '$(BOOTFLOPPY_CFLAGS)' '$(BOOTFLOPPY_SRC)' \
+  --set bootfloppy_upper '$(BOOTFLOPPY_UPPER_CFLAGS)' '$(BOOTFLOPPY_UPPER_SRC)' \
+  --set bx '$(BX_CFLAGS)' '$(BX_SRC)' --set bx_prtblk '$(BX_PRTBLK_CFLAGS)' '$(BX_PRTBLK_SRC)'
+
+.PHONY: romsize-sources
+romsize-sources:
+	@mkdir -p $(dir $(ROMSIZE_SOURCES))
+	@printf '%s\n' $(sort $(ROMSIZE_SOURCE_LIST)) > $(ROMSIZE_SOURCES).new
+	@cmp -s $(ROMSIZE_SOURCES).new $(ROMSIZE_SOURCES) \
+	  && rm -f $(ROMSIZE_SOURCES).new \
+	  || mv $(ROMSIZE_SOURCES).new $(ROMSIZE_SOURCES)
+
+$(ROMSIZE_SOURCES): romsize-sources ;
+
+$(ROMSIZE_BUILT): tools/romsize.py $(ROMSIZE_SOURCES) $(ROMSIZE_SOURCE_LIST) $(PROJECT_HEADERS) $(wildcard $(KIT)/include/*.h) $(wildcard atari/shim_include/*.h) atari/target.mk $(KIT)/kit.mk \
+                  $(PROJECT_MAKEFILE)
+	@rm -rf $(ROMSIZE_DIR) && mkdir -p $(ROMSIZE_DIR)
+	$(PY) tools/romsize.py build --out $(ROMSIZE_DIR) --cores '$(TRANSCRIBED_C_CORES)' --ldlibs='$(TARGET_LDLIBS)' \
+	  $(ROMSIZE_SETS)
+	@touch $@
+
+$(ROMSIZE_REPORT): $(ROMSIZE_BUILT) tools/romsize.py ../COMPONENTS.md STATUS.md $(ROMSIZE_NAMES) $(ROMSIZE_EXTENTS) \
+                   $(ROMSIZE_CENSUSES)
+	$(PY) tools/romsize.py report --out $(ROMSIZE_DIR) --components ../COMPONENTS.md --status STATUS.md \
+	  --names $(ROMSIZE_NAMES) --extents $(ROMSIZE_EXTENTS) --censuses $(ROMSIZE_CENSUSES)
+
+.PHONY: romsize
+romsize: $(ROMSIZE_REPORT)
+	@cat $(ROMSIZE_DIR)/report.txt
+
 # THE ROM-ONLY DERIVATIONS, MADE ONCE FOR THE TREE BEFORE ANY PROCESS THAT WILL ASK FOR THEM (`test/derived.py`): the
 # registry's import is twenty-five seconds of the ROM's own runs, which the bench makes and every xdist worker of both
 # suites makes again — unless they are kept. This step makes them over every core and keeps them under
@@ -668,7 +721,7 @@ guarded: $(SNAPSHOT) $(BENCH_TABLE) derived
 # it — an access that stays in bounds behaves the same in both. `make test` stays a target, for authors and by hand.
 GATES_DIR := build/gates
 GATE_LINES_SHOWN := 6
-GATE_PYTEST = PYTHONPATH=$(KIT)/.. $(PY) -m pytest -q $(WATCHDOG_PLUGIN) -o cache_dir=$(GATES_DIR)/$(1).cache $(2) test
+GATE_PYTEST = $(ROMSIZE_GATE)=1 PYTHONPATH=$(KIT)/.. $(PY) -m pytest -q $(WATCHDOG_PLUGIN) -o cache_dir=$(GATES_DIR)/$(1).cache $(2) test
 GATE_RAN = > $(GATES_DIR)/$(1).log 2>&1; echo $$? > $(GATES_DIR)/$(1).status
 GATE_JOBS := guarded atari
 # The ROM build's own make, NAMED HERE and not spelt `$$(MAKE)` in the recipe: a recipe line that spells it is run by
@@ -691,7 +744,7 @@ GATE_WORKERS := $(shell $(GATE_WORKERS_HELD))
 GATE_GUARDED_ARGS := $(if $(filter command environment,$(firstword $(origin GUARDED_PYTEST_ARGS))),$(GUARDED_PYTEST_ARGS),-n $(GATE_WORKERS))
 
 .PHONY: gates
-gates: $(CAND) $(ORACLE) $(ASM_BIN) $(SNAPSHOT) $(BENCH_TABLE) derived
+gates: $(CAND) $(ORACLE) $(ASM_BIN) $(SNAPSHOT) $(BENCH_TABLE) derived $(ROMSIZE_REPORT)
 	@rm -rf $(GATES_DIR) && mkdir -p $(GATES_DIR)
 	@( $(call GATE_PYTEST,guarded,$(GATE_GUARDED_ARGS) -p recreate_kit.guarded_image) $(call GATE_RAN,guarded) ) & \
 	 ( $(ROM_BUILD) $(call GATE_RAN,atari) ) & \

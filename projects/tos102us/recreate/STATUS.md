@@ -1992,6 +1992,97 @@ arrival — no row, no verdict.
 
 
 
+## ROM size
+
+The composed ROM must fit its 192 KB (196,608 B at `$fc0000`). `make romsize` (`tools/romsize.py`) measures it at
+-O2 and -Os and writes `build/romsize/report.txt`; it runs in `make gates` only (R-SZ-10). `test/test_romsize.py` holds
+the report's region table against the ROM image, its main set against the linked ELF, its kept runs apart from each
+other and from what is counted elsewhere, its sources against the tree, and the -Os over-figure against a ratchet.
+
+**Rulings (user, 2026-12-30; R-SZ-10 2026-12-31):**
+- **R-SZ-1** Ship -Os; -O2 or `.S` per function where a row is over the 1.10 cycle bar; Tier 3 re-priced at the
+  shipped flags (revises R-BX-10).
+- **R-SZ-2** The image base is the constant 0 on target and the image parameter is dropped (its own kit commit).
+- **R-SZ-3** Port the cartridge pair in C; drop `lineftable.S` from the ROM link (test builds keep it).
+- **R-SZ-4** Pack RSC + DESKTOP.INF with LZSS at build time, from the user's ROM.
+- **R-SZ-5** ROM-bytes `.S` for size: late wave only, unit by unit, C twin held, bar "C > 1.5x ROM at shipped flags",
+  the console first.
+- **R-SZ-6** Line-F call compression only if still short.
+- **R-SZ-7** -mshort forbidden.
+- **R-SZ-8** BIND after the image-param wave (revises R-BX-1).
+- **R-SZ-9** Composed image: the `$fd2f22..$fd9eca` block at ROM addresses; scattered data by symbol.
+- **R-SZ-10** The census runs only in `make gates`, not in `make test`: it reads Ghidra's local scan
+  (`../out/hw_scan.tsv`). The gate sets `ROMSIZE_GATE=1`; under it `test_romsize.py` fails, never skips, on a missing
+  report or scan.
+
+**Method** (`tools/romsize.py`'s docstring is the full text):
+- **Image.** Image = ours + the ROM bytes our code still needs.
+- **Ours.** The shipped sources and glue, linked with `--gc-sections` with every global a root but the
+  `TRANSCRIBED_C_CORES`; each product under its own rule's flags.
+  - The census swaps only the `-O2`.
+  - A source that does not compile at -Os is counted at -O2 and listed. Today that is `src/boot/floppy/upper.c`:
+    `-Wframe-larger-than=0` refuses the 10 B / 4 B frames -Os gives `floppy_hdv_boot` / `floppy_getbpb`.
+- **ROM bytes still needed.**
+  - The named UNPORTED spans.
+  - The ROM entries called in place: one inside UNPORTED; one we have ported, which is a BIND adapter at ≤ 12 B and
+    counts only in the line with adapters; any other, its Ghidra body counted.
+  - The kept runs: the header, RSC + DESKTOP.INF and the MUPB, kept whole; each non-body run a constant of ours names;
+    each unported body a constant names at its entry or installs from inside.
+  - Values installed from inside a ported routine (a BIND obligation), 12 B each.
+  - A value-census return / wait site or distance, or a RETURN name, is free, and so is a compare.
+  - An anchored entry named by `lea` / `move.l #` counts, conservatively, as an adapter.
+- **Ghidra bodies.** Taken as `[entry, entry + body bytes)`, in code regions only: `body_end` can lie far past the
+  entry (`FUN_00fec83a`: 510 B body, 12,334 B extent across the aes/desk data). Such wide extents are listed.
+
+**Headline (W0):**
+- **Images.**
+  - -Os: 256,914 B, over **+60,306**; with 40 BIND adapters (+480 B), 257,394.
+  - -O2: 309,458 B, over +112,850.
+- **Ours.** 209,760 at -Os, 262,304 at -O2.
+- **Kept: 40,568.**
+  - Kept whole: 17,280.
+  - Data read in place: 20,460.
+  - ROM code named as a value with no anchor at it: 2,796 (the BIOS device and console-state routines `$fc2044..`,
+    `$fc2226..`, `$fc4308..`; the CPU blit / glyph text at `$fd1038..`).
+  - A ported routine's identity: 32.
+- **Unported:** 6,100.
+- **Called in place, not ported:** 426 (13 BX / RS-232 / Giaccess entries).
+- **Installed from ported routines:** 60 (`$fc2558` ROM_HWINIT_RTS, `$fc3028` MOUSE_DISCARD_HANDLER, `$fca870`,
+  `$fca1e1`, `$fd0020`).
+- **Groups at -Os, ours / the ROM's code region:**
+
+  | group | ours | ROM |
+  |---|---:|---:|
+  | boot + BIOS + XBIOS | 25,742 | 20,014 |
+  | GEMDOS | 19,852 | 20,654 |
+  | Line-A + VDI | 30,304 | 36,886 |
+  | AES + desk | 132,036 | 84,534 |
+  | structural | 1,826 | — |
+
+- **The ratchet.** `test_romsize.RATCHET_OVER` = 60,306, slack 1,024 B, with `KEPT_BYTES` 40,568 pinned. It reds when
+  the figure grows, or falls more than the slack; each wave lowers it in its own commit.
+
+**Waves:**
+- **W0** The census, `make gates` only.
+- **W1** RSC + DESKTOP.INF packed (R-SZ-4, about −8.8 KB net); the cartridge pair in C and `lineftable.S` out of the
+  ROM link (R-SZ-3, about −18 KB net).
+- **W2** The image-param wave (R-SZ-2), kit commit first: about −14.9 KB, then −4.5 KB.
+- **W3** -Os shipped: the per-row -O2 / `.S` exceptions, upper.c's frames, Tier 3 re-priced (R-SZ-1).
+- **W4** BIND-1..3 against the final signatures (R-SZ-8). It also settles the ROM code our C names, installs or calls in
+  place. BIND OBLIGATIONS the census does not flag: the hwinit vectors `$fc29fc`, `$fc2a0c`, `$fc2a40` (counted as
+  DATA, in the run holding `ikbd_packet_table`), and any RETURN-named value something installs (free by name).
+- **W5** Intra-file `bsr.w` (no `-ffunction-sections`) and the dead code BIND's roots reveal.
+- **W6** The size `.S` / C rework, unit by unit, console first (R-SZ-5); Line-F call compression only if still short
+  (R-SZ-6).
+- **W7** The composed `TOS102RC.IMG` and its layout (R-SZ-9), the census checked against it.
+(The order is the user's, R-SZ-8, 2026-12-30.)
+
+**Q9 (boot residue J)** — no surviving record defines it.
+- `$fc4e5e` (GEMDOS init) is only called in place, by `late.c`.
+- `$fc9cc0` (the 200 Hz tick) is only named in a comment in `src/gemdos/leaves.c`.
+- Neither has a port or a row; both are in UNPORTED.
+- Proposed reading: the ACSI read + wait `$fc0586`, the cartridge hook `$fc0646` and the sync wait `$fc0e1a`.
+
 ## Harness
 
 | surface | state |
@@ -8843,8 +8934,7 @@ logged in `scratchpad/gatespeed/FIX/sweep.log`, restored by copy and `cmp`):
 
 ## Suite
 
-`make gates` (BX7, the orchestrator's from-empty gate, build/ and every `__pycache__` moved aside; `make guarded`
-collects the same ids): **38,161**, 8 skipped (the `RUN_SLOW`-gated
+`make gates` (W0, the ROM size census; the orchestrator's from-empty gate): **38,169**, 8 skipped (the `RUN_SLOW`-gated
 placement search; Crawio's read arm, a parameter its own case drives; and, since slice C, the six `RUN_SLOW` chunks
 of the dispatcher's-own-calls rule over every other row), **0 xfailed**, 0 failed.
 - BOOT D4 P4a, THE FLOPPY'S LOWER DRIVER's PROBE IN C (2026-11-02, the user's rulings: R-P4-1 "Yes, staged calls" (P4b),
@@ -10109,6 +10199,11 @@ of the dispatcher's-own-calls rule over every other row), **0 xfailed**, 0 faile
   - **tier3:** 10,176 -> 10,268 lines (+92: 23 rows x 4, the derived line among them); the registry 3,544 -> 3,567 rows.
   - **Suite:** the author's `make test PYTEST_ARGS="-n 8"` (the default derived root, before this docs pass): 38,157
     passed / 8 skipped, 4 failed, all `test_status` against the tree's STATUS; the full suite is the gate's (38,161).
+- W0, THE ROM SIZE CENSUS (`make romsize`, `tools/romsize.py`, `test/test_romsize.py`; rulings R-SZ-1..10, 2026-12-31):
+  the census runs in `make gates` only (R-SZ-10), so `make test` skips five of `test_romsize.py`'s seven batteries by
+  name. Reviews RW0 rounds 1-2 (B1 Ghidra's wide extents masking data; NB1-NB6; NB-A..D) closed.
+  - **Suite:** the author's `ROMSIZE_GATE=1` run of test_romsize + test_makefile + test_status at `-n 8`; the full
+    suite is the gate's: 38,169.
 
 - BOOT D4, THE FLOPPY THROUGH THE KIT'S FDC/DMA MODEL (2026-11-01, rulings R-D4-1..4): P2 80fc801 (the kit; tos102us
   35,287 unchanged from empty) and P3 (this): +28 tests (test_boot_late.py, test_boot_chain.py, test_boot_sysvars.py);
