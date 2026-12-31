@@ -249,6 +249,7 @@ def port_of(call):
 # reset's IPL 7, under which prime's IPL-7 raise and its SR restore are both invisible (review RBX1b's P4).
 CALLER_SR = 0x2300
 RETURNS_TO = 0x6f800                    # the return address the call is stopped at: a PC in the snapshot's empty TPA, never run
+TPA_CALLER_AT = RETURNS_TO - 0x100      # a caller's code poked in that same empty TPA, under the return (R-BX1c-5, R-BX7-2)
 CALL_INSNS = 20_000                     # a call's budget: a wait that never ends is refused in a moment, not 4,000,000 later
 DEVICE_PRINTER, DEVICE_RS232 = 0, 1
 DEVICE_DRIVERS = bcon.table_entries(addrs.XCONIN_TABLE)  # which driver each device reaches is RAM, not ROM: read it
@@ -1234,6 +1235,75 @@ RS232_ROWS = {
 }
 CALLS.update(RS232_ROWS)
 
+
+# ---- BX7: THE CRASH ("BOMBS") ENTRY ($fc0b54, `crash.S`) AND ITS DRAWER ($fc0ba6, `bombs.c`; R-BX-3, R-BX7-1..4) -------------
+# Each row runs ONE faulting instruction poked at `TPA_CALLER_AT` (R-BX7-2: the `LINEA_INIT_BY_ITS_TRAP` form): the CPU
+# builds the real frame and loads the real vector, `(n << 24) | $fc0b50`, whose top byte the entry's `bsr.s` pushes; the
+# ROM's own `bsr.s` / `nop` at $fc0b50 runs on both shores, ours past the jump at $fc0b54 (R-BX7-1). The handler never
+# returns: each row stops at the GEMDOS trap's entry (vector 33), where its Pterm0 goes. The drawer reads the shifter's
+# mode and video base, declared through `io_seed` on R-PB3-5 / -7's footing (the base the snapshot's `_v_bas_ad`).
+CRASH, BOMB_DRAW = CONSTANTS["BX_ROM_CRASH"], CONSTANTS["BX_ROM_BOMB_DRAW"]
+PORTED.update({
+    CRASH: Ported("bx_crash", (CRASH, BOMB_DRAW)),
+    BOMB_DRAW: Ported("bx_bomb_draw", (BOMB_DRAW, CONSTANTS["BX_ROM_BOMB_DRAW_END"])),
+})
+CRASH_LABEL = ("one faulting instruction in the snapshot's empty TPA, the shifter's mode and video base declared (R-BX7-2): "
+               "the CPU's own exception into the bombs, stopped at Pterm0's trap")
+GEMDOS_TRAP_ENTRY = struct.unpack_from(">I", BASE_IMAGE, addrs.VECTOR_TRAP_GEMDOS)[0]   # $fc4f6e: where Pterm0 arrives
+SCREEN_BASE = struct.unpack_from(">I", BASE_IMAGE, addrs.SYSVAR_V_BAS_AD)[0]
+# Each class's one instruction (`m68k-elf-as -m68000`), keyed by its vector number — spelt with NO ZERO BYTE: the code lies
+# in the blob's room, where the read guard (`room_poison`) poisons every zero byte on the ROM's shore.
+CRASH_CODES = {
+    4: "4afc",                          # illegal
+    6: "70ff" "4180",                   # moveq #-1,d0 / chk.w d0,d0: out of bounds below
+    7: "44fcff02" "4e76",               # move #$ff02,ccr (V: the CCR takes the low byte) / trapv
+    8: "027cdfff" "027cdfff",           # andi #$dfff,sr (S cleared: to user mode) / the same, now privileged
+    **{32 + trap: f"{0x4e40 + trap:04x}" for trap in (0, *range(3, 13), 15)},   # trap #0, #3..#12, #15
+}
+
+
+# The caller's user stack, staged under its code in the same empty TPA: the bombs dump the USP ($3c8), so a zero one would
+# leave that store unheld (a USP read from any other zero register would pass).
+CRASH_CALLER_USP = TPA_CALLER_AT
+
+
+# THE CALLER'S REGISTERS, SET BY ITS OWN CODE before it faults (review RBX7's B1: a drawer that widens a word write onto
+# a caller's register is seen only where that register's high word is not zero): `move.l #imm,Dn` for D2..D7 and
+# `movea.l #imm,An` for A0..A6, each a distinct pattern with no zero byte (the room's poison), then the class's own.
+MOVE_L_IMMEDIATE_TO_D, MOVEA_L_IMMEDIATE_TO_A, REGISTER_FIELD_SHIFT = 0x203c, 0x207c, 9
+STAGED_DATA, STAGED_ADDRESS = range(2, 8), range(0, 7)
+STAGED_PATTERN = 0x11111111                 # register n holds n + 1 in every nibble... (D2: $33333333; A0: $99999999)
+STAGED_ADDRESS_BASE = 8                     # ...the address registers' after the data registers'
+
+
+def staged_registers_code():
+    """The caller's code setting D2..D7 and A0..A6, each to its own non-zero pattern (`m68k-elf-as -m68000`'s encoding)."""
+    data = b"".join(struct.pack(">HI", MOVE_L_IMMEDIATE_TO_D | n << REGISTER_FIELD_SHIFT, STAGED_PATTERN * (n + 1))
+                    for n in STAGED_DATA)
+    address = b"".join(struct.pack(">HI", MOVEA_L_IMMEDIATE_TO_A | n << REGISTER_FIELD_SHIFT,
+                                   STAGED_PATTERN * (STAGED_ADDRESS_BASE + n + 1)) for n in STAGED_ADDRESS)
+    return data + address
+
+
+def crash_call(vector, mode, staged=b""):
+    """The bombs for `vector` with the shifter in `mode`: its class's instruction at `TPA_CALLER_AT` (after `staged`, the
+    caller's own code setting its registers), stopped at Pterm0's."""
+    code = staged + bytes.fromhex(CRASH_CODES[vector])
+    return Call(TPA_CALLER_AT, {"usp": CRASH_CALLER_USP}, {TPA_CALLER_AT: code}, CRASH, stop=GEMDOS_TRAP_ENTRY,
+                label=CRASH_LABEL,
+                io_seed={addrs.SHIFTER_RESOLUTION: mode, addrs.SHIFTER_BASE_HIGH: SCREEN_BASE >> 16 & 0xff,
+                         addrs.SHIFTER_BASE_MID: SCREEN_BASE >> 8 & 0xff})
+
+
+CRASH_ROWS = {f"crash: vector {vector} ({vector} bombs), low res": crash_call(vector, addrs.SHIFTER_MODE_LOW)
+              for vector in CRASH_CODES}
+CRASH_ROWS.update({f"crash: vector {vector} ({vector} bombs), mode {mode}": crash_call(vector, mode)
+                   for vector in (4, 47)
+                   for mode in (addrs.SHIFTER_MODE_MEDIUM, addrs.SHIFTER_MODE_HIGH, CONSTANTS["SHIFTER_MODE_RESERVED"])})
+CRASH_STAGED = "crash: vector 4 (4 bombs), low res, the caller's D2-D7 and A0-A6 set by its own code"
+CRASH_ROWS[CRASH_STAGED] = crash_call(4, addrs.SHIFTER_MODE_LOW, staged_registers_code())
+CALLS.update(CRASH_ROWS)
+
 def clock_stamp(digits, combine=int.__add__):
     """The DOS date (high) and time (low) the ROM's read makes of `digits` (buffer[0..12]): each field two digits, tens
     times ten plus units, shifted into place and COMBINED (`combine`: the ROM's add, or an or a reconstruction might)."""
@@ -1390,7 +1460,9 @@ CALL_FRAMES = {DEVICE_DRIVERS[DEVICE_RS232]: 0xc, DEVICE_DRIVERS[DEVICE_PRINTER]
                GETTIME_WAIT_WINDOW: 0x8, PRTBLK: 0x8c, PRTBLK_GRAPHICS_WINDOW: 0x94, SCR_DUMP: 0x9c,
                addrs.ISR_VBL: 0xe0, V_HARDCOPY: 0xa4,
                # BX6's (R-BX-3): each handler's save and the ROM text it calls, prime's of ring_get's of the wrap deepest.
-               RS232_RECEIVE: 0x20, RS232_TRANSMIT: 0x20, RS232_CTS: 0x20, RS232_RECEIVE_ERROR: 0x8, RS232_TRANSMIT_ERROR: 0x4}
+               RS232_RECEIVE: 0x20, RS232_TRANSMIT: 0x20, RS232_CTS: 0x20, RS232_RECEIVE_ERROR: 0x8, RS232_TRANSMIT_ERROR: 0x4,
+               # BX7's: the fault's six-byte frame, Pterm0's six bytes of arguments under it and its trap's frame under them.
+               CRASH: 0x12}
 # ...THE TWO PRTBLK WINDOWS WIDENED TO OUR DEPTH — A LABELLED MASK (R-PB-2, the user 2026-12-15): our Prtblk's frame (its
 # `link` and eight-register save, the C's, over the ROM's five) lies deeper than the ROM's, so each window is the deepest of
 # EITHER shore's runs (`test_bx` pins both shores' depths, the ROM's beside ours), not the ROM's alone: text 0x7e -> 0x8c,
@@ -1442,9 +1514,28 @@ def differences(name, rom, mine, calls=None):
                                                                           call.masked), frames(call))
 
 
-Priced = namedtuple("Priced", "the_rom_s ours own rest jump")
+Priced = namedtuple("Priced", "the_rom_s ours own rest jump derived", defaults=(False,))
 Priced.__doc__ = """A call priced: the two `Slice`s, `own` (ours, the ROM's), the `rest` both run, held equal, and `jump`: OUR
-cycles in the jumps laid at the ROM entries (inside our own; R-BX1b-3 nets them out of the verdict), off the profile."""
+cycles in the jumps laid at the ROM entries (inside our own; R-BX1b-3 nets them out of the verdict), off the profile;
+`derived`, the ROM's own a DERIVED figure (R-BX7-5, `derives_the_rom_s_own`), not the profile's."""
+
+# R-BX7-5 (the user 2026-12-17): THE CRASH ROWS' ROM OWN IS DERIVED. The CPU enters the bombs with the vector number in the
+# PC's top byte (`(n << 24) | $fc0b50`, kept by the 68000 and the oracle alike), and the profiler keys cycles by the whole
+# PC, so the ROM's handler books none of its own: its own is its whole less the part our run spends beside our own — the
+# caller's instruction, the exception, the ROM's `bsr.s` / `nop` and our jump (whose own cycles book nowhere either).
+# THE BIAS (review RBX7's NB1): our jump runs on our shore alone, so it falls in "ours whole less ours own" and the derived
+# figure is the ROM's true own LESS OUR JUMP'S CYCLES (52 on the clean-PC probe) — low, against ours, never for us.
+DERIVED_LABEL = "the ROM's own DERIVED (R-BX7-5): its whole less ours beside our own"
+
+
+def derives_the_rom_s_own(call):
+    """Is `call`'s ROM own derived (R-BX7-5)? The crash rows' only — those entering the bombs through the CPU's vector."""
+    return call.driver == CRASH
+
+
+def derived_rom_own(rom, mine):
+    """R-BX7-5's figure: the ROM's whole less (our whole less our own) — `rom`'s and `mine`'s `Shore`s."""
+    return rom.slice.cycles - (mine.slice.cycles - mine.own)
 
 
 def priced(name, body=None, ported=None, calls=None):
@@ -1454,9 +1545,15 @@ def priced(name, body=None, ported=None, calls=None):
     rom, mine = the_rom_s(name, ported, calls), ours(name, body, ported, calls)
     found = differences(name, rom, mine, calls)
     assert not found, f"{name}: ours differs from the ROM's — {'; '.join(found)}"
+    derived = derives_the_rom_s_own((CALLS if calls is None else calls)[name])
+    if derived and rom.own:
+        raise boot.Refused(f"{name}: the profile booked the ROM's handler {rom.own} own cycles; R-BX7-5's derivation "
+                           "assumes it books none (the vector's top byte in the PC)")
+    if derived:
+        rom = rom._replace(own=derived_rom_own(rom, mine))
     rest = (mine.slice.cycles - mine.own, rom.slice.cycles - rom.own)
     assert rest[0] == rest[1], f"{name}: beside its own, ours spent {rest[0]} cycles, the ROM's {rest[1]}"
-    return Priced(rom.slice, mine.slice, (mine.own, rom.own), rest[0], mine.jump)
+    return Priced(rom.slice, mine.slice, (mine.own, rom.own), rest[0], mine.jump, derived)
 
 
 def priced_calls(ported=None):

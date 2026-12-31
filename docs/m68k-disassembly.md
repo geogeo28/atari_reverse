@@ -195,7 +195,7 @@ sources, or a differential case that stores the value, are what settle it.
 
 ## Semantics that silently change a reconstruction
 
-Six 68000 behaviours a C reconstruction has to model explicitly. None of them shows in the
+Below are the 68000 behaviours a C reconstruction has to model explicitly. None of them shows in the
 mnemonic — the listing reads as ordinary arithmetic — and each yields a *plausible wrong answer*
 rather than a crash, so nothing draws attention to them.
 
@@ -330,6 +330,15 @@ and both look like "table + index * 32" in C. Rules:
 * The same extension word carries an 8-bit displacement in its low byte and (on the 68020+) a scale
   in bits 9–10; on a plain 68000 the scale field must be zero, which is a free sanity check that you
   are looking at an extension word at all.
+
+**The vector number in the PC's top byte, and a word write onto a caller's register** (TOS 1.02's bombs, boot BX7):
+
+* TOS stores every vector 2..63 as `(n << 24) | $fc0b50`. The 68000 keeps that top byte in the PC, so the handler's
+  `bsr.s` pushes it and the handler reads its bomb count from it. A jump laid at the vector target drops the byte, and a
+  profiler keyed by the whole 32-bit PC books such code nowhere.
+* GCC writes a 16-bit constant into a data register with `moveq`, which clears the high word. Where the original's
+  `move.w` keeps a caller's high word, set the register WHOLE (`(r & 0xffff0000) | k` lowers to `move.w`). Only a row
+  whose caller sets non-zero high words sees the difference.
 
 ## Idioms you'll see constantly
 

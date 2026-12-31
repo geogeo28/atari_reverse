@@ -2531,6 +2531,17 @@ past them a `jsr` abs.l (334), with a C twin in `bx.c` under `BX_RS232_C_TWIN` (
 entry keeps B3's MFP vectors as they are. Their rows enter each handler over a staged exception frame at IPL 6
 (`bx.rs232_isr`), the USART's registers declared through `io_seed`, GPIP through `hw_seed`.
 
+**The bombs** (BX7, R-BX-3, R-BX7-1..5): the CPU reaches `$fc0b50` through vectors 2..63, each `(n << 24) | $fc0b50`; the
+68000 (and the oracle) keep that top byte in the PC, the ROM's own `bsr.s` pushes it, and the handler reads the bomb count
+from it. So the jump is laid at `$fc0b54`, BEHIND that `bsr.s` / `nop`, which run on both shores (R-BX7-1). The entry SHIPS
+AS `src/bios/bx/crash.S`, the ROM's bytes (C twin in `bx.c` under `BX_CRASH_C_TWIN`, the twin build's fourth flag); the
+drawer `$fc0ba6` is C, `src/bios/bx/bombs.c` — its own translation unit, because `bx.c`'s file-scope global register
+variables leave its register-exact locals nothing to allocate — with its three PC-relative table reads one named idiom
+(`PC_INDEXED`, R-BX7-4) and the table a C `const` laid right after it. Rows enter by REAL exceptions: one faulting
+instruction in the snapshot's empty TPA, stopped at Pterm0's GEMDOS entry (R-BX7-2). THE PRICE IS DERIVED (R-BX7-5): the
+profiler keys cycles by the whole PC, so the ROM's handler books none and its own is its whole less our run's part beside
+our own — low by our jump's cycles, biased against ours (`bx.derived_rom_own`, labelled in tier 3).
+
 The row kind (R-BX1-6): a BIOS / XBIOS call on BOTH shores as image runs (no host twin) — a Tier 1 case's machine entered
 at its ROM entry (Bconin, for BX1's AUX: / PRT: calls), the ROM's run to the return and ours with the product laid,
 compared under the floppy's rules (`boot_floppy.slice_differences`: the stop, every register, the megabyte and the

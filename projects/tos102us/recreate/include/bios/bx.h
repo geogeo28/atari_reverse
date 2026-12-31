@@ -350,4 +350,24 @@ _Static_assert(BX_IKBD_YEAR_FIELD_MASK == (1u << (16 - GEMDOS_DATE_YEAR_SHIFT)) 
 #define BX_ISRA_RECEIVE_BIT        4
 #define BX_ISRB_CTS_BIT            2          /* ...and the CTS line's, channel 2, in ISRB */
 
+/* ---- BX7: the crash ("bombs") entry and its drawer ($fc0b50..$fc0c0c; R-BX-3, R-BX7-1..4) — `src/bios/bx/crash.S` + C ----
+ * Vectors 2..63 hold `(n << 24) | $fc0b50` (B2): the 68000 keeps that top byte in the PC, the entry's `bsr.s` pushes it,
+ * `$3c4`'s first byte is the vector number. R-BX7-1: the jump is laid at $fc0b54, BEHIND the ROM's own `bsr.s` / `nop`. */
+#define BX_ROM_CRASH_ENTRY         0xfc0b50   /* the vectors' target: `bsr.s $fc0b54` / `nop`, run as the ROM's on both shores */
+#define BX_ROM_CRASH               0xfc0b54   /* the ported entry body: the dump, the bombs, Pterm0 (R-BX7-1) */
+#define BX_ROM_BOMB_DRAW           0xfc0ba6   /* the drawer: D1.w bombs - 1, at mid-screen in every plane */
+#define BX_ROM_BOMB_DRAW_END       0xfc0c0c   /* its three tables end here (flop_bounce_copy follows) */
+#define BX_ROM_BOMB_IMAGE          0xfc0dfa   /* the bomb: 16 words, read where it lies (the drawer's A1 ends past it) */
+#define BX_CRASH_MAGIC_AT          0x380      /* long `proc_lives`: BX_CRASH_MAGIC once a dump is taken */
+#define BX_CRASH_MAGIC             0x12345678
+#define BX_CRASH_REGISTERS         0x384      /* 16 longs: D0-D7, A0-A7 (the SSP past the return's pop) */
+#define BX_CRASH_PC                0x3c4      /* long: the return the entry's `bsr` pushed, the vector number its top byte */
+#define BX_CRASH_USP               0x3c8      /* long: the USP */
+#define BX_CRASH_STACK             0x3cc      /* 16 words copied up from the SSP: the frame and what lies above it */
+#define BX_CRASH_STACK_WORDS       16
+#define BX_CRASH_PTERM_WORD        1          /* the word the ROM pushes under Pterm0's (function 0, a long of 0) */
+#define BX_BOMB_ROWS               16         /* the bomb's height: one image word a row */
+#define BX_BOMB_TABLE_WORDS        4          /* each table's entries, by the shifter mode's low two bits */
+#define BX_BOMB_SCREEN_OFFSET      16000      /* where the bombs start, every resolution: the screen's middle line */
+
 #endif /* TOS102US_BIOS_BX_H */

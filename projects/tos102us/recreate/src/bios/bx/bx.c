@@ -32,6 +32,8 @@
 #include "boot/display.h"
 #include "boot/head.h"
 #include "boot/late.h"
+#include "boot/launch.h"
+#include "boot/sysvars.h"
 #include "vdi/font.h"
 #include "vdi/linea.h"
 #include "xbios/blitmode.h"
@@ -1133,4 +1135,46 @@ void __attribute__((interrupt_handler)) bx_rs232_transmit_error(void)
     RS232_MFP(BX_MFP_ISRA_OFFSET) &= (uint8_t)~(1 << BX_ISRA_TRANSMIT_ERROR_BIT);
 }
 #endif /* BX_RS232_C_TWIN */
+
+#ifdef BX_CRASH_C_TWIN
+/* BX7's crash entry body SHIPS AS THE ROM'S BYTES, `crash.S` (R-BX-3; R-BX7-1: reached through the jump at $fc0b54,
+ * behind the ROM's own `bsr.s` / `nop`). What follows is its C TWIN, built into `build/bx/twin.elf` beside the others
+ * (BX_CRASH_C_TWIN: the Makefile's BX_TWIN rule defines all four), held to the same rows, priced by nothing. Its first
+ * acts have no C: the pop of the `bsr`'s return (the vector number in its top byte), the `movem` of every register
+ * (A7 among them) and the USP — asm, before GCC touches a register; Pterm0's trap and the reset after it are asm too. */
+#define CRASH_LONG(at) (*(volatile uint32_t *)(at))
+#define CRASH_BYTE(at) (*(volatile uint8_t *)(at))
+
+void __attribute__((noreturn)) bx_crash(void)
+{
+    register int16_t words __asm__("d0");          /* the stack words left to copy */
+    register uint32_t bombs __asm__("d1");         /* the vector number less one: the drawer's count */
+    register volatile uint16_t *dump __asm__("a0");
+    register const uint16_t *stack __asm__("a1");
+
+    __asm__ volatile ("move.l (%%sp)+,%c0.l\n\t"
+                      "movem.l %%d0-%%a7,%c1.l\n\t"
+                      "move.l %%usp,%%a0\n\t"
+                      "move.l %%a0,%c2.l"
+                      : : "i"(BX_CRASH_PC), "i"(BX_CRASH_REGISTERS), "i"(BX_CRASH_USP) : "a0", "memory");
+    __asm__ volatile ("movea.l %%sp,%0" : "=a"(stack));
+    dump = (volatile uint16_t *)BX_CRASH_STACK;
+    words = BX_CRASH_STACK_WORDS - 1;
+    do
+        *dump++ = *stack++;
+    while (--words != -1);
+    CRASH_LONG(BX_CRASH_MAGIC_AT) = BX_CRASH_MAGIC;
+    bombs = CRASH_BYTE(BX_CRASH_PC);
+    bombs--;                                       /* the vector number 2..63 less one: the ROM's `subq.w` leaves the same */
+    __asm__ volatile ("bsr.w bx_bomb_draw"
+                      : "+d"(bombs) : : "d0", "d2", "d5", "d6", "d7", "a0", "a1", "a2", "cc", "memory");
+    CRASH_LONG(SYSVAR_SAVPTR) = BOOT_SAVE_AREA_TOP;
+    __asm__ volatile ("move.w %0,-(%%sp)\n\t"
+                      "clr.l -(%%sp)\n\t"
+                      "trap #1\n\t"
+                      "jmp %c1.l"
+                      : : "i"(BX_CRASH_PTERM_WORD), "i"(ROM_RESET_ENTRY) : "memory");
+    __builtin_unreachable();
+}
+#endif /* BX_CRASH_C_TWIN */
 #endif

@@ -220,7 +220,9 @@ var 0x00ff8a3c hw_blitter_lineno_ctrl
 fn 0xfc0030 os_reset
 cmt 0xfc0030 Reset entry (OS header +0x04). sr := 0x2700, RESET, probe the cartridge magic 0xFA52235F at $FA0000, then memory sizing, vector table, hardware init, AUTO folder, desktop.
 fn 0xfc0b50 os_exception_bombs
-cmt 0xfc0b50 Exception handler installed into $08..$FC by the loop at 0xfc0334 with the vector number in the ignored top address byte. Dumps d0-a7 to proc_regs ($384), the PC to $3c4 and the USP to $3c8, then draws the bombs.
+cmt 0xfc0b50 Exception handler installed into vectors 2..63 ($08..$FC) by the loop at 0xfc0334 as (n<<24)|$fc0b50: the vector number rides in the PC's top byte, which the entry's bsr.s/nop push. $fc0b54: the return popped to $3c4 (its top byte = the bombs), d0-a7 to proc_regs ($384), the USP to $3c8, 16 stack words to $3cc, magic $12345678 at $380; the drawer $fc0ba6 with D1.w = bombs-1; savptr := $93a; Pterm0; bra.w $fc0030 (dead: Pterm0 never returns). Boot BX7: [$fc0b54,$fc0ba6) ships as recreate/src/bios/bx/crash.S (the ROM's bytes but the drawer's bsr.w and the reset's jmp abs.l), a 6-byte jmp laid at $fc0b54 behind the ROM's own bsr.s/nop (R-BX7-1); C twin in bx.c under -DBX_CRASH_C_TWIN.
+fn 0xfc0ba6 os_bomb_draw
+cmt 0xfc0ba6 Draws D1.w+1 bombs, 16 rows, at the screen base ($ff8201/$ff8203) + 16000, each bomb one image word ($fc0dfa) per plane; per-mode tables at $fc0bf4 (offsets), $fc0bfc (planes-1), $fc0c04 (line bytes), read (d8,pc,d7.w) with D7 the mode ($ff8260 & 3) doubled. Its counters are word writes (move.w #15,d6; move.w d1,d2; move.w tab,d5): the crashed program's high words survive. Boot BX7: C (recreate/src/bios/bx/bombs.c, its own TU), the three table reads one named asm idiom PC_INDEXED (R-BX7-4), the tables a C const laid right after it; a 6-byte jmp laid here.
 fn 0xfc07ce os_rte_stub
 cmt 0xfc07ce Bare rte. Installed at 0xfc0340 into $14 (divide by zero), at 0xfc034c into the seven autovectors $64..$7c, and at 0xfc0366 into $88 (trap #2) until the GEM dispatcher replaces it.
 fn 0xfc06c8 hbl_handler

@@ -564,16 +564,19 @@ test guarded gates: $(BOOTFLOPPY_BIN)
 BX_DIR       := build/bx
 BX_ELF       := $(BX_DIR)/bx.elf
 BX_BIN       := $(BX_DIR)/bx.bin
-BX_SRC       := src/bios/bx/probe.S src/bios/bx/bx.c src/bios/bx/rtc.S src/bios/bx/scrdump.S src/bios/bx/rs232.S
+BX_SRC       := src/bios/bx/probe.S src/bios/bx/bx.c src/bios/bx/rtc.S src/bios/bx/scrdump.S src/bios/bx/rs232.S \
+             src/bios/bx/crash.S src/bios/bx/bombs.c
 # PB2's Prtblk (R-PB-1): its own translation unit at the target ABI — a frame allowed, the callee-saved registers saved —
 # with D1 / D2 / A0 / A1 / A2 FIXED (R-PB2-1), so each is what the ROM's callees or caller leave; compiled alone and linked
-# into both products (the twin replaces the clock's and the default's `.S`, not Prtblk).
+# into both products (the twin replaces the clock's, the default's, the RS-232 handlers' and the bombs' `.S`, not Prtblk).
+# BX7's drawer (`bombs.c`, R-BX7-4) is C in both products: its own translation unit, clear of `bx.c`'s global register
+# variables, which leave its register-exact locals nothing to allocate.
 BX_PRTBLK_SRC := src/bios/bx/prtblk.c
 BX_PRTBLK_OBJ := $(BX_DIR)/prtblk.o
 BX_PRTBLK_CFLAGS := $(BENCH_CFLAGS) --param=min-pagesize=0 $(foreach register,d1 d2 a0 a1 a2,-ffixed-$(register))
 BX_TWIN_ELF  := $(BX_DIR)/twin.elf
 BX_TWIN_BIN  := $(BX_DIR)/twin.bin
-BX_TWIN_SRC  := src/bios/bx/probe.S src/bios/bx/bx.c
+BX_TWIN_SRC  := src/bios/bx/probe.S src/bios/bx/bx.c src/bios/bx/bombs.c
 BX_CFLAGS    := $(BENCH_CFLAGS) -Wframe-larger-than=0 --param=min-pagesize=0 \
                 $(foreach register,d1 d2 d3 d4 d5 d6 d7 a1 a2 a3 a4 a5 a6,-ffixed-$(register))
 BX_LAID_AT   := $(call laid_at,BX_LAID_AT,include/bios/bx.h)
@@ -592,8 +595,8 @@ $(BX_ELF): $(BX_SRC) $(BX_PRTBLK_OBJ) $(PROJECT_HEADERS) atari/target.mk $(PROJE
 
 $(BX_TWIN_ELF): $(BX_TWIN_SRC) $(BX_PRTBLK_OBJ) $(PROJECT_HEADERS) atari/target.mk $(PROJECT_MAKEFILE)
 	@mkdir -p $(BX_DIR)
-	m68k-elf-gcc $(BX_CFLAGS) -DBX_RTC_C_TWIN -DBX_SCRDUMP_C_TWIN -DBX_RS232_C_TWIN -Wl,--build-id=none -Wl,-e0 -Wl,-Ttext=$(BX_LAID_AT) -Wl,--defsym=bx_memory=0 \
-	  $(BX_TWIN_SRC) $(BX_PRTBLK_OBJ) -o $@
+	m68k-elf-gcc $(BX_CFLAGS) -DBX_RTC_C_TWIN -DBX_SCRDUMP_C_TWIN -DBX_RS232_C_TWIN -DBX_CRASH_C_TWIN \
+	  -Wl,--build-id=none -Wl,-e0 -Wl,-Ttext=$(BX_LAID_AT) -Wl,--defsym=bx_memory=0 $(BX_TWIN_SRC) $(BX_PRTBLK_OBJ) -o $@
 
 $(BX_BIN): $(BX_ELF)
 	m68k-elf-objcopy -O binary $(BX_ELF) $(BX_BIN)

@@ -4112,6 +4112,17 @@ def _assert_the_jump_and_the_whole_call_are_priced_s(row, name):
     assert measured.bx_whole == (priced.ours.cycles, priced.the_rom_s.cycles)
 
 
+def test_a_crash_row_is_measured_on_the_derived_rom_own_and_labelled_so_and_no_other_row_is():
+    """R-BX7-5: a crash row's ROM column is `bx.priced`'s derived figure and its measurement says so (the table's
+    `BX_DERIVED_LINE`, citing the ruling); a row of any other kind carries no such label."""
+    rows = {row.registered: row for row in tier3.ROWS if tier3.is_a_bx_call(row)}
+    crash = next(iter(bx.CRASH_ROWS))
+    priced, measured = bx.priced(crash), tier3.measure(rows[crash], RomBench())
+    assert measured.bx_derived and tier3._costs(measured)[0][1] == priced.own[1]
+    assert not tier3.measure(rows[bx.AUX_NO_FLOW], RomBench()).bx_derived
+    assert "R-BX7-5" in tier3.BX_DERIVED_LINE
+
+
 @pytest.mark.parametrize("name", (bx.QUERY_NONE, bx.LINEA_ONE))
 def test_a_bx2_call_entered_at_its_port_s_jump_nets_one_jmp_off_the_oracle_s_entry_charge(name):
     """BX2's calls are entered AT their port's jump, where the profile also books the oracle's entry charge (which the ROM's

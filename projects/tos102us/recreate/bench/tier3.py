@@ -4430,6 +4430,7 @@ def bx_call_on(name, bench):
     measured.boot_rest = price.rest
     measured.bx_jump = price.jump - (bench.overhead[1] if bx.CALLS[name].entry in bx.PORTED else 0)
     measured.bx_whole = (price.ours.cycles, price.the_rom_s.cycles)
+    measured.bx_derived = price.derived
     return measured
 
 
@@ -4485,6 +4486,8 @@ BX_CALL_LINE = ("{indent}  a BIOS / XBIOS call on both shores as image runs (R-B
                 "routines both run {rest} cycles, held equal, in neither column; held: every register, the megabyte and the "
                 "stores outside the call's own frames (`bx.CALL_FRAMES`; a trapping call's register save, `bx.TRAP_SAVE_AREAS`), every "
                 "ledger (`bx.differences`)")
+BX_DERIVED_LINE = ("{indent}  " + bx.DERIVED_LABEL + " — the profile books the handler none, the vector in its PC's top "
+                   "byte; low by our jump's cycles, against ours")
 BX_JUMP_LINE = ("{indent}  the jump laid (R-BX1b-3): {jump} of our cycles; ours net of it {net} / ROM {rom} = {net_ratio:.2f} "
                 "(the verdict's); with it {ours} = {ratio:.2f}; the whole call ours {whole_ours} / ROM {whole_rom} = "
                 "{whole_ratio:.2f}")
@@ -6186,6 +6189,8 @@ def table(bench, jobs=SERIAL):
             indent = " " * (name_width + ADDRESS_WIDTH)
             whole_ours, whole_rom = m.bx_whole
             lines.append(BX_CALL_LINE.format(indent=indent, rest=m.boot_rest))
+            if m.bx_derived:
+                lines.append(BX_DERIVED_LINE.format(indent=indent))
             lines.append(BX_JUMP_LINE.format(indent=indent, jump=m.bx_jump, net=m.recreate_net - m.bx_jump,
                                              rom=m.original_net, net_ratio=ratio_net_of_the_jump(m), ours=m.recreate_net,
                                              ratio=m.ratio, whole_ours=whole_ours, whole_rom=whole_rom,
